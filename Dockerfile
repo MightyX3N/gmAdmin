@@ -26,7 +26,7 @@ RUN dpkg --add-architecture i386 \
         lib32gcc-s1 lib32stdc++6 libc6-i386 lib32z1 libncurses6:i386 libtinfo6:i386 \
     && rm -rf /var/lib/apt/lists/*
 
-# The node image already has a user with uid 1000 ("node"), it runs everything
+# The node image already has a user with uid 1000 ("node"), used to install SteamCMD
 ENV HOME=/home/node
 RUN mkdir -p /opt/steamcmd /opt/gmadmin /data /server \
     && chown -R node:node /opt/steamcmd /opt/gmadmin /data /server
@@ -42,7 +42,13 @@ RUN \
 
 COPY --from=build --chown=node:node /src/dist /opt/gmadmin
 
-ENV TXHOST_DATA_PATH=/data \
+# Starts as root to fix the volume owners, then runs gmAdmin as PUID/PGID (default 1000)
+USER root
+COPY --chmod=755 scripts/docker/entrypoint.sh /usr/local/bin/gmadmin-entrypoint
+
+ENV PUID=1000 \
+    PGID=1000 \
+    TXHOST_DATA_PATH=/data \
     TXHOST_SERVER_PATH=/server \
     TXHOST_STEAMCMD=/opt/steamcmd/steamcmd.sh \
     TXHOST_TXA_PORT=40120 \
@@ -52,5 +58,5 @@ VOLUME ["/data", "/server"]
 EXPOSE 40120/tcp 27015/udp 27015/tcp
 
 WORKDIR /opt/gmadmin
-ENTRYPOINT ["/usr/bin/tini", "--"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/gmadmin-entrypoint"]
 CMD ["node", "--enable-source-maps", "core/index.js"]

@@ -13,5 +13,7 @@ services:
       - ./server:/server    # game server files (several GB)
     environment:
       - TZ=Europe/Copenhagen
+      - PUID=1000           # user/group gmAdmin runs as, the volumes are given to them on start
+      - PGID=1000
     # Gives the game server time to save and quit when the container stops
     stop_grace_period: 30s
