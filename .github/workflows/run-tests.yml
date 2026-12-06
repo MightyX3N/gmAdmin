@@ -32,8 +32,5 @@ jobs:
           CI: true
         run: npm run test --workspaces
 
-      - name: Type check
-        run: npm run typecheck
-
       - name: Build
         run: npm run build

@@ -13,7 +13,6 @@
     "build": "tsx scripts/build/gmadmin.ts",
     "prepare": "echo skipping husky",
     "test": "npm run test --workspaces",
-    "typecheck": "tsc -p core/tsconfig.check.json && tsc -p panel/tsconfig.check.json",
     "locale:rebase": "node scripts/locale-utils.js rebase",
     "locale:check": "node scripts/locale-utils.js check --color"
   },

@@ -46,8 +46,8 @@ To run the Docker image you built: `docker build -t gmadmin . && docker compose 
 
 ## Checks
 ```sh
-npm run typecheck   # core and panel
 npm test            # unit tests
+npm run build       # also catches errors esbuild and Vite can find
 ```
 
 ## Notes

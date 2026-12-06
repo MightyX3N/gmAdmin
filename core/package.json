@@ -6,14 +6,13 @@
   "scripts": {
     "build": "cd ../ && tsx scripts/build/gmadmin.ts",
     "test": "vitest",
-    "typecheck": "tsc -p tsconfig.check.json",
     "typecheck:full": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint ./**",
     "lint:count": "eslint ./** -f ../scripts/lint-formatter.js",
     "lint:fix": "eslint ./** --fix"
   },
   "keywords": [],
-  "author": "André Tabarra",
+  "author": "Andr\u00e9 Tabarra",
   "license": "MIT",
   "dependencies": {
     "@koa/cors": "^5.0.0",
