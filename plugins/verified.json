@@ -1,0 +1,13 @@
+{
+    "plugins": [
+        {
+            "id": "openrp",
+            "name": "OpenRP",
+            "description": "Pages for the OpenRP gamemode: characters, money, jobs and gangs.",
+            "author": "MightyX3N",
+            "homepage": "https://github.com/MightyX3N/OpenRP",
+            "repo": "MightyX3N/OpenRP",
+            "asset": "gmadmin-plugin.zip"
+        }
+    ]
+}

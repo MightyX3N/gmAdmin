@@ -1,0 +1,36 @@
+$engine: 3
+$game: gmod
+name: OpenRP
+author: MightyX3N
+description: Garry's Mod server with the OpenRP roleplay gamemode, plus Counter-Strike Source content mounted (most RP maps need it).
+
+$gameSettings:
+  gamemode: openrp
+  map: gm_construct
+
+tasks:
+  # The server itself (App ID 4020)
+  - action: steamcmd_app_update
+    appid: 4020
+    path: ./
+
+  # Counter-Strike: Source content (App ID 232330), mounted through garrysmod/cfg/mount.cfg
+  - action: mount_game
+    appid: 232330
+    path: ./mounts/css
+    game: cstrike
+
+  # The OpenRP gamemode, from its GitHub repo
+  - action: download_github
+    src: https://github.com/MightyX3N/OpenRP
+    subpath: openrp
+    dest: ./garrysmod/gamemodes/openrp
+
+  - action: write_file
+    file: ./garrysmod/cfg/server.cfg
+    data: |
+      hostname "{{serverName}}"
+      sv_lan 0
+      sv_region 255
+      sv_loadingurl ""
+      // Extra settings go here. gmAdmin sets the port, map, gamemode and max players itself (Settings > Game Server).

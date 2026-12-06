@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hello World</title>
+    <style>
+        :root { color-scheme: dark light; }
+        body { font-family: system-ui, sans-serif; margin: 0; padding: clamp(12px, 3vw, 32px); background: transparent; color: #e6e8ee; }
+        body.theme--light, body:not(.theme--dark) { color: #1d2029; }
+        .card { border: 1px solid #8884; border-radius: 12px; padding: clamp(12px, 2vw, 24px); max-width: 720px; }
+        button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 0; background: #1565C0; color: #fff; cursor: pointer; }
+        pre { background: #8881; padding: 12px; border-radius: 8px; overflow: auto; }
+    </style>
+</head>
+<body class="theme--dark">
+    <div class="card">
+        <h1>Hello World plugin</h1>
+        <p>This page is served by the plugin and talks to its own API routes.</p>
+        <p><button id="click">Click me (announces in-game)</button></p>
+        <pre id="status">loading...</pre>
+    </div>
+    <script>
+        // window.gmAdmin is added by gmAdmin: { pluginId, apiBase, csrfToken, admin, permissions }
+        const api = (path, opts = {}) => fetch(window.gmAdmin.apiBase + path, {
+            method: opts.method ?? 'GET',
+            headers: { 'Content-Type': 'application/json', 'X-TxAdmin-CsrfToken': window.gmAdmin.csrfToken },
+            body: opts.body ? JSON.stringify(opts.body) : undefined,
+        }).then((r) => r.json());
+
+        const refresh = async () => {
+            document.getElementById('status').textContent = JSON.stringify(await api('status'), null, 2);
+        };
+        document.getElementById('click').onclick = async () => {
+            const res = await api('click', { method: 'POST', body: {} });
+            if (res.error) alert(res.error);
+            refresh();
+        };
+        refresh();
+        setInterval(refresh, 3000);
+    </script>
+</body>
+</html>

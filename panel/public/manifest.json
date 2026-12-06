@@ -1,0 +1,20 @@
+{
+  "name": "gmAdmin",
+  "short_name": "gmAdmin",
+  "description": "Garry's Mod server management",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1a1a1a",
+  "theme_color": "#191A1C",
+  "icons": [
+    {
+      "src": "/favicon_default.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "categories": ["productivity", "utilities"],
+  "orientation": "any",
+  "scope": "/",
+  "lang": "en"
+}

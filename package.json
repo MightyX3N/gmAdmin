@@ -1,0 +1,57 @@
+{
+  "name": "gmadmin",
+  "version": "0.1.0",
+  "description": "gmAdmin: a txAdmin-based web panel for Garry's Mod servers (and other games through plugins).",
+  "module": "./core/index.js",
+  "type": "module",
+  "workspaces": [
+    "core",
+    "panel",
+    "shared"
+  ],
+  "scripts": {
+    "build": "tsx scripts/build/gmadmin.ts",
+    "prepare": "echo skipping husky",
+    "test": "npm run test --workspaces",
+    "typecheck": "tsc -p core/tsconfig.check.json && tsc -p panel/tsconfig.check.json",
+    "locale:rebase": "node scripts/locale-utils.js rebase",
+    "locale:check": "node scripts/locale-utils.js check --color"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MightyX3N/gmAdmin.git"
+  },
+  "author": "MightyX3N (based on txAdmin by Andr\u00e9 Tabarra)",
+  "license": "MIT",
+  "homepage": "https://github.com/MightyX3N/gmAdmin",
+  "dependencies": {
+    "chalk": "^5.3.0",
+    "dequal": "^2.0.3",
+    "humanize-duration": "^3.32.1",
+    "jsonrepair": "^3.11.2",
+    "lodash-es": "^4.17.21",
+    "semver": "^7.6.3"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^19.5.0",
+    "@commitlint/config-conventional": "^19.5.0",
+    "@types/humanize-duration": "^3.27.4",
+    "@types/lodash-es": "^4.17.12",
+    "@types/node": "^22.7.5",
+    "esbuild": "~0.24.0",
+    "eslint": "^9.12.0",
+    "generate-license-file": "^3.5.1",
+    "husky": "^8.0.3",
+    "rimraf": "^6.0.1",
+    "rollup-plugin-visualizer": "^5.12.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.6.3",
+    "utility-types": "^3.11.0",
+    "vitest": "^2.1.2"
+  },
+  "overrides": {
+    "engine.io": "~6.6.13",
+    "socket.io-adapter": "~2.5.9",
+    "socket.io-parser": "~4.2.7"
+  }
+}

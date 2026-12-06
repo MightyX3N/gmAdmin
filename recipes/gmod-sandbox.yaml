@@ -1,0 +1,27 @@
+$engine: 3
+$game: gmod
+name: Garry's Mod (Sandbox)
+author: gmAdmin
+description: A clean Garry's Mod dedicated server running Sandbox on gm_construct, installed with SteamCMD.
+
+$gameSettings:
+  gamemode: sandbox
+  map: gm_construct
+
+tasks:
+  # The server itself (App ID 4020), straight into the deploy folder
+  - action: steamcmd_app_update
+    appid: 4020
+    path: ./
+
+  - action: write_file
+    file: ./garrysmod/cfg/server.cfg
+    data: |
+      hostname "{{serverName}}"
+      sv_lan 0
+      sv_region 255
+      sv_loadingurl ""
+      sbox_noclip 1
+      sbox_godmode 0
+      sbox_playershurtplayers 1
+      // Extra settings go here. gmAdmin sets the port, map, gamemode and max players itself (Settings > Game Server).

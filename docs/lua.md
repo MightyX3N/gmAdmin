@@ -1,0 +1,133 @@
+# Companion addon (Lua API)
+
+gmAdmin copies its companion addon to `garrysmod/addons/gmadmin` every time it starts the server (so don't edit it there, your changes are overwritten). The addon:
+- sends heartbeats so gmAdmin can restart a frozen server,
+- reports players joining and leaving (the player list, history and Player Drops pages),
+- checks bans and the allowlist when players connect,
+- sends chat, deaths and custom log lines to the Server Log page,
+- shows announcements, direct messages, warnings and restart notices in-game,
+- runs the in-game admin menu (`!gmadmin`, `/gmadmin`, `!tx` or the `gmadmin` console command).
+
+Everything is in the global table `GMADMIN`. Gamemodes and addons can use the functions and hooks below. Check that it exists first, since the server might run without gmAdmin:
+
+```lua
+if GMADMIN then GMADMIN.Log(ply, "bought a house") end
+```
+
+
+## Server functions
+
+| Function | Description |
+| --- | --- |
+| `GMADMIN.Log(ply, message)` | Adds a line to the Server Log page. `ply` can be `nil` for lines not about a player. |
+| `GMADMIN.SendPluginEvent(pluginId, data)` | Sends a table to a gmAdmin plugin (see [plugins.md](plugins.md)). |
+| `GMADMIN.IsAdmin(ply)` | `true` if the player is logged in as a gmAdmin admin (matched by SteamID64). |
+| `GMADMIN.AdminHasPerm(ply, perm)` | `true` if that admin has the permission (or `all_permissions`). See [permissions.md](permissions.md). |
+| `GMADMIN.GetPlayerIds(ply)` | The player's identifiers in gmAdmin's format, like `{ "steam:7656119...", "ip:1.2.3.4" }`. |
+| `GMADMIN.Notify(ply, text, isError)` | Shows a small notification to a player, in the gmAdmin style. |
+| `GMADMIN.RegisterMenuAction(name, def)` | Adds an action the in-game menu (or your own menu code) can call. See below. |
+| `GMADMIN.Ready` | `true` once the addon has read its settings and is talking to gmAdmin. |
+
+
+## Client functions
+
+| Function | Description |
+| --- | --- |
+| `GMADMIN.OpenMenu()` | Opens the admin menu (does nothing useful for non-admins, the server refuses their requests). |
+| `GMADMIN.MenuRequest(action, args, callback)` | Calls a menu action on the server. `callback(ok, data)`. |
+| `GMADMIN.ShowCard(title, message, color, duration)` | Shows a big card in the middle of the screen, like announcements do. |
+
+
+## Hooks
+
+| Hook | Realm | Arguments | When |
+| --- | --- | --- | --- |
+| `gmAdmin_Ready` | server | | The addon is set up and connected to gmAdmin. |
+| `gmAdmin_Event` | server | `name, data` | Any event from gmAdmin (list below). |
+| `gmAdmin_Event_<name>` | server | `data` | One specific event, like `gmAdmin_Event_playerBanned`. Plugin events are `gmAdmin_Event_plugin_<pluginid>_<name>`. |
+| `gmAdmin_AdminAuth` | server | `ply, isAdmin, adminName, permissions` | A player was checked against the admin list. Useful for anti-cheats that should ignore admins. |
+| `gmAdmin_BuildMenu` | client | `sheet, frame` | The admin menu was opened. Add your own tabs with `sheet:AddSheet(...)`. |
+
+
+## Menu actions
+
+The in-game menu talks to the server through named actions, and you can add your own. `perm` is checked before `run` is called, and only admins can call actions at all.
+
+```lua
+-- Server
+GMADMIN.RegisterMenuAction("giveMoney", {
+    perm = "players.heal", -- any gmAdmin permission, or nil for every admin
+    run = function(admin, args)
+        local target = Player(tonumber(args.userId) or 0)
+        if not IsValid(target) then return false, "Player not found." end
+        target:addMoney(tonumber(args.amount) or 0)
+        GMADMIN.Log(admin, "gave $" .. args.amount .. " to " .. target:Nick())
+        return true, { message = "Done." }
+    end,
+})
+
+-- Slow work (HTTP, database): set async and call done(ok, data) when finished
+GMADMIN.RegisterMenuAction("lookup", {
+    perm = nil,
+    async = true,
+    run = function(admin, args, done)
+        timer.Simple(1, function() done(true, { found = true }) end)
+    end,
+})
+```
+
+```lua
+-- Client: a tab in the admin menu
+hook.Add("gmAdmin_BuildMenu", "MyGamemode", function(sheet)
+    local panel = vgui.Create("DPanel", sheet)
+    local btn = vgui.Create("DButton", panel)
+    btn:Dock(TOP)
+    btn:SetText("Give $100 to the first player")
+    btn.DoClick = function()
+        GMADMIN.MenuRequest("giveMoney", { userId = player.GetAll()[1]:UserID(), amount = 100 }, function(ok, data)
+            chat.AddText(ok and "Sent" or ("Error: " .. tostring(data.error)))
+        end)
+    end
+    sheet:AddSheet("Money", panel, "icon16/money.png")
+end)
+```
+
+
+## Events
+
+These arrive on the server through the `gmAdmin_Event` hooks. They have the same names and data as txAdmin's events, with Garry's Mod values:
+player "net IDs" are UserIDs (`Player(netId)`), "licenses" are SteamID64s, and identifiers look like `steam:7656119...` and `ip:1.2.3.4`.
+The addon already handles the ones marked ✓ (shows them in-game or kicks the player). Your hooks run as well.
+
+| Event | Data | |
+| --- | --- | --- |
+| `announcement` | `author`, `message` | ✓ |
+| `serverShuttingDown` | `delay` (ms until the server stops), `author`, `message` | ✓ |
+| `scheduledRestart` | `secondsRemaining`, `translatedMessage`. Sent 30, 15, 10, 5, 4, 3, 2 and 1 minutes before. Good moment to save player data. | ✓ |
+| `scheduledRestartSkipped` | `secondsRemaining`, `temporary`, `author` | |
+| `playerKicked` | `target` (UserID, or `-1` for everyone), `author`, `reason`, `dropMessage` | ✓ |
+| `playerWarned` | `author`, `reason`, `actionId`, `targetNetId` (or `nil` if offline), `targetIds`, `targetName` | ✓ |
+| `playerBanned` | `author`, `reason`, `actionId`, `expiration` (timestamp or `false`), `durationInput`, `durationTranslated`, `targetNetId`, `targetIds`, `targetName`, `kickMessage` | ✓ |
+| `playerDirectMessage` | `target`, `author`, `message` | ✓ |
+| `actionRevoked` | `actionId`, `actionType`, `actionReason`, `actionAuthor`, `playerName`, `playerIds`, `revokedBy` | ✓ |
+| `whitelistPlayer` | `action` (`added`/`removed`), `license`, `playerName`, `adminName` | ✓ |
+| `whitelistPreApproval` | `action`, `identifier`, `playerName`, `adminName` | ✓ |
+| `whitelistRequest` | `action` (`requested`/`approved`/`denied`/`deniedAll`), `playerName`, `requestId`, `license`, `adminName` | ✓ |
+| `adminsUpdated` | list of UserIDs of the admins online | ✓ |
+| `configChanged` | none | ✓ |
+| `consoleCommand` | `author`, `channel`, `command` (something an admin ran in the live console) | |
+
+Example, saving everyone a minute before a scheduled restart:
+```lua
+hook.Add("gmAdmin_Event_scheduledRestart", "SaveBeforeRestart", function(data)
+    if data.secondsRemaining == 60 then
+        for _, ply in ipairs(player.GetAll()) do MyGamemode.SavePlayer(ply) end
+    end
+end)
+```
+
+
+## How it connects
+
+On every start gmAdmin writes `garrysmod/data/gmadmin/runtime.json` with the panel address and a token for that run. The addon reads it and calls the panel over local HTTP (that's why the server runs with `-allowlocalhttp`).
+Events the other way go through files in `garrysmod/data/gmadmin/events/` and the `gmadmin_event` console command, because Source console lines are limited to about 512 characters. Don't run `gmadmin_event` yourself.

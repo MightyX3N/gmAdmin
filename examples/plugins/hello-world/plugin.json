@@ -1,0 +1,12 @@
+{
+    "id": "hello-world",
+    "name": "Hello World",
+    "version": "1.0.0",
+    "description": "Example gmAdmin plugin: a panel page, an API route, a recipe step and a GMod addon that talks to the plugin.",
+    "author": "gmAdmin",
+    "main": "index.js",
+    "pages": [
+        { "id": "hello", "title": "Hello World", "path": "web/index.html" }
+    ],
+    "gmodAddon": "gmod"
+}

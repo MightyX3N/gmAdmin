@@ -1,0 +1,174 @@
+# Plugins
+
+Plugins extend gmAdmin. A plugin can:
+- add pages to the panel (shown in the server sidebar),
+- add API routes for those pages,
+- add recipe tasks,
+- ship a Garry's Mod addon that gmAdmin installs into the server,
+- send events to Lua and receive events from Lua,
+- add support for other games.
+
+Manage them on the **Plugins** page (top menu). Installing, removing and enabling plugins needs `all_permissions`.
+
+> [!CAUTION]
+> Plugins run inside gmAdmin with full access to it and to the server files. Only install plugins you trust. Plugins that aren't on the verified list need the "I understand the risk" box ticked.
+
+A complete working example is in [`examples/plugins/hello-world`](../examples/plugins/hello-world).
+
+
+## Installing
+
+- **Verified plugins:** listed on the Plugins page with an Install button. The list comes from [`plugins/verified.json`](../plugins/verified.json) in the gmAdmin repo, so new entries show up without updating gmAdmin. Each entry is installed from the `gmadmin-plugin.zip` asset of its GitHub repo's latest release.
+- **From GitHub:** type `owner/repo` (or the repo's URL). gmAdmin downloads the latest release's zip asset (one named like `gmadmin-plugin*.zip`, otherwise the first `.zip`).
+- **From a zip URL:** any `https://...zip` link.
+
+Installing a plugin that is already installed updates it. Plugin files go in `<data folder>/<profile>/plugins/<id>/`, and its own data in `<data folder>/<profile>/data/plugins/<id>/` (kept when the plugin is removed).
+
+To add your plugin to the verified list, open a pull request that adds it to `plugins/verified.json`.
+
+
+## Plugin layout
+
+```
+my-plugin/
+├── plugin.json        manifest (required)
+├── index.js           entry point (CommonJS)
+├── web/
+│   └── index.html     a panel page
+└── gmod/              optional Garry's Mod addon (lua/, materials/...)
+    └── lua/autorun/server/my_plugin.lua
+```
+
+The zip can have these files at its root or inside one folder.
+
+### `plugin.json`
+
+```json
+{
+    "id": "my-plugin",
+    "name": "My Plugin",
+    "version": "1.0.0",
+    "description": "What it does, in one line.",
+    "author": "You",
+    "homepage": "https://github.com/you/my-plugin",
+    "main": "index.js",
+    "pages": [
+        { "id": "main", "title": "My Plugin", "path": "web/index.html" }
+    ],
+    "gmodAddon": "gmod"
+}
+```
+
+- `id`: lowercase letters, numbers, `-` and `_`. Must match the folder name.
+- `main`: *(optional)* The entry file. Without it, the plugin can still ship pages and a Lua addon.
+- `pages`: *(optional)* Panel pages. Each becomes a link in the server sidebar and opens at `/plugin/<id>/<pageId>`.
+- `gmodAddon`: *(optional)* A folder that gmAdmin copies to `garrysmod/addons/gmadmin_plugin_<id>` every time the server starts (and removes when the plugin is disabled or removed).
+
+
+## The entry file
+
+`main` must export a `register(api)` function. gmAdmin calls it when the plugin loads.
+
+```js
+exports.register = (api) => {
+    api.log(`${api.plugin.id} v${api.plugin.version} loaded`);
+
+    // GET /plugins/my-plugin/api/status
+    api.registerRoute('GET', 'status', (ctx) => ({
+        online: api.isServerOnline(),
+        players: api.getPlayers().length,
+        admin: ctx.admin.name,
+    }));
+};
+```
+
+### `api`
+
+| Member | Description |
+| --- | --- |
+| `api.plugin` | `{ id, version, dir, dataPath }`. `dataPath` is a folder for the plugin's own files. |
+| `api.gmAdminVersion` | The gmAdmin version string. |
+| `api.log(...)`, `api.warn(...)`, `api.error(...)` | Write to gmAdmin's console, tagged with the plugin id. |
+| `api.registerRoute(method, subpath, handler, { permission })` | Adds `GET` or `POST` `/plugins/<id>/api/<subpath>`. Only logged-in admins can call it. With `permission` set, the admin also needs that permission ([list](permissions.md)). `handler(ctx)` returns the JSON to send (it can be async). `ctx.admin.name` is the admin, `ctx.request.body` the POST body, `ctx.query` the query string. |
+| `api.registerRecipeTask(name, { validate, run })` | Adds a recipe action called `<id>_<name>` (dashes become underscores). `validate(options)` returns true if the options are fine. `run(options, basePath, deployerCtx)` does the work; write progress with `deployerCtx.$log?.('...')`. |
+| `api.onServerEvent(handler)` | `handler(data)` runs when Lua calls `GMADMIN.SendPluginEvent("<id>", data)`. |
+| `api.sendServerEvent(name, data)` | Fires the Lua hook `gmAdmin_Event_plugin_<id>_<name>` with `data` (dashes become underscores). Returns `false` if the server is offline. |
+| `api.runCommand(command)` | Runs a console command on the server. |
+| `api.getPlayers()` | The players online: `{ netid, displayName, pureName, license }[]`. `netid` is the player's UserID in Lua and `license` is their SteamID64. |
+| `api.isServerOnline()` | Whether the server process is running. |
+| `api.getServerPath()` | The server folder. |
+| `api.registerGameAdapter(adapter)` | Adds another game (see below). |
+| `api.onShutdown(handler)` | Runs when the plugin is disabled, reloaded or removed, or gmAdmin stops. Clear timers here. |
+
+Plugins can `require()` Node's built-in modules and anything they bundle in their folder.
+
+
+## Pages
+
+A page is an HTML file served inside the panel (in an iframe), with the panel's theme around it. gmAdmin adds a `window.gmAdmin` object before your scripts run:
+
+```js
+window.gmAdmin = {
+    pluginId: 'my-plugin',
+    apiBase: '/plugins/my-plugin/api/',
+    csrfToken: '...',
+    admin: 'admin name',
+    permissions: ['all_permissions'],
+};
+```
+
+Call your routes with the CSRF token:
+
+```js
+const res = await fetch(gmAdmin.apiBase + 'click', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-TxAdmin-CsrfToken': gmAdmin.csrfToken },
+    body: JSON.stringify({}),
+});
+const data = await res.json();
+```
+
+Pages can load other files from the plugin folder with relative paths (`style.css`, `app.js`), they're served from `/plugins/<id>/page/`.
+Use relative sizes and flex/grid so pages work at any width, like the rest of the panel.
+
+
+## Talking to Lua
+
+From Lua to the plugin:
+```lua
+GMADMIN.SendPluginEvent("my-plugin", { reason = "round ended", winner = ply:Nick() })
+```
+```js
+api.onServerEvent((data) => api.log(`round ended, ${data.winner} won`));
+```
+
+From the plugin to Lua:
+```js
+api.sendServerEvent('reward', { steamId: '76561197960287930', amount: 100 });
+```
+```lua
+hook.Add("gmAdmin_Event_plugin_my_plugin_reward", "MyPlugin", function(data)
+    local ply = player.GetBySteamID64(data.steamId)
+    if IsValid(ply) then ply:ChatPrint("You got " .. data.amount) end
+end)
+```
+
+Events are queued and sent in batches, so expect up to a second of delay. More Lua functions are in [lua.md](lua.md).
+
+
+## Adding another game
+
+A game adapter tells gmAdmin how to run and watch a game server. Garry's Mod's is in [`core/modules/GameAdapters/gmod`](../core/modules/GameAdapters/gmod/index.ts), and the full interface with comments is in [`core/modules/GameAdapters/types.ts`](../core/modules/GameAdapters/types.ts).
+
+The main parts:
+- `id`, `name`, `description`, `defaultCfgPath`, `serverAppId` (SteamCMD app id, for **Update files**).
+- `capabilities`: which gmAdmin features work with this game (player list, join checks, in-game menu, addons, Workshop, CFG editor, heartbeats...). The Addons, Workshop and CFG Editor links are hidden for games without those capabilities.
+- `settings`: the fields in *Settings > Game Server* (`string`, `number`, `boolean` or `secret`). Use the keys `port`, `ip` and `maxPlayers` for those, so host limits (`TXHOST_FXS_PORT`, `TXHOST_INTERFACE`, `TXHOST_MAX_SLOTS`) apply automatically.
+- `validateServerFolder(path)`: returns an error message if the folder isn't a server.
+- `getSpawnVariables(ctx)`: the command, arguments, working folder and environment to start the server.
+- `formatCommand(cmd)`: turns a console command into what goes to the server's stdin.
+- `healthCheck(ctx)`: is the server answering?
+- `quitCommand`, `bootTimeoutSeconds`, and optional hooks like `beforeSpawn`, `transformOutput`, `formatEvent` and `getServerInfo`.
+
+Once registered, the game shows up in *Settings > Game Server*, and recipes can target it with `$game: <id>`.
+Games without heartbeats count a successful `healthCheck` as one, so the server is still restarted if it stops answering.

@@ -1,0 +1,18 @@
+[
+    {
+        "id": "gmod-sandbox",
+        "name": "Garry's Mod (Sandbox)",
+        "description": "A clean Garry's Mod server running Sandbox, installed with SteamCMD.",
+        "url": "builtin:gmod-sandbox.yaml",
+        "engine": 3,
+        "tags": ["gmod"]
+    },
+    {
+        "id": "openrp",
+        "name": "OpenRP",
+        "description": "Garry's Mod server with the OpenRP roleplay gamemode and Counter-Strike: Source content mounted.",
+        "url": "builtin:openrp.yaml",
+        "engine": 3,
+        "tags": ["gmod"]
+    }
+]
