@@ -2,35 +2,46 @@ import path from 'node:path';
 import fse from 'fs-extra';
 import type { SpawnContext } from '../types';
 import consoleFactory from '@lib/console';
+import localeMap from '@shared/localeMap';
 const console = consoleFactory('GmodCompanion');
 
 export const COMPANION_ADDON_NAME = 'gmadmin';
 
 /**
- * In-game texts (translated) the companion addon shows to players
+ * English texts that only made sense in FiveM, reworded for Garry's Mod.
+ * Only used when the panel's language is English (translations keep their own text).
+ */
+const gmodEnglishOverrides: Record<string, string> = {
+    'nui_menu.page_main.vehicle.spawn.label': 'Spawn a vehicle by its name in the spawn menu',
+    'nui_menu.page_main.vehicle.spawn.dialog_desc': 'Enter the name of the vehicle you want to spawn, as shown in the spawn menu.',
+    'nui_menu.page_main.vehicle.spawn.dialog_error': 'There is no vehicle called \'%{modelName}\'.',
+    'nui_menu.page_main.vehicle.delete.label': 'Deletes the vehicle you are in, or the one you are looking at',
+    'nui_menu.page_main.heal.myself.label': 'Will heal yourself to your maximum health',
+    'nui_menu.page_main.clear_area.dialog_desc': 'Enter the radius in meters (0-300). Props, vehicles, NPCs and items spawned by players in that radius are removed, map entities are kept.',
+    'nui_menu.page_main.player_ids.label': 'Toggle showing the ID and name above the heads of nearby players',
+};
+
+/**
+ * In-game texts (translated) for the companion addon: the menu and the warning screen
  */
 export const getGamePhrases = () => {
     const t = (key: string) => {
         try { return txCore.translator.t(key); } catch (error) { return key; }
     };
-    const keys = [
-        'nui_menu.misc.announcement_title',
-        'nui_menu.misc.directmessage_title',
-        'nui_warning.title',
-        'nui_warning.warned_by',
-        'nui_warning.stale_message',
-        'nui_warning.dismiss_key',
-        'nui_warning.instruction',
-        'nui_menu.misc.menu_not_admin',
-        'nui_menu.misc.menu_auth_failed',
-        'nui_menu.misc.no_perms',
-        'nui_menu.misc.not_enabled',
-        'nui_menu.frozen.froze_player',
-        'nui_menu.frozen.unfroze_player',
-        'nui_menu.frozen.was_frozen',
-    ];
+    const keys: string[] = [];
+    const walk = (obj: Record<string, any>, prefix: string) => {
+        for (const [k, v] of Object.entries(obj)) {
+            if (typeof v === 'string') keys.push(prefix + k);
+            else if (v && typeof v === 'object') walk(v, `${prefix}${k}.`);
+        }
+    };
+    walk({ nui_menu: localeMap.en.nui_menu, nui_warning: localeMap.en.nui_warning }, '');
+    const isEnglish = (txConfig.general.language ?? 'en') === 'en';
     const out: Record<string, string> = {};
-    for (const key of keys) out[key] = t(key);
+    for (const key of keys) {
+        const text = isEnglish && gmodEnglishOverrides[key] ? gmodEnglishOverrides[key] : t(key);
+        out[key] = text.replace(/txAdmin/g, 'gmAdmin');
+    }
     return out;
 };
 

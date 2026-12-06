@@ -5,8 +5,8 @@ gmAdmin copies its companion addon to `garrysmod/addons/gmadmin` every time it s
 - reports players joining and leaving (the player list, history and Player Drops pages),
 - checks bans and the allowlist when players connect,
 - sends chat, deaths and custom log lines to the Server Log page,
-- shows announcements, direct messages, warnings and restart notices in-game,
-- runs the in-game admin menu (`!gmadmin`, `/gmadmin`, `!tx` or the `gmadmin` console command).
+- shows announcements, direct messages and restart notices as Garry's Mod notifications, and warnings as txAdmin's full screen warning,
+- runs the in-game admin menu, a copy of txAdmin's (`!gmadmin`, `/gmadmin`, `!tx` or the `gmadmin` console command; `!tx <id or name>` opens that player's window directly).
 
 Everything is in the global table `GMADMIN`. Gamemodes and addons can use the functions and hooks below. Check that it exists first, since the server might run without gmAdmin:
 
@@ -26,6 +26,7 @@ if GMADMIN then GMADMIN.Log(ply, "bought a house") end
 | `GMADMIN.GetPlayerIds(ply)` | The player's identifiers in gmAdmin's format, like `{ "steam:7656119...", "ip:1.2.3.4" }`. |
 | `GMADMIN.Notify(ply, text, isError)` | Shows a small notification to a player, in the gmAdmin style. |
 | `GMADMIN.RegisterMenuAction(name, def)` | Adds an action the in-game menu (or your own menu code) can call. See below. |
+| `GMADMIN.RunMenuAction(ply, name, args, callback)` | Runs a menu action for an admin with the same permission checks as the menu. `callback(ok, dataOrError)`. |
 | `GMADMIN.Ready` | `true` once the addon has read its settings and is talking to gmAdmin. |
 
 
@@ -33,9 +34,11 @@ if GMADMIN then GMADMIN.Log(ply, "bought a house") end
 
 | Function | Description |
 | --- | --- |
-| `GMADMIN.OpenMenu()` | Opens the admin menu (does nothing useful for non-admins, the server refuses their requests). |
+| `GMADMIN.OpenMenu()` | Opens the admin menu (only for admins). |
 | `GMADMIN.MenuRequest(action, args, callback)` | Calls a menu action on the server. `callback(ok, data)`. |
-| `GMADMIN.ShowCard(title, message, color, duration)` | Shows a big card in the middle of the screen, like announcements do. |
+| `GMADMIN.AddMenuItem(item)` | Adds an item to the menu's Main page: `{ title = "...", label = "help text", perm = "...", icon = "...", run = function() end }`. `icon` is one of the Material Icons gmAdmin ships (see `ICON_ORDER` in `cl_ui.lua`). |
+| `GMADMIN.OpenDialog(dialog)` | Opens the menu's input dialog: `{ title, description, placeholder, suggestions = {...}, onSubmit = function(text) end }`. The menu must be open. |
+| `GMADMIN.Notice(text, kind)` | Shows a Garry's Mod notification with the usual sound. `kind` is `nil`, `"error"` or `"hint"`. |
 
 
 ## Hooks
@@ -46,7 +49,6 @@ if GMADMIN then GMADMIN.Log(ply, "bought a house") end
 | `gmAdmin_Event` | server | `name, data` | Any event from gmAdmin (list below). |
 | `gmAdmin_Event_<name>` | server | `data` | One specific event, like `gmAdmin_Event_playerBanned`. Plugin events are `gmAdmin_Event_plugin_<pluginid>_<name>`. |
 | `gmAdmin_AdminAuth` | server | `ply, isAdmin, adminName, permissions` | A player was checked against the admin list. Useful for anti-cheats that should ignore admins. |
-| `gmAdmin_BuildMenu` | client | `sheet, frame` | The admin menu was opened. Add your own tabs with `sheet:AddSheet(...)`. |
 
 
 ## Menu actions
@@ -77,19 +79,27 @@ GMADMIN.RegisterMenuAction("lookup", {
 ```
 
 ```lua
--- Client: a tab in the admin menu
-hook.Add("gmAdmin_BuildMenu", "MyGamemode", function(sheet)
-    local panel = vgui.Create("DPanel", sheet)
-    local btn = vgui.Create("DButton", panel)
-    btn:Dock(TOP)
-    btn:SetText("Give $100 to the first player")
-    btn.DoClick = function()
-        GMADMIN.MenuRequest("giveMoney", { userId = player.GetAll()[1]:UserID(), amount = 100 }, function(ok, data)
-            chat.AddText(ok and "Sent" or ("Error: " .. tostring(data.error)))
-        end)
-    end
-    sheet:AddSheet("Money", panel, "icon16/money.png")
-end)
+-- Client: an item on the menu's Main page that asks for an amount
+GMADMIN.AddMenuItem({
+    title = "Give Money",
+    label = "Give money to the player you are looking at",
+    perm = "players.heal",
+    icon = "favorite",
+    run = function()
+        local target = LocalPlayer():GetEyeTrace().Entity
+        if not IsValid(target) or not target:IsPlayer() then return GMADMIN.Notice("Look at a player first.", "error") end
+        GMADMIN.OpenDialog({
+            title = "Give Money",
+            description = "How much money?",
+            suggestions = { "100", "1000" },
+            onSubmit = function(amount)
+                GMADMIN.MenuRequest("giveMoney", { userId = target:UserID(), amount = tonumber(amount) }, function(ok, data)
+                    GMADMIN.Notice(ok and data.message or data.error, not ok and "error" or nil)
+                end)
+            end,
+        })
+    end,
+})
 ```
 
 

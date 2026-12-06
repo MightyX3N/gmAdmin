@@ -11,6 +11,7 @@ GA.NET = {
     openMenu = "gmadmin_open_menu",
     notify = "gmadmin_notify",
     frozen = "gmadmin_frozen",
+    drunk = "gmadmin_drunk",
 }
 
 GA.COLOR = Color(76, 175, 230)

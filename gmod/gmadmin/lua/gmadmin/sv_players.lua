@@ -249,7 +249,9 @@ local function sendWarning(ply, data, isNew)
         net.WriteString(GA.T("nui_warning.title"))
         net.WriteString(GA.T("nui_warning.warned_by"))
         net.WriteString(GA.T("nui_warning.stale_message"))
-        net.WriteString(GA.T("nui_warning.instruction", { key = "SPACE", smart_count = 10 }))
+        -- the client counts down, so it gets the text with the count still to fill in
+        net.WriteString((GA.Phrases["nui_warning.instruction"] or "Hold %{key} for %{smart_count} seconds to dismiss this message."):Replace("%{key}", "%R%"))
+        net.WriteString(GA.T("nui_warning.dismiss_key"))
     net.Send(ply)
 end
 

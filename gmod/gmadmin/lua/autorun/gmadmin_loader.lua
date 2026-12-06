@@ -8,6 +8,11 @@ if file.Exists("gmadmin/sh_version.lua", "LUA") then
 end
 
 if SERVER then
+    resource.AddFile("materials/gmadmin/icons.png")
+    resource.AddFile("materials/gmadmin/logo.png")
+    resource.AddFile("sound/gmadmin/warning_open.mp3")
+    resource.AddFile("sound/gmadmin/warning_pulse.mp3")
+
     AddCSLuaFile("gmadmin/sh_shared.lua")
     AddCSLuaFile("gmadmin/cl_ui.lua")
     AddCSLuaFile("gmadmin/cl_menu.lua")

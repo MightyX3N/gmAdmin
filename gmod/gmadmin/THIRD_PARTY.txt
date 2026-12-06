@@ -1,0 +1,10 @@
+Third-party files in this addon
+
+materials/gmadmin/icons.png
+    Material Icons by Google, Apache License 2.0
+    https://github.com/google/material-design-icons
+    Full license text: http://www.apache.org/licenses/LICENSE-2.0
+
+sound/gmadmin/warning_open.mp3, sound/gmadmin/warning_pulse.mp3
+    From txAdmin (https://github.com/tabarra/txAdmin), MIT License,
+    Copyright (c) 2019-2025 Take-Two Interactive Software, Inc.
