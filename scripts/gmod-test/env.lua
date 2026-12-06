@@ -131,6 +131,8 @@ end
 function plyMeta:IsValid() return true end
 function plyMeta:UserID() return self.id end
 function plyMeta:Nick() return self.name end
+function plyMeta:IsBot() return self.name:sub(1, 3) == "Bot" end
+function plyMeta:SteamID64() return self:IsBot() and "0" or ("7656119796%07d"):format(self.id * 1000) end
 function plyMeta:GetPos() return self.pos end
 function plyMeta:EyePos() return self.pos + Vector(0, 0, 64) end
 function plyMeta:Alive() return true end
@@ -374,6 +376,12 @@ function FAKE.click(x, y, button)
 end
 
 function FAKE.key(code)
+    -- Esc always goes to the game (pause menu), even while typing, like in GMod
+    if code == KEY_ESCAPE then
+        hook.Run("OnPauseMenuShow")
+        FAKE.frame()
+        return
+    end
     local p = FAKE.focus
     if p and p.class == "DTextEntry" then
         if code == KEY_ENTER and p.OnEnter then p:OnEnter() end

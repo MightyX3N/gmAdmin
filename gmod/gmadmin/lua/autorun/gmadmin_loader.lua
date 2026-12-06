@@ -20,6 +20,7 @@ if SERVER then
     include("gmadmin/sh_shared.lua")
     include("gmadmin/sv_core.lua")
     include("gmadmin/sv_logger.lua")
+    include("gmadmin/sv_map.lua")
     include("gmadmin/sv_players.lua")
     include("gmadmin/sv_admins.lua")
 else

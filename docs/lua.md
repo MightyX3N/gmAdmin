@@ -6,7 +6,9 @@ gmAdmin copies its companion addon to `garrysmod/addons/gmadmin` every time it s
 - checks bans and the allowlist when players connect,
 - sends chat, deaths and custom log lines to the Server Log page,
 - shows announcements, direct messages and restart notices as Garry's Mod notifications, and warnings as txAdmin's full screen warning,
-- runs the in-game admin menu, a copy of txAdmin's (`!gmadmin`, `/gmadmin`, `!tx` or the `gmadmin` console command; `!tx <id or name>` opens that player's window directly).
+- runs the in-game admin menu, a copy of txAdmin's (`!gmadmin`, `/gmadmin`, `!tx` or the `gmadmin` console command; `!tx <id or name>` opens that player's window directly),
+- lets admins with `Manage Admins` add admins in-game, like the panel's Admins page: **Give Admin** in a player's window (their SteamID64 is filled in), or **Add Admin** on the menu's Main page (type the SteamID64). The account name starts as the player's Steam name and can be changed; the permissions are the panel's checkboxes. The panel checks the request, so nobody can give permissions they don't have themselves,
+- takes map info (like waypoints) from gamemodes and addons that have a map, see [Map API](#map-api).
 
 Everything is in the global table `GMADMIN`. Gamemodes and addons can use the functions and hooks below. Check that it exists first, since the server might run without gmAdmin:
 
@@ -28,6 +30,44 @@ if GMADMIN then GMADMIN.Log(ply, "bought a house") end
 | `GMADMIN.RegisterMenuAction(name, def)` | Adds an action the in-game menu (or your own menu code) can call. See below. |
 | `GMADMIN.RunMenuAction(ply, name, args, callback)` | Runs a menu action for an admin with the same permission checks as the menu. `callback(ok, dataOrError)`. |
 | `GMADMIN.Ready` | `true` once the addon has read its settings and is talking to gmAdmin. |
+
+
+## Map API
+
+gmAdmin has no map of its own. A gamemode or addon that has one (a GPS, a phone map, OpenRP's map) tells gmAdmin about it, and gmAdmin:
+- shows **Teleport: Waypoint** in the menu (only once something has registered a map),
+- shares the waypoints with the panel and plugins (`api.map`, see [plugins.md](plugins.md)), so other addons, games and plugins can use the same info.
+
+| Function (server) | Description |
+| --- | --- |
+| `GMADMIN.Map.Register(name)` | Says this server has a map. Call it when your map loads; the Waypoint option shows up for admins. Setting a waypoint registers too. |
+| `GMADMIN.Map.SetWaypoint(ply, pos, label, source)` | Sets the player's waypoint. `pos` is a `Vector`, or `{ x =, y = }` for maps that only know 2D positions (gmAdmin finds the ground there, nearest to the player's height). `nil` clears it. `source` names your addon. Returns `false` if there is no ground at that spot. |
+| `GMADMIN.Map.GetWaypoint(ply)` | `pos, label, source`, or `nil`. |
+| `GMADMIN.Map.IsEnabled()` | `true` once something registered a map. |
+
+| Hook | Realm | Arguments | When |
+| --- | --- | --- | --- |
+| `gmAdmin_WaypointChanged` | server | `ply, pos, label, source` | A waypoint was set or cleared (`pos` is `nil`), by Lua, the panel or a plugin. Update your map with it. |
+
+```lua
+-- In your map addon
+hook.Add("Initialize", "MyMap_gmAdmin", function()
+    if GMADMIN and GMADMIN.Map then GMADMIN.Map.Register("MyMap") end
+end)
+
+-- When the player places a waypoint on your map
+net.Receive("MyMap_SetWaypoint", function(_, ply)
+    local x, y = net.ReadFloat(), net.ReadFloat()
+    if GMADMIN and GMADMIN.Map then GMADMIN.Map.SetWaypoint(ply, { x = x, y = y }, "Marker", "MyMap") end
+end)
+
+-- Waypoints set by others (a plugin, another addon) show up on your map too
+hook.Add("gmAdmin_WaypointChanged", "MyMap", function(ply, pos, label, source)
+    if source ~= "MyMap" then MyMap.ShowWaypoint(ply, pos, label) end
+end)
+```
+
+Waypoints are cleared when the player leaves or the server restarts.
 
 
 ## Client functions

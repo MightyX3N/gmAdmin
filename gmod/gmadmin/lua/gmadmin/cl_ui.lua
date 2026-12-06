@@ -74,6 +74,7 @@ local ICON_ORDER = {
     "announcement", "center_focus_weak", "groups", "expand_more", "code", "search", "filter_alt",
     "swap_vert", "directions_walk", "drive_eta", "close", "flash_on", "person", "format_list_bulleted",
     "menu_book", "block", "create", "error", "report_problem", "help", "arrow_drop_down",
+    "check_box", "check_box_outline_blank", "admin_panel_settings", "place",
 }
 local ICON_COLS = 8
 local iconIndex = {}

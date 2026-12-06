@@ -1,5 +1,6 @@
 const modulename = 'FxPlayerlist';
 import { cloneDeep } from 'lodash-es';
+import { mapData } from '@lib/mapData';
 import { ServerPlayer } from '@lib/player/playerClasses.js';
 import { DatabaseActionWarnType, DatabasePlayerType } from '@modules/Database/databaseTypes';
 import consoleFactory from '@lib/console';
@@ -236,6 +237,7 @@ export default class FxPlayerlist {
                 if (typeof payload.id !== 'number') throw new Error(`invalid player id`);
                 if (!(this.#playerlist[payload.id] instanceof ServerPlayer)) throw new Error(`player id not found`);
                 this.#playerlist[payload.id]!.disconnect();
+                mapData.handlePlayerDropped(payload.id);
                 this.joinLeaveLog.push([currTs, false]);
                 const reasonCategory = txCore.metrics.playerDrop.handlePlayerDrop(payload);
                 if (reasonCategory !== false) {

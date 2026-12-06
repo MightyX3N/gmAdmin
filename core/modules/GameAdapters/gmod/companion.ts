@@ -88,6 +88,9 @@ export const writeRuntimeFile = async (ctx: SpawnContext) => {
         mutex: ctx.mutex,
         features: ctx.gameFeatures,
         phrases: getGamePhrases(),
+        //for the in-game "Add Admin" form, same list as the web panel
+        adminPermissions: Object.entries(txCore.adminStore.registeredPermissions as Record<string, string>)
+            .map(([key, label]) => ({ key, label })),
         writtenAt: Date.now(),
     });
     //Old event files from the last run

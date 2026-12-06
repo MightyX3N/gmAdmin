@@ -97,6 +97,10 @@ exports.register = (api) => {
 | `api.getPlayers()` | The players online: `{ netid, displayName, pureName, license }[]`. `netid` is the player's UserID in Lua and `license` is their SteamID64. |
 | `api.isServerOnline()` | Whether the server process is running. |
 | `api.getServerPath()` | The server folder. |
+| `api.map.getWaypoint(netid)` | The player's waypoint `{ x, y, z, label, source }`, or `null`. Waypoints come from the game's map addons (see [lua.md](lua.md#map-api)). |
+| `api.map.getWaypoints()` | All waypoints, by netid. |
+| `api.map.setWaypoint(netid, point)` | Sets a player's waypoint (`{ x, y, z, label }`, or `null` to clear it). The game gets it right away (Lua hook `gmAdmin_WaypointChanged`, source `plugin:<id>`), so Teleport: Waypoint goes there. |
+| `api.map.onWaypoint(handler)` | `handler(netid, point, source)` runs when any waypoint changes (`point` is `null` when cleared). Returns a function that stops it; it stops by itself when the plugin unloads. |
 | `api.registerGameAdapter(adapter)` | Adds another game (see below). |
 | `api.onShutdown(handler)` | Runs when the plugin is disabled, reloaded or removed, or gmAdmin stops. Clear timers here. |
 

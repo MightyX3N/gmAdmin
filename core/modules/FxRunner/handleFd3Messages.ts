@@ -1,4 +1,5 @@
 import { anyUndefined } from '@lib/misc';
+import { mapData } from '@lib/mapData';
 import consoleFactory from '@lib/console';
 const console = consoleFactory('FXProc:FD3');
 
@@ -167,6 +168,8 @@ export const handleServerPayload = (mutex: string, payload: any) => {
             txCore.database.actions.ackWarn(payload.actionId);
         } else if (payload.type === 'gmAdminPluginEvent') {
             txCore.pluginManager.handleServerEvent(payload);
+        } else if (payload.type === 'gmAdminMap') {
+            mapData.handleGamePayload(payload);
         } else {
             return false;
         }

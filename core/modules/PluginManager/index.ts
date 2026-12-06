@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { mapData, type MapPoint } from '@lib/mapData';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import fse from 'fs-extra';
@@ -228,6 +229,17 @@ export default class PluginManager {
                 return txCore.fxRunner.sendRawCommand(command, SYM_SYSTEM_AUTHOR);
             },
             getPlayers: () => txCore.fxPlayerlist.getPlayerList(),
+            /** gmAdmin's map API: waypoints shared between the game, gmAdmin and plugins */
+            map: Object.freeze({
+                getWaypoint: (netid: number) => mapData.getWaypoint(netid),
+                getWaypoints: () => mapData.getWaypoints(),
+                /** point = { x, y, z, label? } or null to clear. Also sent to the game server. */
+                setWaypoint: (netid: number, point: MapPoint | null) => mapData.setWaypoint(netid, point, `plugin:${id}`),
+                onWaypoint: (handler: (netid: number, point: MapPoint | null, source: string) => void) => {
+                    const off = mapData.onWaypoint(handler);
+                    plugin.shutdownHandlers.push(() => { off(); });
+                },
+            }),
             isServerOnline: () => !!txCore.fxRunner.child?.isAlive,
             getServerPath: () => txConfig.server.dataPath,
             onShutdown: (handler: () => void) => {

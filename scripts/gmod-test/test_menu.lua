@@ -140,6 +140,7 @@ FAKE.respond(true, {
 })
 shot("09_modal_actions")
 check(GA.Menu.modal.details ~= nil, "details loaded")
+local botDetails = GA.Menu.modal.details
 
 -- Finds drawn text, also when drawn letter by letter (letter-spaced labels)
 local function findText(text)
@@ -147,7 +148,7 @@ local function findText(text)
         local o = FAKE.ops[i]
         if o[1] == "text" and o[2] == text then return o[6], o[7] end
     end
-    for i = 1, #FAKE.ops do
+    for i = #FAKE.ops, 1, -1 do -- the last drawn (topmost) first
         local o = FAKE.ops[i]
         if o[1] == "text" and o[2] == text:sub(1, 1) then
             local s, j = "", i
@@ -199,12 +200,91 @@ check(req and req.data[2] == "warn" and req.data[3]:find("Stop spawning"), "warn
 FAKE.respond(true, {})
 check(#FAKE.notices == 1 and FAKE.notices[1].text == "Player warned!", "one 'Player warned!' notification")
 
+-- Give Admin from the player window: the form opens with the SteamID64 of the player clicked
+print("Give Admin (player window)")
+if GA.Menu.modal.loading then FAKE.respond(true, botDetails) end -- details reloaded after the warn
+FAKE.frame(2)
+check(clickText("GIVE ADMIN"), "GIVE ADMIN clicked")
+FAKE.frame(2)
+local form = GA.Menu.adminForm
+check(form and form.locked and form.steamId == "76561197960287930", "form opens with the player's SteamID64, not editable")
+check(form and form.name == "Bot01", "account name filled in from the Steam name")
+check(IsValid(GA.Menu.entries["admin_name"]) and not IsValid(GA.Menu.entries["admin_steamid"]), "only the name can be typed in")
+shot("15b_give_admin_form")
+check(clickText("Heal"), "a permission checkbox clicked (Heal)")
+check(clickText("Kick"), "a permission checkbox clicked (Kick)")
+check(form.perms["players.heal"] and form.perms["players.kick"], "permissions ticked")
+check(findText("All Permissions") ~= nil and findText("Manage Admins") ~= nil, "panel permissions listed too")
+shot("15c_give_admin_ticked")
+clearLogs()
+check(clickText("GIVE ADMIN"), "GIVE ADMIN (submit) clicked")
+req = FAKE.lastSent("gmadmin_menu_req")
+local sentArgs = req and util.JSONToTable(req.data[3])
+check(req and req.data[2] == "addAdmin" and sentArgs.steamId == "76561197960287930" and sentArgs.name == "Bot01", "addAdmin request has the SteamID64 and name")
+check(sentArgs and #sentArgs.permissions == 2, "only the ticked permissions are sent")
+FAKE.respond(true, { name = "Bot01", password = "ABCD-EFGH-JKLM" })
+FAKE.frame(2)
+shot("15d_give_admin_done")
+check(findText("ABCD-EFGH-JKLM") ~= nil, "backup password shown once")
+check(clickText("DONE"), "Done closes the form")
+check(GA.Menu.adminForm == nil and GA.Menu.modal ~= nil, "back to the player window")
+
 -- Escape closes the window, then the menu
 FAKE.key(KEY_ESCAPE)
 check(GA.Menu.modal == nil, "Esc closes the player window")
 FAKE.key(KEY_BACKSPACE)
 FAKE.frame(20)
 check(not GA.Menu.visible, "Backspace closes the menu")
+
+-- Add Admin on the main page: type a SteamID64 (of someone online fills their name in)
+print("Add Admin (main page)")
+FAKE.netIn("gmadmin_open_menu", { 0 })
+FAKE.frame(20)
+if GA.Menu.page ~= 1 then FAKE.key(KEY_TAB) FAKE.frame(5) end
+shot("18b_main_again")
+check(clickText("Add Admin"), "Add Admin item clicked")
+if not GA.Menu.adminForm then FAKE.key(KEY_ENTER) end
+FAKE.frame(2)
+check(GA.Menu.adminForm and not GA.Menu.adminForm.locked, "Add Admin form open, SteamID64 editable")
+local sidEntry = GA.Menu.entries["admin_steamid"]
+check(IsValid(sidEntry), "SteamID64 field")
+FAKE.click(sidEntry.absX + 5, sidEntry.absY + 5)
+FAKE.type(me:SteamID64())
+FAKE.frame()
+check(GA.Menu.entries["admin_name"]:GetValue() == "Saint_MightyX3N", "typed SteamID64 of an online player fills in the name")
+shot("19_add_admin_form")
+clearLogs()
+FAKE.key(KEY_ENTER)
+req = FAKE.lastSent("gmadmin_menu_req")
+check(req and req.data[2] == "addAdmin", "Enter sends addAdmin")
+FAKE.respond(false, { error = "Username already taken" })
+check(#FAKE.notices == 1 and FAKE.notices[1].kind == NOTIFY_ERROR and GA.Menu.adminForm ~= nil, "error shown, form stays open")
+FAKE.key(KEY_ESCAPE)
+check(GA.Menu.adminForm == nil and GA.Menu.visible, "Esc closes only the form")
+
+-- Waypoint: hidden until something on the server has a map
+print("Waypoint option")
+GA.Menu.sel = 2
+local function hasWaypoint()
+    for _ = 1, 4 do
+        FAKE.key(KEY_RIGHT)
+        FAKE.frame()
+        if findText("Waypoint") then return true end
+    end
+    return false
+end
+check(not hasWaypoint(), "no Waypoint option without a map")
+FAKE.netIn("gmadmin_map_state", { true })
+check(hasWaypoint(), "Waypoint option once a map is registered")
+shot("20_teleport_waypoint")
+clearLogs()
+FAKE.key(KEY_ENTER)
+req = FAKE.lastSent("gmadmin_menu_req")
+check(req and req.data[2] == "tpWaypoint", "Enter on Waypoint sends tpWaypoint")
+FAKE.respond(true, {})
+check(#FAKE.notices == 1, "one notification")
+FAKE.key(KEY_BACKSPACE)
+FAKE.frame(20)
 
 -- Warning screen
 print("Warning screen")

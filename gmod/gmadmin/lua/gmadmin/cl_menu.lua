@@ -58,8 +58,12 @@ net.Receive(GA.NET.setAdmin, function()
     menuEnabled = net.ReadBool()
     local len = net.ReadUInt(32)
     if len > 0 then
-        local phrases = util.JSONToTable(util.Decompress(net.ReadData(len)) or "")
-        if istable(phrases) then GA.Phrases = phrases end
+        local data = util.JSONToTable(util.Decompress(net.ReadData(len)) or "")
+        if istable(data) then
+            if istable(data.phrases) then GA.Phrases = data.phrases end
+            GA.AdminPermissions = istable(data.permissions) and data.permissions or {}
+            GA.MapEnabled = data.mapEnabled == true
+        end
     end
     if isAdmin then
         GA.MyAdmin = { name = name, perms = perms }
@@ -70,6 +74,11 @@ net.Receive(GA.NET.setAdmin, function()
             MsgC(GA.COLOR, "[gmAdmin] ", color_white, "Admin auth: " .. reason .. "\n")
         end
     end
+end)
+
+-- Something on the server has a map (GMADMIN.Map): the Teleport item gets Waypoint
+net.Receive(GA.NET.mapState, function()
+    GA.MapEnabled = net.ReadBool()
 end)
 
 --- Sends a menu action to the server. cb(ok, data)
@@ -285,9 +294,11 @@ local function outlinedField(id, x, y, w, h, opts)
     local font = F(16)
     local _, lineH = GA.TextSize("Ag", font)
     if opts.readonly then
-        GA.Text(GA.Ellipsis(opts.display or "", font, w - S(14) - S(32)), font, x + S(14), y + (h - lineH) / 2, TH.text)
-        GA.Icon("arrow_drop_down", x + w - S(32), y + (h - S(24)) / 2, S(24), TH.text)
-        region(x, y, w, h, { click = opts.onClick })
+        GA.Text(GA.Ellipsis(opts.display or "", font, w - S(14) - S(32)), font, x + S(14), y + (h - lineH) / 2, opts.noArrow and TH.textSecondary or TH.text)
+        if not opts.noArrow then
+            GA.Icon("arrow_drop_down", x + w - S(32), y + (h - S(24)) / 2, S(24), TH.text)
+            region(x, y, w, h, { click = opts.onClick })
+        end
     else
         local padY = opts.multiline and S(16) or (h - lineH) / 2
         textEntry(id, x + S(12), y + padY - S(2), w - S(24), h - padY * 2 + S(4), opts)
@@ -344,6 +355,7 @@ function M.Close(instant)
     M.closingAt = RealTime()
     M.popup = nil
     closeDialog()
+    M.adminForm = nil
     M.modal = nil
     if instant and IsValid(M.panel) then M.panel:Remove() end
 end
@@ -416,6 +428,9 @@ local mainItems = {
         title = function() return T("page_main.teleport.title") end,
         perm = "players.teleport",
         actions = {
+            { name = "page_main.teleport.waypoint.title", label = "page_main.teleport.waypoint.label", icon = "place",
+                visible = function() return GA.MapEnabled end,
+                run = function() run("tpWaypoint", {}, T("page_main.teleport.generic_success")) end },
             { name = "page_main.teleport.coords.title", label = "page_main.teleport.coords.label", icon = "gps_fixed",
                 run = function()
                     GA.OpenDialog({
@@ -525,6 +540,13 @@ local mainItems = {
             GA.Notice(T(GA.ShowPlayerIds and "page_main.player_ids.alert_show" or "page_main.player_ids.alert_hide"))
         end,
     },
+    {
+        title = function() return "Add Admin" end,
+        rawLabel = "Give someone access to gmAdmin by their SteamID64",
+        perm = "manage.admins",
+        icon = "admin_panel_settings",
+        run = function() GA.OpenAdminForm({}) end,
+    },
 }
 GA.MenuItems = mainItems
 
@@ -539,10 +561,25 @@ function GA.AddMenuItem(item)
     mainItems[#mainItems + 1] = item
 end
 
+--- The options of a multi-action item that are available right now
+local function getActions(item)
+    local out = {}
+    for _, a in ipairs(item.actions) do
+        if not a.visible or a.visible() then out[#out + 1] = a end
+    end
+    return out
+end
+
+local function currentAction(item)
+    local acts = getActions(item)
+    local i = math.Clamp(M.opt[item] or 1, 1, #acts)
+    M.opt[item] = i
+    return acts[i]
+end
+
 local function itemLabel(item)
     if item.actions then
-        local a = item.actions[M.opt[item] or 1]
-        return T(a.label)
+        return T(currentAction(item).label)
     end
     return item.rawLabel or (item.label and T(item.label)) or ""
 end
@@ -553,7 +590,7 @@ local function activateItem(item)
     end
     sndEnter()
     if item.actions then
-        item.actions[M.opt[item] or 1].run()
+        currentAction(item).run()
     else
         item.run()
     end
@@ -562,7 +599,7 @@ end
 local function cycleOption(item, dir)
     if not item.actions then return end
     sndMove()
-    local n = #item.actions
+    local n = #getActions(item)
     M.opt[item] = ((M.opt[item] or 1) - 1 + dir) % n + 1
 end
 
@@ -628,7 +665,7 @@ local function drawMainList(x, y, w)
         local title = item.title()
         local optName
         if item.actions then
-            local a = item.actions[M.opt[item] or 1]
+            local a = currentAction(item)
             icon = a.icon or icon
             optName = T(a.name)
         end
@@ -963,6 +1000,21 @@ local function drawActionsTab(m, x, y, w)
         { T("player_modal.actions.moderation.options.dm"), "players.direct_message", reasonDialog("dm", "dm", "message") },
         { T("player_modal.actions.moderation.options.warn"), "players.warn", reasonDialog("warn", "warn", "reason") },
         { T("player_modal.actions.moderation.options.kick"), "players.kick", reasonDialog("kick", "kick", "reason") },
+        { T("player_modal.actions.moderation.options.set_admin"), "manage.admins", function()
+            -- The SteamID64 of the player you clicked: from their Steam identifier, or the player online
+            local steamId
+            local p = m.details and m.details.player
+            for _, id in ipairs(p and p.idsOnline or {}) do
+                local sid = tostring(id):match("^steam:(%d+)$")
+                if sid then steamId = sid break end
+            end
+            local ent = Player(m.id)
+            if not steamId and IsValid(ent) and not ent:IsBot() then steamId = ent:SteamID64() end
+            if not steamId or steamId == "0" or steamId == "" then
+                return GA.Notice("This player has no SteamID64 (bots can't be admins).", "error")
+            end
+            GA.OpenAdminForm({ steamId = steamId, name = (p and p.displayName) or m.name, locked = true })
+        end },
     })
     section(T("player_modal.actions.interaction.title"), {
         { T("player_modal.actions.interaction.options.heal"), "players.heal", function()
@@ -1405,6 +1457,200 @@ local function drawDialog()
     textButton(T("common.cancel"), rx - sw2 - S(8), cy, TH.textSecondary, closeDialog, true)
 end
 
+
+-- =============================================
+-- Add Admin form (from a player's window, or typing a SteamID64), like the panel's
+-- =============================================
+--- Turns a Steam name into a valid account name (3-20 letters, numbers, . - _)
+local function accountNameFrom(steamName)
+    local n = tostring(steamName or ""):gsub("[^%w_%.%-]", "")
+    n = n:gsub("[%.%-][%.%-]+", "-"):gsub("^[%.%-]+", ""):gsub("[%.%-]+$", "")
+    n = n:sub(1, 20):gsub("[%.%-]+$", "")
+    if #n < 3 then n = (n .. "admin"):sub(1, 20) end
+    return n
+end
+
+function GA.OpenAdminForm(opts)
+    dropEntriesWith("admin_")
+    M.popup = nil
+    local name = opts.name and accountNameFrom(opts.name) or ""
+    M.adminForm = {
+        steamId = opts.steamId or "",
+        name = name,
+        autoName = name ~= "",
+        locked = opts.locked == true,
+        perms = {},
+        scroll = 0,
+    }
+end
+
+local function closeAdminForm()
+    M.adminForm = nil
+    dropEntriesWith("admin_")
+end
+
+-- The permissions the panel shows in red
+local DANGEROUS = { all_permissions = true, ["manage.admins"] = true, ["console.write"] = true, ["settings.write"] = true }
+
+local function checkbox(label, x, y, w, checked, danger, onToggle)
+    local h = S(32)
+    local font = F(14)
+    if hovered(x, y, w, h) then GA.Box(S(16), x - S(4), y, S(32) + S(4), h, Color(255, 255, 255, 20)) end
+    GA.Icon(checked and "check_box" or "check_box_outline_blank", x, y + (h - S(24)) / 2, S(24), checked and TH.primary or TH.textSecondary)
+    GA.Text(GA.Ellipsis(label, font, w - S(32)), font, x + S(32), y + h / 2, danger and TH.error or TH.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+    region(x, y, w, h, { click = function() sndMove() onToggle() end })
+    return h
+end
+
+local function submitAdminForm()
+    local f = M.adminForm
+    if not f or f.busy then return end
+    local steamId = f.locked and f.steamId or (IsValid(M.entries["admin_steamid"]) and string.Trim(M.entries["admin_steamid"]:GetValue()) or "")
+    local name = IsValid(M.entries["admin_name"]) and string.Trim(M.entries["admin_name"]:GetValue()) or f.name
+    if steamId == "" then return GA.Notice("Enter a SteamID64.", "error") end
+    if name == "" then return GA.Notice("Enter an account name.", "error") end
+    local perms = {}
+    for _, p in ipairs(GA.AdminPermissions or {}) do
+        if f.perms[p.key] then perms[#perms + 1] = p.key end
+    end
+    f.busy = true
+    GA.MenuRequest("addAdmin", { steamId = steamId, name = name, permissions = perms, autoName = f.autoName and name == f.name }, function(ok, data)
+        if M.adminForm ~= f then return end
+        f.busy = false
+        if ok then
+            f.result = { name = data.name or name, password = data.password or "" }
+            dropEntriesWith("admin_")
+        else
+            GA.Notice(data.error or T("misc.unknown_error"), "error")
+        end
+    end)
+end
+
+local function drawAdminForm()
+    local f = M.adminForm
+    local sw, sh = ScrW(), ScrH()
+    surface.SetDrawColor(TH.backdrop)
+    surface.DrawRect(0, 0, sw, sh)
+    region(0, 0, sw, sh, { click = function() if not f.busy then closeAdminForm() end end })
+    local w = math.min(S(900), sw - S(64))
+    local pad = S(24)
+    local fTitle, fBody = F(20, 500), F(16)
+    local _, titleLH = GA.TextSize("Ag", fTitle)
+    local _, bodyLH = GA.TextSize("Ag", fBody)
+
+    -- Done: show the backup password once
+    if f.result then
+        local h = S(16) + titleLH + S(16) + bodyLH * 2 + S(16) + S(48) + S(16) + S(36) + S(16)
+        local x, y = (sw - w) / 2, (sh - h) / 2
+        GA.Box(S(4), x, y, w, h, TH.bg)
+        region(x, y, w, h, { block = true })
+        GA.Text("Admin added", fTitle, x + pad, y + S(16), TH.primary)
+        local cy = y + S(16) + titleLH + S(16)
+        GA.Text(f.result.name .. " can now log in to the panel with Steam, and gets the in-game menu right away.", fBody, x + pad, cy, TH.textSecondary)
+        cy = cy + bodyLH
+        GA.Text("Their backup password, shown only this once:", fBody, x + pad, cy, TH.textSecondary)
+        cy = cy + bodyLH + S(16)
+        local bw = w - pad * 2
+        GA.Box(S(8), x + pad, cy, bw, S(48), TH.paper)
+        GA.Text(f.result.password, F(18, 600, true), x + pad + S(15), cy + S(24), TH.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+        local cbx = x + pad + bw - S(48)
+        if hovered(cbx, cy, S(48), S(48)) then GA.Box(S(24), cbx, cy, S(48), S(48), Color(255, 255, 255, 20)) end
+        GA.Icon("file_copy", cbx + S(12), cy + S(12), S(24), TH.text)
+        region(cbx, cy, S(48), S(48), { click = function() SetClipboardText(f.result.password) GA.Notice(T("common.copied")) end })
+        cy = cy + S(48) + S(16)
+        textButton("Done", x + w - S(8), cy, TH.primary, closeAdminForm, true)
+        return
+    end
+
+    -- Form. Permissions like the panel's form: panel permissions on the left, player
+    -- permissions on the right, the dangerous ones in red
+    local perms = GA.AdminPermissions or {}
+    local left, right = {}, {}
+    for _, p in ipairs(perms) do
+        local isPlayer = p.key:sub(1, 8) == "players." or p.key:sub(1, 5) == "menu."
+        if isPlayer then right[#right + 1] = p else left[#left + 1] = p end
+    end
+    local twoCols = w >= S(600)
+    local cells = {} -- { perm, col, row }
+    if twoCols then
+        for i, p in ipairs(left) do cells[#cells + 1] = { p, 0, i - 1 } end
+        for i, p in ipairs(right) do cells[#cells + 1] = { p, 1, i - 1 } end
+    else
+        for i, p in ipairs(left) do cells[#cells + 1] = { p, 0, i - 1 } end
+        for i, p in ipairs(right) do cells[#cells + 1] = { p, 0, #left + i - 1 } end
+    end
+    local rows = twoCols and math.max(#left, #right) or (#left + #right)
+    local rowH = S(32)
+    local fieldH = S(40)
+    local stackFields = w < S(560)
+    local fieldsH = stackFields and (fieldH * 2 + S(16)) or fieldH
+    local fixedH = S(16) + titleLH + S(12) + bodyLH + S(20) + fieldsH + S(20) + bodyLH + S(8)
+    local bottomH = S(8) + S(36) + S(8)
+    local gridH = math.max(math.min(rows * rowH, sh - S(64) - fixedH - bottomH), rowH * 3)
+    local h = fixedH + gridH + bottomH
+    local x, y = (sw - w) / 2, (sh - h) / 2
+    GA.Box(S(4), x, y, w, h, TH.bg)
+    region(x, y, w, h, { block = true })
+
+    GA.Text(f.locked and ("Give Admin to " .. f.name) or "Add Admin", fTitle, x + pad, y + S(16), TH.primary)
+    local cy = y + S(16) + titleLH + S(12)
+    GA.Text(GA.Ellipsis("They log in to the panel with Steam, and get the in-game menu right away.", fBody, w - pad * 2), fBody, x + pad, cy, TH.textSecondary)
+    cy = cy + bodyLH + S(20)
+
+    -- SteamID64 and account name
+    local fw = stackFields and (w - pad * 2) or ((w - pad * 2 - S(16)) / 2)
+    outlinedField("admin_steamid", x + pad, cy, fw, fieldH, {
+        label = "SteamID64", value = f.steamId, readonly = f.locked, display = f.steamId, noArrow = true,
+        onEnter = submitAdminForm,
+        -- Typed the SteamID64 of someone who is online: fill in their name (unless you typed one)
+        onChange = function(val)
+            local entry = M.entries["admin_name"]
+            if not IsValid(entry) or (entry:GetValue() ~= "" and entry:GetValue() ~= f.name) then return end
+            val = string.Trim(val)
+            for _, pl in ipairs(player.GetAll()) do
+                if not pl:IsBot() and pl:SteamID64() == val then
+                    f.name = accountNameFrom(pl:Nick())
+                    f.autoName = true
+                    entry:SetValue(f.name)
+                    return
+                end
+            end
+        end,
+    })
+    local nx, ny = stackFields and (x + pad) or (x + pad + fw + S(16)), stackFields and (cy + fieldH + S(16)) or cy
+    outlinedField("admin_name", nx, ny, fw, fieldH, {
+        label = "Account name", value = f.name, onEnter = submitAdminForm,
+    })
+    cy = cy + fieldsH + S(20)
+
+    -- Permissions
+    GA.Text("Permissions", F(16, 500), x + w / 2, cy, TH.text, TEXT_ALIGN_CENTER)
+    cy = cy + bodyLH + S(8)
+    local colW = twoCols and (w - pad * 2) / 2 or (w - pad * 2)
+    f.scroll = math.Clamp(f.scroll, 0, math.max(rows * rowH - gridH, 0))
+    render.SetScissorRect(x, cy, x + w, cy + gridH, true)
+    for _, c in ipairs(cells) do
+        local p, col, row = c[1], c[2], c[3]
+        local px, py = x + pad + col * colW, cy + row * rowH - f.scroll
+        if py + rowH > cy and py < cy + gridH then
+            checkbox(p.label, px, py, colW - S(8), f.perms[p.key] == true, DANGEROUS[p.key], function()
+                f.perms[p.key] = not f.perms[p.key] or nil
+            end)
+        end
+    end
+    render.SetScissorRect(0, 0, 0, 0, false)
+    region(x, cy, w, gridH, { wheel = function(d) f.scroll = f.scroll - d * rowH end, passthrough = true })
+    cy = cy + gridH + S(8)
+
+    -- Actions
+    if f.busy then
+        GA.Spinner(x + w - S(40), cy + S(18), S(12), TH.primary)
+        return
+    end
+    local bw = textButton(f.locked and "Give Admin" or "Add Admin", x + w - S(8), cy, TH.primary, submitAdminForm, true)
+    textButton(T("common.cancel"), x + w - S(8) - bw - S(8), cy, TH.textSecondary, closeAdminForm, true)
+end
+
 local function drawPopup()
     local p = M.popup
     local itemH = S(36)
@@ -1438,7 +1684,7 @@ end
 local function paint(self, w, h)
     M.frame = M.frame + 1
     M.regions = {}
-    topLayer = M.popup and LAYER_POPUP or (M.dialog and LAYER_DIALOG) or (M.modal and LAYER_MODAL) or LAYER_PAGE
+    topLayer = M.popup and LAYER_POPUP or ((M.dialog or M.adminForm) and LAYER_DIALOG) or (M.modal and LAYER_MODAL) or LAYER_PAGE
     surface.SetAlphaMultiplier(M.alpha)
 
     drawLayer = LAYER_PAGE
@@ -1454,6 +1700,10 @@ local function paint(self, w, h)
     if M.modal then
         drawLayer = LAYER_MODAL
         drawModal()
+    end
+    if M.adminForm then
+        drawLayer = LAYER_DIALOG
+        drawAdminForm()
     end
     if M.dialog then
         drawLayer = LAYER_DIALOG
@@ -1507,6 +1757,11 @@ end
 local function onKeyCodePressed(self, key)
     if M.popup then
         if key == KEY_ESCAPE or key == KEY_BACKSPACE then M.popup = nil end
+        return
+    end
+    if M.adminForm then
+        if key == KEY_ESCAPE or key == KEY_BACKSPACE then closeAdminForm()
+        elseif (key == KEY_ENTER or key == KEY_PAD_ENTER) and not M.adminForm.result then submitAdminForm() end
         return
     end
     if M.dialog then
@@ -1589,6 +1844,7 @@ end
 hook.Add("OnPauseMenuShow", "gmAdmin_Menu", function()
     if not M.visible then return end
     if M.popup then M.popup = nil
+    elseif M.adminForm then closeAdminForm()
     elseif M.dialog then closeDialog()
     elseif M.modal then closeModal()
     else M.Close() end

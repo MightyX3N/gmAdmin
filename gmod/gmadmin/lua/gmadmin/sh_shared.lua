@@ -12,6 +12,7 @@ GA.NET = {
     notify = "gmadmin_notify",
     frozen = "gmadmin_frozen",
     drunk = "gmadmin_drunk",
+    mapState = "gmadmin_map_state",
 }
 
 GA.COLOR = Color(76, 175, 230)

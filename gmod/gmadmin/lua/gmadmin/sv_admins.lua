@@ -6,16 +6,18 @@ GA.Admins = GA.Admins or {} -- [userid] = { name, perms }
 local failedAuths = {}
 local AUTH_COOLDOWN = 15
 
--- The menu's texts, in the panel's language (only admins get them)
-local menuPhrases
-local function getMenuPhrases()
-    if menuPhrases then return menuPhrases end
-    local out = {}
+-- What the menu needs (only admins get it): its texts in the panel's language,
+-- the permission list for the Add Admin form, and whether the server has a map
+local function getMenuData()
+    local phrases = {}
     for k, v in pairs(GA.Phrases) do
-        if k:sub(1, 9) == "nui_menu." then out[k] = v end
+        if k:sub(1, 9) == "nui_menu." then phrases[k] = v end
     end
-    menuPhrases = util.Compress(util.TableToJSON(out))
-    return menuPhrases
+    return util.Compress(util.TableToJSON({
+        phrases = phrases,
+        permissions = GA.Runtime.adminPermissions or {},
+        mapEnabled = GA.Map and GA.Map.IsEnabled() or false,
+    }))
 end
 
 local function sendAdminState(ply, name, perms, reason)
@@ -26,7 +28,7 @@ local function sendAdminState(ply, name, perms, reason)
         net.WriteString(reason or "")
         net.WriteBool(GA.Features.menuEnabled ~= false)
         if name ~= false then
-            local data = getMenuPhrases()
+            local data = getMenuData()
             net.WriteUInt(#data, 32)
             net.WriteData(data, #data)
         else
@@ -230,6 +232,14 @@ actions.tpCoords = { perm = "players.teleport", run = function(ply, args)
     if not x or not y or not z then return false, GA.T("nui_menu.page_main.teleport.coords.dialog_error") end
     teleport(ply, Vector(x, y, z))
     menuLog(ply, ("teleported to coordinates (x=%.3f, y=%.3f, z=%.3f)"):format(x, y, z), "teleportCoords")
+    return true
+end }
+
+actions.tpWaypoint = { perm = "players.teleport", run = function(ply)
+    local pos = GA.Map.GetWaypoint(ply)
+    if not pos then return false, GA.T("nui_menu.page_main.teleport.waypoint.error") end
+    teleport(ply, pos + Vector(0, 0, 8))
+    menuLog(ply, ("teleported to their waypoint (x=%.3f, y=%.3f, z=%.3f)"):format(pos.x, pos.y, pos.z), "teleportWaypoint")
     return true
 end }
 
@@ -523,6 +533,44 @@ end }
 
 actions.revoke = { perm = nil, async = true, run = function(ply, args, done)
     GA.AdminApi(ply, "POST", "/history/revokeAction", { actionId = tostring(args.actionId or "") }, apiDone(done))
+end }
+
+-- Add Admin: through the panel's own admin API, so the panel checks the permissions
+-- (manage.admins, and that you can't give permissions you don't have yourself)
+local function addAdminRequest(ply, name, steamId, perms, done)
+    GA.AdminApi(ply, "POST", "/adminManager/add", {
+        name = name, citizenfxID = steamId, discordID = "", permissions = perms,
+    }, function(ok, resp)
+        if not istable(resp) then return done(false, "No answer from gmAdmin.") end
+        if resp.type == "showPassword" then return done(true, { name = name, password = resp.password }) end
+        local msg = resp.message or resp.error or "Failed."
+        done(false, (msg:gsub("<br>", " "):gsub("%*%*", "")))
+    end)
+end
+
+actions.addAdmin = { perm = "manage.admins", async = true, run = function(ply, args, done)
+    local steamId = string.Trim(tostring(args.steamId or ""))
+    local name = string.Trim(tostring(args.name or ""))
+    if steamId == "" then return done(false, "Enter a SteamID64.") end
+    if name == "" then return done(false, "Enter an account name.") end
+    local perms = {}
+    for _, p in ipairs(istable(args.permissions) and args.permissions or {}) do
+        if isstring(p) then perms[#perms + 1] = p end
+    end
+    -- A name taken from the Steam name gets a number added if another admin already has it
+    local attempt = 1
+    local function try(tryName)
+        addAdminRequest(ply, tryName, steamId, perms, function(ok, data)
+            if not ok and args.autoName and attempt < 9 and tostring(data):find("already taken", 1, true) then
+                attempt = attempt + 1
+                local base = name:sub(1, 18)
+                return try(base .. attempt)
+            end
+            if ok then menuLog(ply, ("added %s (%s) as an admin"):format(data.name, steamId), "addAdmin") end
+            done(ok, data)
+        end)
+    end
+    try(name)
 end }
 
 actions.announce = { perm = "announcement", async = true, run = function(ply, args, done)
