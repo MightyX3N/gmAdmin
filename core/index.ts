@@ -21,7 +21,7 @@ try {
 } catch (error) {
     fatalError.Boot(0, 'Failed early process setup.', error);
 }
-console.log(`Starting gmAdmin v${txEnv.txaVersion}/b${txEnv.fxsVersionTag}...`);
+console.log(`Starting gmAdmin v${txEnv.txaVersion} (${txEnv.fxsVersionTag})...`);
 
 
 //Setting up txData & Profile
