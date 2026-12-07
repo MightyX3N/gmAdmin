@@ -6,6 +6,7 @@ import { UserError, checkCanStart, getNode, getServer, type UserRow } from './se
 import { makeWebsocketToken, type NodeRow, type ServerRow } from './wings';
 import { logActivity } from './activity';
 import { hubUrlForNode } from './localNode';
+import { consoleHistory, hubConsole } from './installWatch';
 
 /**
  * The server console in the browser: browser <-> hub <-> Wings.
@@ -78,6 +79,20 @@ const bridge = (client: WebSocket, srv: ServerRow, user: UserRow, publicUrl: () 
     upstream.on('error', (error) => sendClient('hub error', [`Lost the connection to the node: ${error.message}`]));
     upstream.on('close', () => client.close());
 
+    //lines from the hub itself (like a failed install it noticed)
+    const onHubLine = (serverId: number, line: { event: string, text: string }) => {
+        if (serverId === srv.id) sendClient(line.event, [line.text]);
+    };
+    const onHubStatus = (serverId: number) => {
+        if (serverId === srv.id) sendClient('hub status', [getServer(srv.id)?.status ?? '']);
+    };
+    hubConsole.on('line', onHubLine);
+    hubConsole.on('status', onHubStatus);
+    client.on('close', () => {
+        hubConsole.off('line', onHubLine);
+        hubConsole.off('status', onHubStatus);
+    });
+
     client.on('message', (data) => {
         let msg: any;
         try { msg = JSON.parse(data.toString()); } catch { return; }
@@ -100,7 +115,14 @@ const bridge = (client: WebSocket, srv: ServerRow, user: UserRow, publicUrl: () 
             logActivity({ userId: user.id, serverId: srv.id, event: `server:power.${action}`, ip });
         } else if (msg.event === 'send command') {
             if (current.status === 'suspended') return;
-        } else if (!['send logs', 'send stats'].includes(msg.event)) {
+        } else if (msg.event === 'send logs') {
+            //the console's history: kept install output, a stopped server's last output, or Wings' replay when running
+            void consoleHistory(current).then(({ lines, live }) => {
+                sendClient('history', [lines]);
+                if (live && upstream.readyState === WebSocket.OPEN) upstream.send(JSON.stringify({ event: 'send logs', args: [] }));
+            });
+            return;
+        } else if (msg.event !== 'send stats') {
             return; //auth and anything else stays between the hub and Wings
         }
         if (upstream.readyState === WebSocket.OPEN) upstream.send(JSON.stringify({ event: msg.event, args: msg.args ?? [] }));

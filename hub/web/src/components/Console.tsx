@@ -55,8 +55,18 @@ export default function Console({ serverId, canSend, events }: { serverId: numbe
                 const arg = msg.args?.[0];
                 switch (msg.event) {
                     case 'auth success':
-                        term.clear();
                         ws.send(JSON.stringify({ event: 'send logs', args: [null] }));
+                        break;
+                    case 'history':
+                        //everything the hub has for this server (install output, or the last run), replacing what's shown
+                        term.reset();
+                        for (const line of (Array.isArray(arg) ? arg : [])) term.writeln(String(line));
+                        break;
+                    case 'hub message':
+                        term.writeln(`\x1b[36m[hub] ${arg}\x1b[0m`);
+                        break;
+                    case 'hub status':
+                        eventsRef.current?.onStatus?.(String(arg) === 'install_failed' ? 'install_failed' : String(arg));
                         break;
                     case 'console output':
                     case 'install output':

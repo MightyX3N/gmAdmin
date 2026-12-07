@@ -39,6 +39,8 @@ Both the hub and Wings use the machine's network (`network_mode: host`), so they
 
 The address you used for the first setup becomes the hub's public address (change it in **Settings** if needed, for example to your HTTPS domain). For HTTPS, put a reverse proxy (Caddy, nginx, Traefik) in front of port 8000 and set `HUB_TRUST_PROXY=true`.
 
+**Wings' folders must stay where they are.** `/var/lib/pelican`, `/var/log/pelican`, `/tmp/pelican` and `/etc/pelican` must be the same folders on the machine as inside Wings. Wings starts each game server as its own container and gives Docker these paths, so if an app manager (or you) points them somewhere else, installs fail with `bind source path does not exist`. The hub notices when an install never starts and says so in the server's console.
+
 To run only the hub on a machine (with game servers on other machines), use `docker-compose.hub-only.yml` instead.
 
 | Variable | Default | |
@@ -127,3 +129,20 @@ if (!crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers['x-gm
 
 - SFTP (Wings has it, the hub doesn't hand out logins yet): use the Files page in each server's gmAdmin panel.
 - Backups and moving servers between nodes.
+
+## Console history
+
+A server's console keeps its history when you leave the page or reload:
+- **While installing / after a failed install:** the hub follows every install itself (also when nobody has the page open) and keeps its output. If the node never starts the install (for example because the container can't be made), the hub marks it failed after about a minute and explains why.
+- **Running:** the node replays the server's recent output.
+- **Stopped:** the end of its last run, or the install output if it hasn't run yet.
+
+## Planned: playit.gg
+
+So players can join servers without opening ports. Not built yet. The plan, from how ZeroOS does it ([PLAYITDocs](https://github.com/MightyX3N/PLAYITDocs)):
+- **One playit agent for the hub**, linked to the host's account with playit's claim link, running the official agent container with the machine's network.
+- **One tunnel per node, covering its whole port range** (`port_count` > 1, TCP + UDP). That uses far fewer tunnels than one per server. A node's ports must then be one unbroken range, so "Use this machine" would look for a free range of that size instead of skipping single used ports.
+- The range is made once, when playit is turned on for a node. playit has no "change tunnel" call, so adding ports later means making the tunnel again, which changes its public address (the hub would say so first).
+- playit doesn't say how much room an account has left. A create that doesn't fit fails and makes nothing; the hub shows that and changes nothing. Because it happens when the node is set up, customers never run into it.
+- Nodes the hub's machine can't reach directly (another network) get their own agent on the same account.
+- To find out first: how playit maps a range's public ports (same order as the local ones?), and whether one agent's key can make tunnels for another agent.

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { all, one, run, tx } from './db';
 import { checkVariable, getGame, type GameRow, type GameVariable } from './games';
+import { watchInstall, clearInstallLog } from './installWatch';
 import { loadServerFull, wingsRequest, WingsError, type NodeRow, type ServerRow } from './wings';
 import { emitEvent } from './webhooks';
 import { logActivity } from './activity';
@@ -208,6 +209,7 @@ export const createServer = async (owner: UserRow, input: CreateInput, actor: { 
     //Tell Wings to create and install it
     try {
         await wingsRequest(server.node, 'POST', '/api/servers', { uuid: server.uuid, start_on_completion: !!input.startOnCompletion });
+        watchInstall(server.id, { fresh: true });
     } catch (error) {
         //roll back so the pool isn't used by a server that doesn't exist
         tx(() => {
@@ -323,6 +325,7 @@ export const reinstallServer = async (server: ServerRow, actor: { user?: UserRow
     run('UPDATE servers SET status = ? WHERE id = ?', 'installing', server.id);
     try {
         await wingsRequest(node, 'POST', `/api/servers/${server.uuid}/reinstall`, {});
+        watchInstall(server.id, { fresh: true });
     } catch (error) {
         run('UPDATE servers SET status = ? WHERE id = ?', server.status, server.id);
         throw error;
@@ -342,6 +345,7 @@ export const deleteServer = async (server: ServerRow, actor: { user?: UserRow, i
     tx(() => {
         run('UPDATE allocations SET server_id = NULL WHERE server_id = ?', server.id);
         run('DELETE FROM servers WHERE id = ?', server.id);
+        clearInstallLog(server.id);
     });
     logActivity({ userId: actor.user?.id, event: 'server:delete', details: server.name, ip: actor.ip });
     emitEvent('server.deleted', pub);
