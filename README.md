@@ -8,7 +8,7 @@ gmAdmin runs in Docker: one container holds the panel and the game server.
 
 ## Hosting many servers: gmAdmin Hub
 
-For hosting lots of servers (any game, not only Garry's Mod), for yourself or as a hosting company, there is the **gmAdmin Hub**: a server list, accounts with resource pools (RAM, storage, CPU, ports), nodes running Wings, a library of 261 games from Pelican's eggs, an API and webhooks for shops. Every server gets its own gmAdmin panel. See [docs/hub.md](docs/hub.md).
+For hosting lots of servers (any game, not only Garry's Mod), for yourself or as a hosting company, there is the **gmAdmin Hub**: a server list, accounts with resource pools (RAM, storage, CPU, ports), nodes running Wings, a library of 261 games from Pelican's eggs, an API and webhooks for shops. Every server gets its own gmAdmin panel. One `docker compose up -d` runs the hub and the game servers on the same machine; more machines can be added later. See [docs/hub.md](docs/hub.md).
 
 ## Features
 

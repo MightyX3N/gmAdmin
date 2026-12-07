@@ -1,0 +1,19 @@
+# gmAdmin Hub on its own, for when game servers run on other machines (nodes).
+# For one machine that runs both the hub and the game servers, use docker-compose.hub.yml instead.
+# Start it with: docker compose -f docker-compose.hub-only.yml up -d
+# Then open http://<this machine>:8000, create the host admin account and add your nodes.
+services:
+  hub:
+    image: ghcr.io/mightyx3n/gmadmin-hub:latest
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      # The address people and nodes use to reach the hub (can also be set in the hub's Settings)
+      # HUB_PUBLIC_URL: "https://hub.example.com"
+      # Set to "true" when a reverse proxy (for HTTPS) is in front of the hub
+      # HUB_TRUST_PROXY: "true"
+      PUID: 1000
+      PGID: 1000
+    volumes:
+      - ./hub-data:/data

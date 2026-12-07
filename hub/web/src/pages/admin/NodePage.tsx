@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { act, useApi } from "../../api";
 import { ConfirmButton, Field, UsageBar } from "../../components/bits";
 import { copyText } from "../ServersPage";
-import { NodeForm, type NodeInfo } from "./NodesPage";
+import { NodeForm, type MachineInfo, type NodeInfo } from "./NodesPage";
 
 type NodeDetail = NodeInfo & { allocations: { id: number, ip: string, port: number, serverId: number | null, serverName: string | null }[] };
 
@@ -59,6 +59,7 @@ export default function NodePage({ id }: { id: number }) {
     const nodeSwr = useApi<NodeDetail>(`/api/admin/nodes/${id}`);
     const statusSwr = useApi<{ online: boolean, version?: string, error?: string }>(`/api/admin/nodes/${id}/status`, { refreshInterval: 10000 });
     const configSwr = useApi<{ yaml: string }>(`/api/admin/nodes/${id}/config`);
+    const machineSwr = useApi<MachineInfo>(statusSwr.data?.online ? `/api/admin/nodes/${id}/machine` : null);
     const [ip, setIp] = useState('0.0.0.0');
     const [ports, setPorts] = useState('');
     const node = nodeSwr.data;
@@ -90,11 +91,29 @@ export default function NodePage({ id }: { id: number }) {
             </div>
             <Tabs defaultValue={status && !status.online ? 'install' : 'ports'}>
                 <TabsList>
-                    <TabsTrigger value="install">Install Wings</TabsTrigger>
+                    <TabsTrigger value="install">{node.local ? 'Wings' : 'Install Wings'}</TabsTrigger>
                     <TabsTrigger value="ports">Ports</TabsTrigger>
                     <TabsTrigger value="settings">Settings</TabsTrigger>
                 </TabsList>
                 <TabsContent value="install" className="mt-4">
+                    {node.local ? (
+                        <Card className="p-5 grid gap-3 text-sm">
+                            <p>
+                                This node is the machine the hub runs on. Wings runs next to the hub (the <span className="font-mono">wings</span> service
+                                in <span className="font-mono">docker-compose.hub.yml</span>), and the hub writes its config into the <span className="font-mono">wings</span> folder next to that file.
+                                There's nothing to install.
+                            </p>
+                            {status && !status.online && (
+                                <div className="rounded-md border border-warning/40 bg-warning/10 p-3">
+                                    The hub can't reach Wings right now: {status.error}. Check that the <span className="font-mono">wings</span> container is running
+                                    (<span className="font-mono">docker compose -f docker-compose.hub.yml ps</span>) and look at its log with <span className="font-mono">docker compose -f docker-compose.hub.yml logs wings</span>.
+                                </div>
+                            )}
+                            <p className="text-muted-foreground">
+                                Wings is made by the Pelican project (MIT licence). To host on more machines, add them as nodes; they get their own install steps.
+                            </p>
+                        </Card>
+                    ) : (
                     <Card className="p-5 grid gap-4 text-sm">
                         {status && !status.online && (
                             <div className="rounded-md border border-warning/40 bg-warning/10 p-3">The hub can't reach Wings on this node: {status.error}</div>
@@ -112,6 +131,7 @@ export default function NodePage({ id }: { id: number }) {
                             </li>
                             <li>
                                 Open the Wings port ({node.daemonPort}) for the hub, and the game ports you add under Ports for players.
+                                (On the hub's own machine you don't need this: use <span className="font-mono">docker-compose.hub.yml</span> and "Use this machine" on the Nodes page.)
                                 The status at the top turns green when the hub reaches Wings.
                             </li>
                         </ol>
@@ -119,6 +139,7 @@ export default function NodePage({ id }: { id: number }) {
                             Wings is made by the Pelican project (MIT licence). gmAdmin Hub talks to it the same way Pelican's panel does.
                         </p>
                     </Card>
+                    )}
                 </TabsContent>
                 <TabsContent value="ports" className="mt-4 grid gap-4">
                     <Card className="p-5 grid gap-3">
@@ -151,7 +172,7 @@ export default function NodePage({ id }: { id: number }) {
                     </Card>
                 </TabsContent>
                 <TabsContent value="settings" className="mt-4 grid gap-4">
-                    <Card className="p-5"><NodeForm node={node} submitLabel="Save" onSaved={() => { nodeSwr.mutate(); configSwr.mutate(); }} /></Card>
+                    <Card className="p-5"><NodeForm node={node} machine={machineSwr.data} submitLabel="Save" onSaved={() => { nodeSwr.mutate(); configSwr.mutate(); }} /></Card>
                     <Card className="p-5 flex flex-wrap items-center gap-4 border-destructive/40">
                         <div className="grow basis-64">
                             <div className="font-semibold">Remove node</div>

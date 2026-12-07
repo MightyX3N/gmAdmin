@@ -10,6 +10,7 @@ import { WEBHOOK_EVENTS, deliver } from '../webhooks';
 import { buildNodeConfig, nodeBaseUrl, wingsRequest, type NodeRow } from '../wings';
 import { gamePublic, handle } from './client';
 import { hubConfig } from '../config';
+import { createLocalNode, localNodeState, nodeMachine } from '../localNode';
 
 /**
  * Host admin API. The same routes are served twice:
@@ -37,6 +38,7 @@ const nodePublic = (n: NodeRow) => {
         memory: n.memory,
         disk: n.disk,
         acceptsNew: !!n.accepts_new,
+        local: !!n.local,
         usage: { memoryRunning: usage.memory, disk: usage.disk, servers: usage.servers },
         ports: { total: ports.total ?? 0, free: ports.free ?? 0 },
     };
@@ -58,6 +60,8 @@ const parsePorts = (input: unknown) => {
 };
 
 const nodeInput = (b: any, existing?: NodeRow) => {
+    //the hub set up Wings on its own machine: how it reaches it is not up to the form
+    if (existing?.local) b = { ...b, fqdn: existing.fqdn, scheme: existing.scheme, daemonPort: existing.daemon_port, sftpPort: existing.sftp_port };
     const name = String(b.name ?? existing?.name ?? '').trim();
     if (!name) throw new UserError('Give the node a name.');
     const fqdn = String(b.fqdn ?? existing?.fqdn ?? '').trim();
@@ -122,6 +126,8 @@ const addRoutes = (r: Router) => {
     }));
 
     //MARK: Nodes
+    r.get('/local-node', handle((ctx) => localNodeState(ctx.hostname)));
+    r.post('/local-node', handle((ctx) => createLocalNode(body(ctx), parsePorts)));
     r.get('/nodes', handle(() => all<NodeRow>('SELECT * FROM nodes ORDER BY name COLLATE NOCASE').map(nodePublic)));
     r.post('/nodes', handle((ctx) => {
         const n = nodeInput(body(ctx));
@@ -148,6 +154,7 @@ const addRoutes = (r: Router) => {
         const n = getNodeOr404(ctx);
         return { yaml: buildNodeConfig(n, hubConfig.publicUrl()) };
     }));
+    r.get('/nodes/:id/machine', handle(async (ctx) => nodeMachine(getNodeOr404(ctx))));
     r.get('/nodes/:id/status', handle(async (ctx) => {
         const n = getNodeOr404(ctx);
         try {

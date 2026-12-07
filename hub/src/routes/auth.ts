@@ -5,6 +5,7 @@ import { UserError, type UserRow } from '../servers';
 import { createUser, userPublic } from '../users';
 import { handle } from './client';
 import { logActivity } from '../activity';
+import { getLocalNodeRow, localNodeAvailable } from '../localNode';
 
 export const authRouter = () => {
     const r = new Router({ prefix: '/api/auth' });
@@ -29,7 +30,8 @@ export const authRouter = () => {
         if (!getSetting('public_url') && !process.env.HUB_PUBLIC_URL) setSetting('public_url', ctx.origin);
         const csrf = createSession(ctx, user.id);
         logActivity({ userId: user.id, event: 'auth:setup', ip: ctx.ip });
-        return { user: userPublic(user), csrf };
+        //with Wings next to the hub, the next step is offering this machine as a node
+        return { user: userPublic(user), csrf, offerLocalNode: localNodeAvailable() && !getLocalNodeRow() };
     }));
 
     r.post('/login', handle(async (ctx) => {

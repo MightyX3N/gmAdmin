@@ -10,6 +10,7 @@ import { clientRouter } from './routes/client';
 import { adminRouter, applicationRouter } from './routes/admin';
 import { remoteRouter } from './routes/remote';
 import { attachConsoleProxy } from './consoleProxy';
+import { initLocalNode } from './localNode';
 
 /**
  * gmAdmin Hub: the server list, accounts and nodes in front of the per-server gmAdmin panels.
@@ -90,4 +91,5 @@ const server = http.createServer(app.callback());
 attachConsoleProxy(server, hubConfig.publicUrl);
 server.listen(hubConfig.port, hubConfig.host, () => {
     console.log(`gmAdmin Hub listening on http://${hubConfig.host}:${hubConfig.port} (public address: ${hubConfig.publicUrl()})`);
+    void initLocalNode();
 });

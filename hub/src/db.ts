@@ -145,6 +145,8 @@ const migrations: string[] = [
     `,
     //2: per-server secret for signing in to the server's own gmAdmin panel
     `ALTER TABLE servers ADD COLUMN panel_secret TEXT;`,
+    //3: the node on the hub's own machine (Wings set up by the hub)
+    `ALTER TABLE nodes ADD COLUMN local INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export const openDb = (dataDir: string) => {

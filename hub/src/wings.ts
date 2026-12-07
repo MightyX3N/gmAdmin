@@ -21,6 +21,7 @@ export type NodeRow = {
     disk: number;
     cpu: number;
     accepts_new: number;
+    local?: number;
 };
 export type ServerRow = {
     id: number;
@@ -273,14 +274,14 @@ export const buildProcessConfiguration = (server: ServerFull) => {
 /**
  * Wings' config.yml for a node (what the host pastes on the machine)
  */
-export const buildNodeConfig = (node: NodeRow, hubUrl: string) => [
+export const buildNodeConfig = (node: NodeRow, hubUrl: string, apiHost = '0.0.0.0') => [
     `debug: false`,
     `app_name: gmAdmin`,
     `uuid: ${node.uuid}`,
     `token_id: ${node.token_id}`,
     `token: ${node.token}`,
     `api:`,
-    `  host: 0.0.0.0`,
+    `  host: ${apiHost}`,
     `  port: ${node.daemon_port}`,
     `  ssl:`,
     `    enabled: ${node.scheme === 'https'}`,

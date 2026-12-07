@@ -1,18 +1,60 @@
-# gmAdmin Hub: the server list, accounts and nodes for hosting many gmAdmin servers.
+# gmAdmin Hub with game servers on the same machine (Linux with Docker).
 # Start it with: docker compose -f docker-compose.hub.yml up -d
-# Then open http://<this machine>:8000 and create the host admin account.
+# Then open http://<this machine>:8000, create the host admin account and choose "Use this machine".
+# More machines can be added as nodes later. To run only the hub here, use docker-compose.hub-only.yml.
 services:
+  # The server list, accounts and nodes
   hub:
     image: ghcr.io/mightyx3n/gmadmin-hub:latest
     restart: unless-stopped
-    ports:
-      - "8000:8000"
+    # Uses the machine's network so it can reach Wings (and Wings can reach it) without extra setup.
+    # The hub's page is on port 8000 of this machine (change it with HUB_PORT).
+    network_mode: host
     environment:
-      # The address people and nodes use to reach the hub (can also be set in the hub's Settings)
+      # The address people and other nodes use to reach the hub (can also be set in the hub's Settings)
       # HUB_PUBLIC_URL: "https://hub.example.com"
       # Set to "true" when a reverse proxy (for HTTPS) is in front of the hub
       # HUB_TRUST_PROXY: "true"
+      # HUB_PORT: 8000
+      # The hub writes Wings' config here, so this machine can be a node without copying anything
+      HUB_LOCAL_NODE_DIR: /wings
       PUID: 1000
       PGID: 1000
     volumes:
       - ./hub-data:/data
+      - ./wings:/wings
+
+  # Runs the game servers (Wings, by the Pelican project). Only this container gets Docker access.
+  # Its config is the one the hub writes into ./wings; on the very first start it restarts a few times until it's there.
+  wings:
+    image: ghcr.io/pelican/wings:latest
+    command: ["/usr/bin/wings", "--config", "/etc/pelican-hub/config.yml"]
+    restart: always
+    network_mode: host
+    depends_on:
+      - hub
+    tty: true
+    environment:
+      TZ: "UTC"
+      WINGS_UID: 988
+      WINGS_GID: 988
+      WINGS_USERNAME: pelican
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock"
+      - "/var/lib/docker/containers/:/var/lib/docker/containers/"
+      - "./wings/:/etc/pelican-hub/"
+      - "/etc/pelican/:/etc/pelican/"
+      - "/var/lib/pelican/:/var/lib/pelican/"
+      - "/var/log/pelican/:/var/log/pelican/"
+      - "/tmp/pelican/:/tmp/pelican/"
+      - "/etc/ssl/certs:/etc/ssl/certs:ro"
+
+  # Copies gmAdmin into /var/lib/pelican/gmadmin, where game servers get their own gmAdmin panel from.
+  # Runs once; "docker compose pull && docker compose up -d" updates it.
+  gmadmin-runtime:
+    image: ghcr.io/mightyx3n/gmadmin:latest
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/opt/gmadmin/hub-runtime/install.sh", "/runtime"]
+    volumes:
+      - "/var/lib/pelican/gmadmin/:/runtime/"

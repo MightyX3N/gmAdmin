@@ -28,7 +28,8 @@ export default function LoginPage() {
         setBusy(true);
         try {
             const path = mode === 'login' ? '/api/auth/login' : mode === 'setup' ? '/api/auth/setup' : '/api/auth/signup';
-            const resp = await api<{ user: User, csrf: string }>('POST', path, { username, email, password });
+            const resp = await api<{ user: User, csrf: string, offerLocalNode?: boolean }>('POST', path, { username, email, password });
+            if (resp.offerLocalNode) window.history.replaceState(null, '', '/admin/nodes?local=1');
             setLoggedIn(resp.user, resp.csrf);
         } catch (err) {
             setError((err as Error).message);

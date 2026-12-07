@@ -7,13 +7,16 @@ import { getGame } from '../games';
 import { getServerByUuid, serverPublic } from '../servers';
 import { emitEvent } from '../webhooks';
 import { logActivity } from '../activity';
+import { pendingLocalNode } from '../localNode';
 
 /**
  * The API Wings calls (/api/remote/*), with the node's token.
  */
 const nodeAuth = async (ctx: Koa.Context, next: Koa.Next) => {
     const m = ctx.get('authorization').match(/^Bearer ([^.]+)\.(.+)$/);
-    const node = m ? one<NodeRow>('SELECT * FROM nodes WHERE token_id = ?', m[1]) : undefined;
+    //Wings next to the hub connects before the admin adds the machine as a node: it gets no servers until then
+    const pending = pendingLocalNode();
+    const node = m ? (one<NodeRow>('SELECT * FROM nodes WHERE token_id = ?', m[1]) ?? (pending?.token_id === m[1] ? pending : undefined)) : undefined;
     const ok = node && m && m[2].length === node.token.length
         && crypto.timingSafeEqual(Buffer.from(m[2]), Buffer.from(node.token));
     if (!ok) {

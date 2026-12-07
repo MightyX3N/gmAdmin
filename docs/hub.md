@@ -18,11 +18,26 @@ The hub talks to Wings the same way Pelican's panel does. Each game server is it
 
 ## Install the hub
 
+Most people run everything on one machine (Linux with Docker). Copy `docker-compose.hub.yml` there and start it:
+
 ```sh
 docker compose -f docker-compose.hub.yml up -d
 ```
 
-Open `http://<machine>:8000`. The first visit creates the host admin account. The address you used becomes the hub's public address (change it in **Settings** if needed, for example to your HTTPS domain). For HTTPS, put a reverse proxy (Caddy, nginx, Traefik) in front of port 8000 and set `HUB_TRUST_PROXY=true`.
+This starts three things: the **hub**, **Wings** (which runs the game servers) and a one-time step that copies gmAdmin onto the machine (`/var/lib/pelican/gmadmin`) for the servers' own panels. The hub writes Wings' config into the `wings` folder next to the compose file, so there's nothing to copy by hand. On the very first start Wings restarts a few times until that config is there.
+
+Open `http://<machine>:8000`. The first visit creates the host admin account, then offers **Use this machine as a node**:
+- **RAM** and **storage** are filled in with what the machine has (from Wings). Lower them if the machine also runs other things.
+- **Address for players** is filled in with the address you opened the hub on (or the machine's own IP). Players join servers on it, so make it your public IP or domain.
+- **Ports for game servers**: ports something else on the machine already uses are skipped (you're told which). Open the rest in your firewall or router.
+
+You can also do it later from **Nodes → Use this machine**.
+
+Both the hub and Wings use the machine's network (`network_mode: host`), so they reach each other on the machine itself. Wings' API only listens on `127.0.0.1` there; only the hub talks to it. Only the Wings container gets access to Docker.
+
+The address you used for the first setup becomes the hub's public address (change it in **Settings** if needed, for example to your HTTPS domain). For HTTPS, put a reverse proxy (Caddy, nginx, Traefik) in front of port 8000 and set `HUB_TRUST_PROXY=true`.
+
+To run only the hub on a machine (with game servers on other machines), use `docker-compose.hub-only.yml` instead.
 
 | Variable | Default | |
 | --- | --- | --- |
@@ -30,13 +45,19 @@ Open `http://<machine>:8000`. The first visit creates the host admin account. Th
 | `HUB_DATA` | `/data` | Where the database is kept (`hub.sqlite`). |
 | `HUB_PUBLIC_URL` | the address used for the first setup | The address people and nodes use to reach the hub. |
 | `HUB_TRUST_PROXY` | `false` | Trust `X-Forwarded-*` headers from a reverse proxy. |
+| `HUB_LOCAL_NODE_DIR` | not set (`/wings` in `docker-compose.hub.yml`) | Folder shared with Wings on the same machine. When set, the hub writes Wings' config there and offers **Use this machine**. |
+| `HUB_LOCAL_NODE_ADDRESS` | `127.0.0.1` | How the hub reaches that Wings. |
+| `HUB_LOCAL_NODE_REMOTE` | `http://127.0.0.1:<HUB_PORT>` | How that Wings reaches the hub. |
 | `PUID` / `PGID` | `1000` | User the hub runs as (the data folder is given to it). |
 
-## Add a node
+To update: `docker compose -f docker-compose.hub.yml pull && docker compose -f docker-compose.hub.yml up -d`. Game servers get the new gmAdmin on their next restart.
+
+## Add more machines (nodes)
 
 1. **Nodes → Add node**: a name, the address the hub reaches the machine on, how much RAM and storage servers may use there.
 2. The node's **Install Wings** tab shows two files. On the machine (Linux with Docker), save the first as `/etc/pelican/config.yml` and the second as `docker-compose.yml`, then run `docker compose up -d`. This starts Wings and copies gmAdmin onto the machine (`/var/lib/pelican/gmadmin`) for the servers' own panels. The status at the top turns green when the hub reaches Wings.
 3. **Ports**: add the ports servers on this node may use, like `27015-27100`. Each server takes the ports its game needs, plus one for its gmAdmin panel. Open them in the firewall.
+4. Once Wings is connected, the node's **Settings** show how much RAM and storage the machine has, with **Use all of it**.
 
 To update gmAdmin on a node: `docker compose pull && docker compose up -d` there. Servers get the new version on their next restart.
 
@@ -85,6 +106,7 @@ Send an API key as `Authorization: Bearer <key>`. Everything is JSON.
 | `POST /servers/:id/suspend` | `{ suspended: true/false }` |
 | `DELETE /servers/:id` | Deletes it and its files (`?force=1` if its node is gone). |
 | `GET /games`, `GET /nodes`, `GET /webhooks` | What's set up. |
+| `GET /local-node`, `POST /local-node` | Whether the hub's own machine can be a node, and add it: `{ name, memory, disk, publicIp, ports }`. |
 
 **Client API** (`/api/client`, keys from the account page, acts as that account): `GET /servers`, `POST /servers`, `GET /servers/:id`, `GET /servers/:id/stats`, `PATCH /servers/:id`, `POST /servers/:id/power` (`{ action: start | stop | restart | kill }`), `POST /servers/:id/reinstall`, `DELETE /servers/:id`, `GET /games`.
 
