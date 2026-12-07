@@ -5,6 +5,7 @@ import { cloneDeep } from 'lodash-es';
 import consoleFactory from '@lib/console';
 import fatalError from '@lib/fatalError';
 import { txEnv } from '@core/globalData';
+import { serverContext } from '@lib/serverContext';
 import { ConfigFileData, ConfigSchemas_v2, PartialTxConfigs, PartialTxConfigsToSave, TxConfigs } from './schema';
 import { migrateConfigFile } from './configMigrations';
 import { deepFreeze } from '@lib/misc';
@@ -41,6 +42,8 @@ export default class ConfigStore /*does not extend TxModuleBase*/ {
     }
 
     //Instance
+    /** The server this config belongs to */
+    private readonly server = serverContext.current()!;
     private readonly changelogFilePath = `${txEnv.profilePath}/data/configChangelog.json`;
     private readonly configFilePath = `${txEnv.profilePath}/config.json`;
     private readonly moduleRefreshCallbacks: RefreshConfigRegistry = []; //Modules are in boot order
@@ -132,7 +135,7 @@ export default class ConfigStore /*does not extend TxModuleBase*/ {
     * Mirrors the #config object to the public deep frozen config object
     */
     private updatePublicConfig() {
-        (globalThis as any).txConfig = deepFreeze(cloneDeep(this.activeConfigs));
+        this.server.config = deepFreeze(cloneDeep(this.activeConfigs));
     }
 
 

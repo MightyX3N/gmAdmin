@@ -15,6 +15,8 @@ import dict49 from 'nanoid-dictionary/nolookalikes';
 
 import { txDevEnv, txEnv, txHostConfig } from '@core/globalData';
 import router from './router';
+import serverCtxMw from './middlewares/serverCtxMw';
+import { serverContext } from '@lib/serverContext';
 import consoleFactory from '@lib/console';
 import topLevelMw from './middlewares/topLevelMw';
 import ctxVarsMw from './middlewares/ctxVarsMw';
@@ -40,7 +42,12 @@ export default class WebServer {
     public isListening = false;
     public isServing = false;
     private sessionCookieName: string;
-    public luaComToken: string;
+    /** The token the current server's game uses to talk to gmAdmin (each server has its own) */
+    public get luaComToken(): string {
+        const srv = serverContext.current()!;
+        srv.luaComToken ??= nanoid();
+        return srv.luaComToken;
+    }
     //setupKoa
     private app: Koa;
     public sessionStore: SessionMemoryStorage;
@@ -58,7 +65,6 @@ export default class WebServer {
             .digest('hex')
             .padStart(12, '0');
         this.sessionCookieName = `${consts.cookies.session}:${pathHash}`;
-        this.luaComToken = nanoid();
 
 
         // ===================
@@ -128,6 +134,7 @@ export default class WebServer {
         this.app.use(koaSessMw(this.sessionCookieName, this.sessionStore));
         this.app.use(ctxVarsMw);
         this.app.use(ctxUtilsMw);
+        this.app.use(serverCtxMw);
 
         //Setting up routes
         const txRouter = router();
@@ -246,10 +253,10 @@ export default class WebServer {
 
             this.httpServer.listen(txHostConfig.txaPort, netInterface, async () => {
                 //Sanity check on globals, to _guarantee_ all routes will have access to them
-                if (!txCore || isProxy(txCore) || !txConfig || !txManager) {
+                if (!(globalThis as any).txCoreReady || !txConfig || !txManager) {
                     console.dir({
                         txCore: Boolean(txCore),
-                        txCoreType: isProxy(txCore) ? 'proxy' : 'not proxy',
+                        txCoreReady: Boolean((globalThis as any).txCoreReady),
                         txConfig: Boolean(txConfig),
                         txManager: Boolean(txManager),
                     });
@@ -282,7 +289,7 @@ export default class WebServer {
      * Resetting lua comms token - called by fxRunner on spawnServer()
      */
     resetToken() {
-        this.luaComToken = nanoid();
+        serverContext.current()!.luaComToken = nanoid();
         console.verbose.debug('Resetting luaComToken.');
     }
 };

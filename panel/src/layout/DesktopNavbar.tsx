@@ -91,6 +91,9 @@ export default function DesktopNavbar() {
                     {/* <DynamicNewItem featName='xxxxxxxx' durationDays={7}>
                         <div className="ml-1 mb-2 rounded-md size-2 bg-accent" />
                     </DynamicNewItem> */}
+                    <HeaderMenuItem href="/servers">
+                        Servers
+                    </HeaderMenuItem>
                     <HeaderMenuItem href="/players">
                         Players
                     </HeaderMenuItem>

@@ -116,6 +116,9 @@ export default () => {
     router.post('/whitelist/:table/:action', apiAuthMw, routes.whitelist_actions);
 
     //gmAdmin routes
+    router.get('/gmadmin/servers', apiAuthMw, routes.gmadmin_serversList);
+    router.post('/gmadmin/servers/add', apiAuthMw, routes.gmadmin_serversAdd);
+    router.post('/gmadmin/servers/:id/remove', apiAuthMw, routes.gmadmin_serversRemove);
     router.get('/gmadmin/game', apiAuthMw, routes.gmadmin_gameGet);
     router.post('/gmadmin/game', apiAuthMw, routes.gmadmin_gameSave);
     router.get('/gmadmin/serverUpdate', apiAuthMw, routes.gmadmin_serverUpdateGet);

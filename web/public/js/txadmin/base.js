@@ -131,6 +131,19 @@ const updateMarkdownNotification = (data, notify) => {
 //NOTE: to send json:
 //  data: JSON.stringify(data)
 //  contentType: 'application/json'
+//Which game server this page is about: the panel opens legacy pages with ?server=<id>.
+//Every jQuery request (txAdminAPI and plain $.ajax) sends it, like the panel does.
+const GMADMIN_SERVER = (() => {
+    try {
+        const id = new URLSearchParams(window.location.search).get('server');
+        if (id && /^[a-z0-9]{1,16}$/i.test(id)) return id;
+    } catch (e) { }
+    return 'main';
+})();
+if (typeof $ !== 'undefined' && $.ajaxSetup) {
+    $.ajaxSetup({ headers: { 'X-GmAdmin-Server': GMADMIN_SERVER } });
+}
+
 const txAdminAPI = ({type, url, data, dataType, timeout, success, error}) => {
     if (anyUndefined(type, url)) return false;
 
@@ -147,7 +160,7 @@ const txAdminAPI = ({type, url, data, dataType, timeout, success, error}) => {
     }
     success = success || (() => {});
     error = error || (() => {});
-    const headers = {'X-TxAdmin-CsrfToken': (csrfToken) ? csrfToken : 'not_set'}
+    const headers = {'X-TxAdmin-CsrfToken': (csrfToken) ? csrfToken : 'not_set', 'X-GmAdmin-Server': GMADMIN_SERVER}
     // console.log(`txAdminAPI Req to: ${url}`);
     return $.ajax({type, url, timeout, data, dataType, contentType, success, error, headers});
 };

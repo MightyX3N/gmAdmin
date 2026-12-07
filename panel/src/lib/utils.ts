@@ -1,6 +1,7 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { Socket, io } from "socket.io-client";
+import { getCurrentServerId } from "./currentServer";
 import type { BanDurationType } from "@shared/otherTypes";
 import { ListenEventsMap } from "@shared/socketioTypes";
 
@@ -47,6 +48,7 @@ export const getSocket = (rooms: string[] | string) => {
         query: {
             rooms,
             uiVersion: window.txConsts.txaVersion,
+            server: getCurrentServerId(),
         }
     };
 

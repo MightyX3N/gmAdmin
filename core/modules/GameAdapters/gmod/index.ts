@@ -1,3 +1,4 @@
+import { serverState } from '@lib/serverContext';
 import fs from 'node:fs';
 import os from 'node:os';
 import fsp from 'node:fs/promises';
@@ -8,7 +9,8 @@ import { readServerCfgVars } from './serverCfg';
 import { installCompanionAddon, writeEventFile, writeRuntimeFile } from './companion';
 
 
-let lastGoodQueryHost: string | undefined;
+//per server: the address its A2S query last answered on
+const queryState = () => serverState('gmodQuery', () => ({ lastGoodHost: undefined as string | undefined }));
 const getLocalIPv4s = () => {
     const out: string[] = [];
     for (const list of Object.values(os.networkInterfaces())) {
@@ -222,7 +224,7 @@ const gmodAdapter: GameAdapter = {
         const [host, port] = endpoint.split(':');
         //srcds doesn't always answer queries on 127.0.0.1 (it replies from its "real" address),
         //so the machine's own addresses are tried too, and the one that works is remembered.
-        const hosts = [...new Set([lastGoodQueryHost ?? host, host, ...getLocalIPv4s()])];
+        const hosts = [...new Set([queryState().lastGoodHost ?? host, host, ...getLocalIPv4s()])];
         let lastError = 'no address to query';
         for (const candidate of hosts) {
             try {
@@ -235,7 +237,7 @@ const gmodAdapter: GameAdapter = {
                     maxRetries: 1,
                     givenPortOnly: true,
                 });
-                lastGoodQueryHost = candidate;
+                queryState().lastGoodHost = candidate;
                 return {
                     success: true,
                     players: state.numplayers,

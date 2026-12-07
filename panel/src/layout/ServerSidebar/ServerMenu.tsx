@@ -1,7 +1,7 @@
 import { MenuNavLink } from '@/components/MainPageLink';
 import TxAnchor from '@/components/TxAnchor';
 import { useAdminPerms } from '@/hooks/auth';
-import { serverNameAtom, txConfigStateAtom } from '@/hooks/status';
+import { txConfigStateAtom } from '@/hooks/status';
 import { cn } from '@/lib/utils';
 import { TxConfigState } from '@shared/enums';
 import { GlobalStatusType } from '@shared/socketioTypes';
@@ -12,11 +12,6 @@ import type { PluginsResp } from '@/pages/gmadmin/PluginsPage';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 
-
-//Separate component to prevent re-render of the entire menu
-function ServerName() {
-    return useAtomValue(serverNameAtom);
-}
 
 type PendingServerConfigureProps = {
     txConfigState?: Exclude<TxConfigState, TxConfigState.Ready>;
@@ -114,9 +109,7 @@ export default function ServerMenu() {
     return <div className='relative'>
         {isConfigPending && <PendingServerConfigure txConfigState={txConfigState} />}
         <div className={cn(isConfigPending && 'opacity-0 pointer-events-none')}>
-            <h2 className="mb-1.5 text-lg font-semibold tracking-tight line-clamp-2 break-words">
-                <ServerName />
-            </h2>
+            {/* the server's name is shown by the server switcher above */}
             <div className="space-y-1 select-none">
                 <MenuNavLink href="/">
                     <LayoutDashboardIcon className="mr-2 h-4 w-4" />Dashboard

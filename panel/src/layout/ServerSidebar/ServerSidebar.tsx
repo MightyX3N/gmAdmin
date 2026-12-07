@@ -1,6 +1,7 @@
 import { cn } from '@/lib/utils';
 import { handleExternalLinkClick } from "@/lib/navigation";
 import ServerMenu from './ServerMenu';
+import ServerSwitcher from './ServerSwitcher';
 import ServerControls from './ServerControls';
 import ServerStatus from './ServerStatus';
 import ServerSchedule from './ServerSchedule';
@@ -19,7 +20,9 @@ export function ServerSidebar({ isSheet }: ServerSidebarProps) {
         >
             <div className={cn(
                 !isSheet && 'rounded-xl border bg-card text-card-foreground shadow-sm p-4',
+                'flex flex-col gap-3',
             )}>
+                <ServerSwitcher />
                 <ServerMenu />
             </div>
             <hr className={isSheet ? 'block' : 'hidden'} />

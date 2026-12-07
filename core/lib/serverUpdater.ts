@@ -1,3 +1,4 @@
+import { serverContext } from '@lib/serverContext';
 const modulename = 'ServerUpdater';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -149,4 +150,17 @@ class ServerUpdater {
     }
 }
 
-export const serverUpdater = new ServerUpdater();
+//Each game server has its own updater (its own files, log and running state)
+const updaters = new Map<string, ServerUpdater>();
+export const serverUpdater = new Proxy({} as ServerUpdater, {
+    get(_target, prop) {
+        const id = serverContext.current()?.id ?? 'main';
+        let updater = updaters.get(id);
+        if (!updater) {
+            updater = new ServerUpdater();
+            updaters.set(id, updater);
+        }
+        const value = (updater as any)[prop];
+        return typeof value === 'function' ? value.bind(updater) : value;
+    },
+});

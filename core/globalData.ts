@@ -1,6 +1,7 @@
 import os from 'node:os';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { serverContext } from '@lib/serverContext';
 import slash from 'slash';
 
 import consoleFactory, { setConsoleEnvData } from '@lib/console';
@@ -481,8 +482,13 @@ export const txEnv = Object.freeze({
 
     //ConVar
     profileName,
-    profilePath, //FIXME: replace by profileSubPath in most places
-    profileSubPath: (...parts: string[]) => path.join(profilePath, ...parts),
+    /** The profile folder itself (where the main server and shared files like admins.json live) */
+    baseProfilePath: profilePath,
+    /** The folder of the server the current code runs for (see serverContext) */
+    get profilePath() {
+        return serverContext.current()?.profilePath ?? profilePath;
+    },
+    profileSubPath: (...parts: string[]) => path.join(serverContext.current()?.profilePath ?? profilePath, ...parts),
 });
 
 export const txHostConfig = Object.freeze({

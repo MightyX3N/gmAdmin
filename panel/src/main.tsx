@@ -15,6 +15,10 @@ import { StrictMode, useEffect } from 'react';
 import { isMobile } from 'is-mobile';
 import { useAtomValue } from 'jotai';
 import { pageTitleWatcher } from './hooks/pages.ts';
+import { installServerFetch } from './lib/currentServer.ts';
+
+//Every request to gmAdmin says which game server this tab is on
+installServerFetch();
 
 
 //If inside NUI, silence console.* calls to prevent confusion.

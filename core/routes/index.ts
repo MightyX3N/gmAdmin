@@ -94,6 +94,11 @@ export {
     recipesIndex as gmadmin_recipesIndex,
 } from './gmadmin/index';
 export {
+    serversList as gmadmin_serversList,
+    serversAdd as gmadmin_serversAdd,
+    serversRemove as gmadmin_serversRemove,
+} from './gmadmin/servers';
+export {
     filesList as gmadmin_filesList,
     filesRead as gmadmin_filesRead,
     filesDownload as gmadmin_filesDownload,

@@ -27,6 +27,7 @@ import FilesPage from "@/pages/gmadmin/files/FilesPage";
 import WorkshopPage from "@/pages/gmadmin/WorkshopPage";
 import PluginsPage from "@/pages/gmadmin/PluginsPage";
 import PluginFramePage from "@/pages/gmadmin/PluginFramePage";
+import ServersPage from "@/pages/gmadmin/ServersPage";
 
 
 type RouteType = {
@@ -38,6 +39,11 @@ type RouteType = {
 
 const allRoutes: RouteType[] = [
     //Global Routes
+    {
+        path: '/servers',
+        title: 'Servers',
+        Page: <ServersPage />
+    },
     {
         path: '/players',
         title: 'Players',

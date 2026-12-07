@@ -8,6 +8,8 @@ import quitProcess from "@lib/quitProcess";
 import consoleFactory, { processStdioEnsureEol, setTTYTitle } from "@lib/console";
 import { isNumber, isString } from "@modules/CacheStore";
 import { txEnv } from "./globalData";
+import { serverContext } from "@lib/serverContext";
+import { PER_SERVER_MODULES } from "./txAdmin";
 const console = consoleFactory('Manager');
 
 //Types
@@ -35,7 +37,14 @@ type HostStatusType = {
  * This class is for "high order" logic and methods that shouldn't live inside any specific component.
  */
 export default class TxManager {
-    public deployer: Deployer | null = null; //FIXME: implementar o deployer
+    /** The current server's deployer (each server can be set up on its own) */
+    public get deployer(): Deployer | null {
+        return serverContext.current()?.deployer ?? null;
+    }
+    public set deployer(value: Deployer | null) {
+        const srv = serverContext.current();
+        if (srv) srv.deployer = value;
+    }
     private readonly moduleShutdownHandlers: (() => void)[] = [];
     public isShuttingDown = false;
 
@@ -49,7 +58,7 @@ export default class TxManager {
 
         //Sync start, boot fxserver when conditions are met
         startReadyWatcher(() => {
-            txCore.fxRunner.signalStartReady();
+            serverContext.forEach(() => txCore.fxRunner.signalStartReady());
         });
 
         //FIXME: mover o cron do FxMonitor (getHostStats() + websocket push) para cá
@@ -59,7 +68,7 @@ export default class TxManager {
         //NOTE: probably txManager should be the one to decide if stuff like the host
         //stats changed enough to merit a refresh push
         setInterval(async () => {
-            txCore.webServer.webSocket.pushRefresh('status');
+            serverContext.forEach(() => txCore.webServer.webSocket.pushRefresh('status'));
         }, 5000);
 
         //Updates the terminal title every 15 seconds
@@ -90,10 +99,13 @@ export default class TxManager {
         console.warn(`Got ${signal}, shutting down...`);
         this.isShuttingDown = true;
 
-        //Stop all module timers
-        for (const moduleName of Object.keys(txCore)) {
-            const module = txCore[moduleName as keyof typeof txCore] as GenericTxModuleInstance;
-            if (Array.isArray(module.timers)) {
+        //Stop all module timers (shared ones and every server's)
+        const allModules = [
+            ...Object.values(serverContext.list()).flatMap((srv) => Object.values(srv.modules)),
+            ...Object.keys(txCore).filter((k) => !PER_SERVER_MODULES.includes(k as any)).map((k) => txCore[k as keyof typeof txCore]),
+        ] as GenericTxModuleInstance[];
+        for (const module of allModules) {
+            if (Array.isArray(module?.timers)) {
                 for (const interval of module.timers) {
                     clearInterval(interval);
                 }
@@ -147,7 +159,7 @@ export default class TxManager {
      * Unknown, Deployer, Setup, Ready
      */
     get configState() {
-        if (isProxy(txCore)) {
+        if (!(globalThis as any).txCoreReady) {
             return TxConfigState.Unkown;
         } else if (this.deployer) {
             return TxConfigState.Deployer;

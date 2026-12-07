@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { hotkeyEventListener } from "@/lib/hotkeyEventListener";
+import { getCurrentServerId } from "@/lib/currentServer";
 
 type Props = {
     legacyUrl: string;
@@ -10,7 +11,10 @@ export default function Iframe({ legacyUrl }: Props) {
 
     //NOTE: if you open adminManager with autofill, the autofill will continue in the searchParams
     //This is an annoying issue to fix, so #wontfix
-    const searchParams = location.search ?? '';
+    //the legacy page is about this tab's server (it sends it with its own requests)
+    const params = new URLSearchParams(location.search ?? '');
+    params.set('server', getCurrentServerId());
+    const searchParams = `?${params.toString()}`;
     const hashParams = location.hash ?? '';
 
     //Listens to hotkeys in the iframe

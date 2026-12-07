@@ -10,6 +10,8 @@ import { AuthedAdminType, checkRequestAuth } from './authLogic';
 import { SocketWithSession } from './ctxTypes';
 import { isIpAddressLocal } from '@lib/host/isIpAddressLocal';
 import { txEnv } from '@core/globalData';
+import { serverContext } from '@lib/serverContext';
+import { pickServerId } from './middlewares/serverCtxMw';
 const console = consoleFactory(modulename);
 
 //Types
@@ -27,7 +29,8 @@ export type RoomType = {
     initialData: () => any;
 }
 
-//NOTE: quen adding multiserver, create dynamic rooms like playerlist#<svname>
+//Rooms are per game server: socket.io room names are '<room>#<serverId>'
+const roomKey = (roomName: string, serverId: string) => `${roomName}#${serverId}`;
 const VALID_ROOMS = ['status', 'dashboard', 'liveconsole', 'serverlog', 'playerlist'] as const;
 type RoomNames = typeof VALID_ROOMS[number];
 
@@ -61,6 +64,8 @@ const sendShutdown = (socket: SocketWithSession) => {
 export default class WebSocket {
     readonly #io: SocketIO;
     readonly #rooms: Record<RoomNames, RoomType>;
+    /** Each server's pending room data: serverId -> room -> buffer */
+    readonly #buffers = new Map<string, Partial<Record<RoomNames, any>>>();
     #eventBuffer: { name: string, data: any }[] = [];
 
     constructor(io: SocketIO) {
@@ -120,7 +125,8 @@ export default class WebSocket {
             //Checking permission of all joined rooms
             for (const roomName of socket.rooms) {
                 if (roomName === socket.id) continue;
-                const roomData = this.#rooms[roomName as RoomNames];
+                const roomData = this.#rooms[roomName.split('#')[0] as RoomNames];
+                if (!roomData) continue;
                 if (roomData.permission !== true && !authedAdmin.hasPermission(roomData.permission)) {
                     socket.leave(roomName);
                 }
@@ -133,6 +139,16 @@ export default class WebSocket {
      * Handles incoming connection requests,
      */
     handleConnection(socket: SocketWithSession) {
+        //Which game server this socket is about (the panel sends it), everything below runs for it
+        const serverId = pickServerId(undefined, socket.handshake.query.server);
+        const server = serverContext.get(serverId);
+        if (!server || server.state !== 'running') {
+            return terminateSession(socket, `unknown server '${serverId}'`);
+        }
+        return serverContext.run(server, () => this.handleServerConnection(socket, server.id));
+    }
+
+    private handleServerConnection(socket: SocketWithSession, serverId: string) {
         //Check the UI version
         if (socket.handshake.query.uiVersion && socket.handshake.query.uiVersion !== txEnv.txaVersion) {
             return forceUiReload(socket);
@@ -184,10 +200,11 @@ export default class WebSocket {
                 //Setting up event handlers
                 for (const [commandName, commandData] of Object.entries(room.commands ?? [])) {
                     if (commandData.permission === true || authedAdmin.hasPermission(commandData.permission)) {
+                        const server = serverContext.current()!;
                         socket.on(commandName, (...args) => {
                             //Checking if admin is still in the room - perms change can make them be kicked out of room
-                            if (socket.rooms.has(requestedRoomName)) {
-                                commandData.handler(authedAdmin, ...args);
+                            if (socket.rooms.has(roomKey(requestedRoomName, serverId))) {
+                                serverContext.run(server, () => commandData.handler(authedAdmin, ...args));
                             } else {
                                 console.verbose.debug('SocketIO', `Command '${requestedRoomName}#${commandName}' was ignored due to admin not being in the room.`);
                             }
@@ -196,7 +213,7 @@ export default class WebSocket {
                 }
 
                 //Sending initial data
-                socket.join(requestedRoomName);
+                socket.join(roomKey(requestedRoomName, serverId));
                 socket.emit(room.eventName, room.initialData());
             }
 
@@ -217,45 +234,52 @@ export default class WebSocket {
 
 
     /**
-     * Adds data to the a room buffer
+     * Adds data to a room's buffer (of the server the current code runs for)
      */
     buffer<T>(roomName: RoomNames, data: T) {
         const room = this.#rooms[roomName];
         if (!room) throw new Error('Room not found');
+        const bufs = this.#serverBuffers();
 
         if (room.cumulativeBuffer) {
-            if (Array.isArray(room.outBuffer)) {
-                room.outBuffer.push(data);
-            } else if (typeof room.outBuffer === 'string') {
-                room.outBuffer += data;
+            const empty = Array.isArray(room.outBuffer) ? [] : '';
+            const current = bufs[roomName] ?? empty;
+            if (Array.isArray(current)) {
+                current.push(data);
+                bufs[roomName] = current;
+            } else if (typeof current === 'string') {
+                bufs[roomName] = current + data;
             } else {
                 throw new Error(`cumulative buffers can only be arrays or strings`);
             }
         } else {
-            room.outBuffer = data;
+            bufs[roomName] = data;
         }
+    }
+
+    #serverBuffers() {
+        const id = serverContext.current()!.id;
+        let bufs = this.#buffers.get(id);
+        if (!bufs) {
+            bufs = {};
+            this.#buffers.set(id, bufs);
+        }
+        return bufs;
     }
 
 
     /**
-     * Flushes the data buffers
+     * Flushes the data buffers of every server to its own rooms
      * NOTE: this will also send data to users that no longer have permissions
      */
     flushBuffers() {
-        //Sending room data
-        for (const [roomName, room] of Object.entries(this.#rooms)) {
-            if (room.cumulativeBuffer && room.outBuffer.length) {
-                this.#io.to(roomName).emit(room.eventName, room.outBuffer);
-                if (Array.isArray(room.outBuffer)) {
-                    room.outBuffer = [];
-                } else if (typeof room.outBuffer === 'string') {
-                    room.outBuffer = '';
-                } else {
-                    throw new Error(`cumulative buffers can only be arrays or strings`);
-                }
-            } else if (!room.cumulativeBuffer && room.outBuffer !== null) {
-                this.#io.to(roomName).emit(room.eventName, room.outBuffer);
-                room.outBuffer = null;
+        for (const [serverId, bufs] of this.#buffers) {
+            for (const [roomName, data] of Object.entries(bufs)) {
+                const room = this.#rooms[roomName as RoomNames];
+                if (data === null || data === undefined) continue;
+                if (room.cumulativeBuffer && !data.length) continue;
+                this.#io.to(roomKey(roomName, serverId)).emit(room.eventName, data);
+                bufs[roomName as RoomNames] = room.cumulativeBuffer ? (Array.isArray(data) ? [] : '') : null;
             }
         }
 
@@ -268,7 +292,7 @@ export default class WebSocket {
 
 
     /**
-     * Pushes the initial data again for everyone in a room
+     * Pushes the initial data again for everyone in a room (of the server the current code runs for)
      * NOTE: we probably don't need to wait one tick, but since we are working with 
      * event handling, things might take a tick to update their status (maybe discord bot?)
      */
@@ -276,8 +300,9 @@ export default class WebSocket {
         if (!VALID_ROOMS.includes(roomName)) throw new Error(`Invalid room '${roomName}'.`);
         const room = this.#rooms[roomName];
         if (room.cumulativeBuffer) throw new Error(`The room '${roomName}' has a cumulative buffer.`);
+        const bufs = this.#serverBuffers();
         setImmediate(() => {
-            room.outBuffer = room.initialData();
+            bufs[roomName] = room.initialData();
         });
     }
 

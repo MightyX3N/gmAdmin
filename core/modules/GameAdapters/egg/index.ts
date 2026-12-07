@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import type { GameAdapter } from '../types';
+import { serverState } from '@lib/serverContext';
 
 /**
  * Any game from a Pterodactyl/Pelican egg, for servers created by the gmAdmin Hub.
@@ -7,9 +8,12 @@ import type { GameAdapter } from '../types';
  * started when a "done" line shows up in the console. There is no player list or in-game menu,
  * but the console, restarts, schedules, files, Discord status and plugins all work.
  */
-let booted = false;
-let doneMatchers: ((line: string) => boolean)[] = [];
-let lineBuffer = '';
+//per server: has it printed a done line yet, and what's still being collected
+const eggState = () => serverState('egg', () => ({
+    booted: false,
+    doneMatchers: [] as ((line: string) => boolean)[],
+    lineBuffer: '',
+}));
 
 const parseDone = (raw: unknown): ((line: string) => boolean)[] => {
     let list: string[] = [];
@@ -100,10 +104,11 @@ const eggAdapter: GameAdapter = {
     },
 
     getSpawnVariables(ctx) {
-        booted = false;
-        lineBuffer = '';
-        doneMatchers = parseDone(ctx.settings.doneLines);
-        if (!doneMatchers.length) booted = true;
+        const st = eggState();
+        st.booted = false;
+        st.lineBuffer = '';
+        st.doneMatchers = parseDone(ctx.settings.doneLines);
+        if (!st.doneMatchers.length) st.booted = true;
         //{{VAR}} becomes ${VAR}, like the egg images' own entrypoints do
         const command = String(ctx.settings.startupCommand ?? '')
             .replace(/{{([A-Za-z_][A-Za-z0-9_]*)}}/g, '${$1}');
@@ -120,13 +125,14 @@ const eggAdapter: GameAdapter = {
     },
 
     transformOutput(chunk) {
-        if (!booted) {
-            lineBuffer = (lineBuffer + chunk).slice(-8192);
-            const lines = lineBuffer.split(/\r?\n/);
-            lineBuffer = lines.pop() ?? '';
+        const st = eggState();
+        if (!st.booted) {
+            st.lineBuffer = (st.lineBuffer + chunk).slice(-8192);
+            const lines = st.lineBuffer.split(/\r?\n/);
+            st.lineBuffer = lines.pop() ?? '';
             for (const line of lines) {
-                if (doneMatchers.some((m) => m(line))) {
-                    booted = true;
+                if (st.doneMatchers.some((m) => m(line))) {
+                    st.booted = true;
                     break;
                 }
             }
@@ -160,7 +166,7 @@ const eggAdapter: GameAdapter = {
     },
 
     async healthCheck() {
-        return booted
+        return eggState().booted
             ? { success: true as const }
             : { success: false as const, error: 'The game is still starting.' };
     },

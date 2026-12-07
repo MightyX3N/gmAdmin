@@ -217,7 +217,7 @@
             const socketOpts = {
                 transports: ['polling'],
                 upgrade: false,
-                query: { rooms }
+                query: { rooms, server: GMADMIN_SERVER }
             };
 
             const socket = isWebInterface
