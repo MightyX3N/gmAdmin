@@ -5,6 +5,7 @@ import { SESSION_COOKIE, sha256 } from './auth';
 import { UserError, checkCanStart, getNode, getServer, type UserRow } from './servers';
 import { makeWebsocketToken, type NodeRow, type ServerRow } from './wings';
 import { logActivity } from './activity';
+import { hubUrlForNode } from './localNode';
 
 /**
  * The server console in the browser: browser <-> hub <-> Wings.
@@ -57,7 +58,7 @@ const bridge = (client: WebSocket, srv: ServerRow, user: UserRow, publicUrl: () 
     };
     let upstream: WebSocket;
     try {
-        upstream = new WebSocket(wingsWsUrl(node, srv.uuid), { headers: { Origin: publicUrl() } });
+        upstream = new WebSocket(wingsWsUrl(node, srv.uuid), { headers: { Origin: hubUrlForNode(node) } });
     } catch (error) {
         sendClient('hub error', [`Can't reach the node: ${(error as Error).message}`]);
         return client.close();

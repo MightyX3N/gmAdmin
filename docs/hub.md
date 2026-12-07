@@ -24,14 +24,16 @@ Most people run everything on one machine (Linux with Docker). Copy `docker-comp
 docker compose -f docker-compose.hub.yml up -d
 ```
 
-This starts three things: the **hub**, **Wings** (which runs the game servers) and a one-time step that copies gmAdmin onto the machine (`/var/lib/pelican/gmadmin`) for the servers' own panels. The hub writes Wings' config into the `wings` folder next to the compose file, so there's nothing to copy by hand. On the very first start Wings restarts a few times until that config is there.
+This starts three things: the **hub**, **Wings** (which runs the game servers) and **gmadmin-runtime**, which copies gmAdmin onto the machine (`/var/lib/pelican/gmadmin`) for the servers' own panels and then stays idle (so app managers don't report it as stopped). The hub writes Wings' config into the `wings` folder next to the compose file, so there's nothing to copy by hand. On the very first start Wings restarts a few times until that config is there.
 
 Open `http://<machine>:8000`. The first visit creates the host admin account, then offers **Use this machine as a node**:
 - **RAM** and **storage** are filled in with what the machine has (from Wings). Lower them if the machine also runs other things.
-- **Address for players** is filled in with the address you opened the hub on (or the machine's own IP). Players join servers on it, so make it your public IP or domain.
+- **Address for players** is where players join. It's filled in with the address you opened the hub on if that's a public IP or domain; otherwise with your public IP, looked up online. Home-network names like `server.local` or `nas.lan` are refused, since players outside your home can't use them. A domain pointing at your home works too.
 - **Ports for game servers**: ports something else on the machine already uses are skipped (you're told which). Open the rest in your firewall or router.
 
 You can also do it later from **Nodes → Use this machine**.
+
+**Open gmAdmin panel** for servers on this machine uses the address you opened the hub on, so it works from inside your home too.
 
 Both the hub and Wings use the machine's network (`network_mode: host`), so they reach each other on the machine itself. Wings' API only listens on `127.0.0.1` there; only the hub talks to it. Only the Wings container gets access to Docker.
 

@@ -13,12 +13,12 @@ import { NodeForm, type MachineInfo, type NodeInfo } from "./NodesPage";
 type NodeDetail = NodeInfo & { allocations: { id: number, ip: string, port: number, serverId: number | null, serverName: string | null }[] };
 
 const composeFile = `services:
-  # Copies gmAdmin into /var/lib/pelican/gmadmin, where game servers get it from
+  # Copies gmAdmin into /var/lib/pelican/gmadmin, where game servers get it from, then stays idle
   gmadmin-runtime:
     image: ghcr.io/mightyx3n/gmadmin:latest
-    restart: "no"
+    restart: unless-stopped
     user: "0:0"
-    entrypoint: ["/bin/sh", "/opt/gmadmin/hub-runtime/install.sh", "/runtime"]
+    entrypoint: ["/bin/sh", "/opt/gmadmin/hub-runtime/install.sh", "/runtime", "--stay"]
     volumes:
       - "/var/lib/pelican/gmadmin/:/runtime/"
   wings:

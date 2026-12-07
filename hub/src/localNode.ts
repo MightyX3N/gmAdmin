@@ -21,7 +21,10 @@ const env = process.env;
 const configDir = env.HUB_LOCAL_NODE_DIR ? path.resolve(env.HUB_LOCAL_NODE_DIR) : null;
 /** How the hub reaches that Wings, and how Wings reaches the hub (both use the machine's network) */
 const wingsAddress = env.HUB_LOCAL_NODE_ADDRESS || '127.0.0.1';
-const hubAddressForWings = () => (env.HUB_LOCAL_NODE_REMOTE || `http://127.0.0.1:${hubConfig.port}`).replace(/\/+$/, '');
+export const hubAddressForWings = () => (env.HUB_LOCAL_NODE_REMOTE || `http://127.0.0.1:${hubConfig.port}`).replace(/\/+$/, '');
+
+/** The hub address a node's Wings was given (Wings only accepts the console from that origin) */
+export const hubUrlForNode = (node: NodeRow) => node.local ? hubAddressForWings() : hubConfig.publicUrl();
 
 type Identity = { uuid: string, token_id: string, token: string, daemonPort: number, sftpPort: number };
 
@@ -125,17 +128,56 @@ export const initLocalNode = async () => {
 };
 
 //MARK: What the machine has
-const guessPublicIp = (requestHost: string) => {
-    const host = requestHost.replace(/^\[|\]$/g, '');
-    const loopback = /^(localhost|127\.|::1$|0\.0\.0\.0$)/i.test(host);
-    if (host && !loopback) return host;
-    //the machine's own addresses (the hub uses the machine's network), without Docker's bridges
+export const checkPlayerAddress = (address: string) => {
+    if (!/^[A-Za-z0-9.:\[\]-]+$/.test(address)) throw new UserError('The address for players must be an IP or a domain.');
+    if (/\.(local|lan|home|internal|localdomain|localhost)\.?$/i.test(address) || !address.includes('.') && !address.includes(':')) {
+        throw new UserError(`"${address}" only works inside a home network, so players can't join on it. Use your public IP or a domain.`);
+    }
+};
+
+/** Whether players anywhere can reach an address: a public IP, or a real domain (not .local, .lan, a bare name, ...) */
+export const isPlayerAddress = (host: string) => {
+    const h = host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    const v4 = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+    if (v4) {
+        const [a, b] = [Number(v4[1]), Number(v4[2])];
+        return !(a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
+            || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224);
+    }
+    if (h.includes(':')) return !/^(::1?$|f[cd]|fe80)/.test(h);
+    //home-network-only names (RFC 6762, 6761, 8375 and the usual router ones)
+    if (!h.includes('.') || /\.(local|lan|home|internal|intranet|localdomain|localhost|home\.arpa|test|invalid|example|corp|private)$/.test(h)) return false;
+    return /^[a-z0-9.-]+$/.test(h);
+};
+
+/** The machine's public IP, asked from outside (the only way to know it behind a router) */
+const lookupPublicIp = async () => {
+    for (const url of ['https://api.ipify.org', 'https://icanhazip.com', 'https://ipv4.icanhazip.com']) {
+        try {
+            const resp = await fetch(url, { signal: AbortSignal.timeout(4000) });
+            const ip = (await resp.text()).trim();
+            if (resp.ok && isPlayerAddress(ip)) return ip;
+        } catch { }
+    }
+    return null;
+};
+
+/** This machine's address on the home network (the hub uses the machine's network), without Docker's bridges */
+const lanIp = () => {
     for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
         if (/^(docker|br-|veth|virbr|cni|flannel|cali|lo)/.test(name)) continue;
         const v4 = addrs?.find((a) => a.family === 'IPv4' && !a.internal);
         if (v4) return v4.address;
     }
     return '';
+};
+
+const guessPublicIp = async (requestHost: string): Promise<{ publicIp: string, publicIpSource: 'request' | 'internet' | 'lan' }> => {
+    const host = requestHost.replace(/^\[|\]$/g, '');
+    if (host && isPlayerAddress(host)) return { publicIp: host, publicIpSource: 'request' };
+    const ip = await lookupPublicIp();
+    if (ip) return { publicIp: ip, publicIpSource: 'internet' };
+    return { publicIp: lanIp(), publicIpSource: 'lan' };
 };
 
 const machineTotals = async () => {
@@ -180,7 +222,7 @@ export const localNodeState = async (requestHost: string) => {
         online,
         defaults: node ? null : {
             name: os.hostname() || 'This machine',
-            publicIp: guessPublicIp(requestHost),
+            ...(await guessPublicIp(requestHost)),
             ports: '27015-27030',
             ...(await machineTotals()),
         },
@@ -199,8 +241,9 @@ export const createLocalNode = async (b: any, parsePorts: (input: unknown) => nu
     const disk = Number(b.disk);
     if (!Number.isInteger(memory) || memory < 1) throw new UserError('Invalid RAM.');
     if (!Number.isInteger(disk) || disk < 1) throw new UserError('Invalid storage.');
-    const publicIp = String(b.publicIp ?? '').trim() || '0.0.0.0';
-    if (!/^[A-Za-z0-9.:-]+$/.test(publicIp)) throw new UserError('The public IP must be an IP or a domain.');
+    const publicIp = String(b.publicIp ?? '').trim();
+    if (!publicIp) throw new UserError('Give the address players join on (your public IP or domain).');
+    checkPlayerAddress(publicIp);
     const ports = b.ports ? parsePorts(b.ports) : [];
     //ports something else on the machine already uses would never work for a game server
     const inUse: number[] = [];

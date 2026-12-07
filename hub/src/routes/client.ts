@@ -168,7 +168,9 @@ export const clientRouter = () => {
             .setExpirationTime('60s')
             .setJti(crypto.randomUUID())
             .sign(new TextEncoder().encode(server.panel_secret));
-        const host = node.public_ip && node.public_ip !== '0.0.0.0' ? node.public_ip : node.fqdn;
+        //on the hub's own machine, the address the browser reached the hub on reaches the panel too (players' public IP often doesn't from inside a home)
+        const host = node.local ? ctx.hostname
+            : node.public_ip && node.public_ip !== '0.0.0.0' ? node.public_ip : node.fqdn;
         return { url: `http://${host}:${server.panel_port}/auth/hub?token=${encodeURIComponent(token)}` };
     }));
 

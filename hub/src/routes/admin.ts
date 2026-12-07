@@ -10,7 +10,7 @@ import { WEBHOOK_EVENTS, deliver } from '../webhooks';
 import { buildNodeConfig, nodeBaseUrl, wingsRequest, type NodeRow } from '../wings';
 import { gamePublic, handle } from './client';
 import { hubConfig } from '../config';
-import { createLocalNode, localNodeState, nodeMachine } from '../localNode';
+import { checkPlayerAddress, createLocalNode, localNodeState, nodeMachine } from '../localNode';
 
 /**
  * Host admin API. The same routes are served twice:
@@ -78,7 +78,11 @@ const nodeInput = (b: any, existing?: NodeRow) => {
         scheme,
         daemonPort: num(b.daemonPort, existing?.daemon_port ?? 8080, 'Wings port'),
         sftpPort: num(b.sftpPort, existing?.sftp_port ?? 2022, 'SFTP port'),
-        publicIp: String(b.publicIp ?? existing?.public_ip ?? '0.0.0.0').trim() || '0.0.0.0',
+        publicIp: (() => {
+            const ip = String(b.publicIp ?? existing?.public_ip ?? '0.0.0.0').trim() || '0.0.0.0';
+            if (ip !== '0.0.0.0') checkPlayerAddress(ip);
+            return ip;
+        })(),
         memory: num(b.memory, existing?.memory, 'RAM'),
         disk: num(b.disk, existing?.disk, 'storage'),
         acceptsNew: b.acceptsNew !== undefined ? !!b.acceptsNew : (existing ? !!existing.accepts_new : true),

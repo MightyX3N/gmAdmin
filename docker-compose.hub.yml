@@ -49,12 +49,12 @@ services:
       - "/tmp/pelican/:/tmp/pelican/"
       - "/etc/ssl/certs:/etc/ssl/certs:ro"
 
-  # Copies gmAdmin into /var/lib/pelican/gmadmin, where game servers get their own gmAdmin panel from.
-  # Runs once; "docker compose pull && docker compose up -d" updates it.
+  # Copies gmAdmin into /var/lib/pelican/gmadmin, where game servers get their own gmAdmin panel from,
+  # then stays idle. "docker compose pull && docker compose up -d" updates it.
   gmadmin-runtime:
     image: ghcr.io/mightyx3n/gmadmin:latest
-    restart: "no"
+    restart: unless-stopped
     user: "0:0"
-    entrypoint: ["/bin/sh", "/opt/gmadmin/hub-runtime/install.sh", "/runtime"]
+    entrypoint: ["/bin/sh", "/opt/gmadmin/hub-runtime/install.sh", "/runtime", "--stay"]
     volumes:
       - "/var/lib/pelican/gmadmin/:/runtime/"

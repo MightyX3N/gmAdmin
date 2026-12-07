@@ -93,7 +93,7 @@ type LocalNodeState = { available: false } | {
     available: true;
     nodeId: number | null;
     online: boolean;
-    defaults: { name: string, publicIp: string, ports: string, memory: number, disk: number, reportedBy: 'wings' | 'hub' } | null;
+    defaults: { name: string, publicIp: string, publicIpSource: 'request' | 'internet' | 'lan', ports: string, memory: number, disk: number, reportedBy: 'wings' | 'hub' } | null;
 };
 
 /**
@@ -138,7 +138,11 @@ function LocalNodeDialog({ state, open, onOpenChange, onAdded }: {
                     <form onSubmit={submit} className="grid gap-4">
                         <div className="grid gap-4 sm:grid-cols-2">
                             <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} required /></Field>
-                            <Field label="Address for players" hint="Players join servers on this address. It's the machine's public IP or domain.">
+                            <Field label="Address for players" hint={d.publicIpSource === 'internet'
+                                ? 'Your public IP, as the internet sees it. Players join servers on it. A domain pointing here works too.'
+                                : d.publicIpSource === 'lan'
+                                    ? "This machine's IP on your home network: only players at home can join on it. Use your public IP or a domain for everyone else."
+                                    : 'Players join servers on this address: your public IP or a domain.'}>
                                 <Input value={publicIp} onChange={(e) => setPublicIp(e.target.value)} placeholder="203.0.113.5" />
                             </Field>
                             <Field label="RAM for servers" hint={`The machine has ${formatMb(d.memory)}. Lower it if the machine also runs other things.`}>
