@@ -81,6 +81,7 @@ jobs:
         with:
           context: .
           file: Dockerfile.hub
+          build-args: HUB_COMMIT=${{ github.sha }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

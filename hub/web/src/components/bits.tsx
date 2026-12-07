@@ -163,3 +163,9 @@ export function ConfirmButton({ label, title, message, onConfirm, variant = 'out
     </>);
 }
 
+
+/** "0.1.0 (d70ea7a), built 7 Dec 2026, 20:25" in the viewer's own time */
+export const buildText = (b: { version: string, commit: string, builtAt: string }) => {
+    const when = b.builtAt ? new Date(b.builtAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    return `${b.version}${b.commit ? ` (${b.commit})` : ''}${when ? `, built ${when}` : ''}`;
+};

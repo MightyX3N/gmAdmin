@@ -57,4 +57,13 @@ console.log(`Game library: ${count} games`);
 
 fs.copyFileSync(path.join(root, 'LICENSE'), path.join(dist, 'LICENSE'));
 fs.writeFileSync(path.join(dist, 'package.json'), JSON.stringify({ name: 'gmadmin-hub', private: true, type: 'commonjs' }, null, 2));
-console.log('Hub built into dist-hub/');
+
+//Which build this is, shown in the hub (the commit comes from CI, or from git when built locally)
+let commit = (process.env.HUB_COMMIT || '').trim();
+if (!commit) {
+    try { commit = execSync('git rev-parse HEAD', { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { }
+}
+const hubPkg = JSON.parse(fs.readFileSync(path.join(root, 'hub', 'package.json'), 'utf8'));
+const build = { version: hubPkg.version, commit: commit.slice(0, 7), builtAt: new Date().toISOString() };
+fs.writeFileSync(path.join(dist, 'build.json'), JSON.stringify(build, null, 2));
+console.log(`Hub built into dist-hub/ (${build.version}, ${build.commit || 'no commit'})`);

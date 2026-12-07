@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { useAuth } from "../main";
+import { buildText } from "./bits";
 
 type NavItem = { href: string, label: string, icon: React.ReactNode, admin?: boolean };
 const NAV: NavItem[] = [
@@ -27,7 +28,7 @@ const isActive = (href: string, location: string) => href === '/'
     : location.startsWith(href);
 
 export default function Layout({ children }: { children: React.ReactNode }) {
-    const { user, logout, hubName } = useAuth();
+    const { user, logout, hubName, build } = useAuth();
     const [location] = useLocation();
     const [menuOpen, setMenuOpen] = useState(false);
     const items = NAV.filter((n) => !n.admin || user?.isAdmin);
@@ -65,7 +66,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                                 <span className="hidden sm:block max-w-32 truncate">{user?.username}</span>
                             </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-52">
+                        <DropdownMenuContent align="end" className="w-64">
                             <DropdownMenuLabel className="truncate">{user?.email}</DropdownMenuLabel>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem asChild>
@@ -74,6 +75,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                             <DropdownMenuItem onClick={logout}>
                                 <LogOutIcon className="size-4 mr-2" /> Log out
                             </DropdownMenuItem>
+                            {build && (
+                                <>
+                                    <DropdownMenuSeparator />
+                                    <div className="px-2 py-1.5 text-xs text-muted-foreground" data-testid="hub-build">gmAdmin Hub {buildText(build)}</div>
+                                </>
+                            )}
                         </DropdownMenuContent>
                     </DropdownMenu>
                     <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMenuOpen((o) => !o)} aria-label="Menu">

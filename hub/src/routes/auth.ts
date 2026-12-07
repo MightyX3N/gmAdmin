@@ -4,6 +4,7 @@ import { checkPassword, createSession, destroySession, loginAllowed, loginFailed
 import { UserError, type UserRow } from '../servers';
 import { createUser, userPublic } from '../users';
 import { handle } from './client';
+import { hubBuild } from '../config';
 import { logActivity } from '../activity';
 import { getLocalNodeRow, localNodeAvailable } from '../localNode';
 
@@ -18,6 +19,8 @@ export const authRouter = () => {
             allowSignup: getSetting('allow_signup', '0') === '1',
             user: auth?.via === 'session' ? userPublic(auth.user) : null,
             csrf: auth?.via === 'session' ? auth.csrf : null,
+            //only host admins see which build runs
+            build: auth?.via === 'session' && auth.user.is_admin ? hubBuild : null,
         };
     }));
 

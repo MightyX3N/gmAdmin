@@ -19,8 +19,10 @@ import ActivityPage from "./pages/admin/ActivityPage";
 import SettingsPage from "./pages/admin/SettingsPage";
 import { Loader2Icon } from "lucide-react";
 
+export type HubBuild = { version: string, commit: string, builtAt: string };
 type AuthState = {
     hubName: string;
+    build?: HubBuild | null;
     needsSetup: boolean;
     allowSignup: boolean;
     user: User | null;
@@ -54,6 +56,7 @@ function App() {
         setLoggedIn: (user, csrf) => {
             setCsrf(csrf);
             setState({ ...state, user, needsSetup: false });
+            void refresh().catch(() => { }); //picks up what only signed-in admins see (like the build)
         },
         refresh,
         logout: async () => {

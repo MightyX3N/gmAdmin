@@ -12,7 +12,8 @@ COPY shared/package.json shared/package.json
 COPY hub/package.json hub/package.json
 RUN npm ci --no-audit --no-fund --ignore-scripts
 COPY . .
-RUN npx tsx scripts/build/hub.ts
+ARG HUB_COMMIT
+RUN HUB_COMMIT=${HUB_COMMIT} npx tsx scripts/build/hub.ts
 
 
 #### Runtime ####

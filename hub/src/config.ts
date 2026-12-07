@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { getSetting } from './db';
 
@@ -16,3 +17,13 @@ export const hubConfig = {
     /** The address nodes (Wings) and people use to reach the hub */
     publicUrl: () => (getSetting('public_url') || env.HUB_PUBLIC_URL || `http://localhost:${env.HUB_PORT ?? 8000}`).replace(/\/+$/, ''),
 };
+
+/** Which build is running (written by the build), to see at a glance whether an update arrived */
+export const hubBuild: { version: string, commit: string, builtAt: string } = (() => {
+    try {
+        return JSON.parse(fs.readFileSync(path.join(__dirname, 'build.json'), 'utf8'));
+    } catch {
+        return { version: 'dev', commit: '', builtAt: '' };
+    }
+})();
+export const hubBuildText = () => `${hubBuild.version}${hubBuild.commit ? ` (${hubBuild.commit})` : ''}${hubBuild.builtAt ? `, built ${hubBuild.builtAt.slice(0, 16).replace('T', ' ')} UTC` : ''}`;

@@ -3,7 +3,7 @@ import path from 'node:path';
 import http from 'node:http';
 import Koa from 'koa';
 import bodyParser from 'koa-bodyparser';
-import { hubConfig } from './config';
+import { hubBuildText, hubConfig } from './config';
 import { openDb, run } from './db';
 import { authRouter } from './routes/auth';
 import { clientRouter } from './routes/client';
@@ -91,6 +91,6 @@ setInterval(() => run('DELETE FROM sessions WHERE expires_at < ?', Date.now()), 
 const server = http.createServer(app.callback());
 attachConsoleProxy(server, hubConfig.publicUrl);
 server.listen(hubConfig.port, hubConfig.host, () => {
-    console.log(`gmAdmin Hub listening on http://${hubConfig.host}:${hubConfig.port} (public address: ${hubConfig.publicUrl()})`);
+    console.log(`gmAdmin Hub ${hubBuildText()} listening on http://${hubConfig.host}:${hubConfig.port} (public address: ${hubConfig.publicUrl()})`);
     void initLocalNode().then(() => resumeInstallWatches());
 });

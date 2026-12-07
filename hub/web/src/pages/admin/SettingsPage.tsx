@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { act, useApi } from "../../api";
 import { PageTitle } from "../../components/Layout";
-import { Field, SizeInput } from "../../components/bits";
+import { Field, SizeInput, buildText } from "../../components/bits";
 import { useAuth } from "../../main";
 
 type Settings = {
@@ -17,7 +17,7 @@ type Settings = {
 };
 
 export default function SettingsPage() {
-    const { refresh } = useAuth();
+    const { refresh, build } = useAuth();
     const swr = useApi<Settings>('/api/admin/settings');
     const [s, setS] = useState<Settings | null>(null);
     const [busy, setBusy] = useState(false);
@@ -36,6 +36,12 @@ export default function SettingsPage() {
     return (
         <form onSubmit={save} className="grid gap-5 max-w-3xl">
             <PageTitle title="Settings" icon={<SettingsIcon />} />
+            {build && (
+                <Card className="p-5 text-sm flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">This hub</span>
+                    <span className="text-muted-foreground" data-testid="settings-build">gmAdmin Hub {buildText(build)}</span>
+                </Card>
+            )}
             <Card className="p-5 grid gap-4">
                 <Field label="Hub name" hint="Shown on the login page and in the browser tab.">
                     <Input value={s.hubName} onChange={(e) => setS({ ...s, hubName: e.target.value })} />
