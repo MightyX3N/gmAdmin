@@ -103,6 +103,30 @@ export default class ProcessManager {
 
 
     /**
+     * Asks the game to stop (a console command or a signal to its process group)
+     * and waits until it exits or the time runs out.
+     */
+    public async requestStop(type: 'command' | 'signal', value: string, timeoutMs: number) {
+        if (!this.fxs || !this.isAlive) return;
+        const exited = new Promise<void>((resolve) => this.onExit(resolve));
+        try {
+            if (type === 'command') {
+                this.fxs.stdin?.write(value + '\n');
+            } else {
+                try {
+                    process.kill(-this.pid, value as NodeJS.Signals);
+                } catch {
+                    this.fxs.kill(value as NodeJS.Signals);
+                }
+            }
+        } catch (error) {
+            return;
+        }
+        await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, timeoutMs))]);
+    }
+
+
+    /**
      * Ensures we did everything we can to send a kill signal to the child process
      * and that we are freeing up resources.
      */

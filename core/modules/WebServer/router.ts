@@ -40,6 +40,7 @@ export default () => {
     //Authentication
     router.get('/auth/self', apiAuthMw, routes.auth_self);
     router.post('/auth/password', authLimiter, routes.auth_verifyPassword);
+    router.get('/auth/hub', authLimiter, routes.auth_hubLogin);
     router.post('/auth/logout', authLimiter, routes.auth_logout);
     router.post('/auth/addMaster/pin', authLimiter, routes.auth_addMasterPin);
     router.post('/auth/addMaster/callback', authLimiter, routes.auth_addMasterCallback);

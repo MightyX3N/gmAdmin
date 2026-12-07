@@ -130,6 +130,9 @@ export interface GameAdapter {
     formatEvent(eventType: string, data: object): string | null;
     /** Console command that stops the server cleanly */
     readonly quitCommand: string;
+    /** If set, how to ask the game to stop (and save) before gmAdmin terminates it:
+     *  a console command or a signal, and how long to wait for it to exit. */
+    gracefulStop?(): { type: 'command' | 'signal', value: string, timeoutMs: number } | null;
 
     /** Quick "is it answering?" query used by the monitor every second */
     healthCheck(endpoint: string, timeoutMs: number): Promise<HealthCheckResult>;

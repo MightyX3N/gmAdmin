@@ -1,6 +1,7 @@
 import { txHostConfig } from '@core/globalData';
 import type { GameAdapter } from './types';
 import gmodAdapter from './gmod';
+import eggAdapter from './egg';
 import consoleFactory from '@lib/console';
 const console = consoleFactory('GameAdapters');
 
@@ -14,6 +15,7 @@ export default class GameAdapters {
 
     constructor() {
         this.register(gmodAdapter);
+        this.register(eggAdapter);
     }
 
     public register(adapter: GameAdapter) {

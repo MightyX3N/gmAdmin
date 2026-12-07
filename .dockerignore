@@ -5,3 +5,6 @@ dist
 .tsc
 .env
 *.log
+dist-hub
+.cache
+hub-data

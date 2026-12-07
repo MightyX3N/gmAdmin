@@ -5,6 +5,11 @@ It installs the server for you, keeps it running, and gives you a live console, 
 
 gmAdmin runs in Docker: one container holds the panel and the game server.
 
+
+## Hosting many servers: gmAdmin Hub
+
+For hosting lots of servers (any game, not only Garry's Mod), for yourself or as a hosting company, there is the **gmAdmin Hub**: a server list, accounts with resource pools (RAM, storage, CPU, ports), nodes running Wings, a library of 261 games from Pelican's eggs, an API and webhooks for shops. Every server gets its own gmAdmin panel. See [docs/hub.md](docs/hub.md).
+
 ## Features
 
 - **Recipes:** set up a server in a few clicks. Recipes can install apps with SteamCMD, mount other games' content (like CS:S), download from GitHub and add Workshop items. ([docs/recipe.md](docs/recipe.md))

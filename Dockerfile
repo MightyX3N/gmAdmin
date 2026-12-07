@@ -8,6 +8,7 @@ COPY package.json package-lock.json ./
 COPY core/package.json core/package.json
 COPY panel/package.json panel/package.json
 COPY shared/package.json shared/package.json
+COPY hub/package.json hub/package.json
 RUN npm ci --no-audit --no-fund --ignore-scripts
 COPY . .
 ARG GMADMIN_VERSION

@@ -408,6 +408,42 @@ export default class AdminStore {
 
 
     /**
+     * Finds or creates the admin for someone signing in from the gmAdmin Hub.
+     * The first one becomes the master account. Their password is random and never used
+     * (they always come in through the hub), so it is not marked as temporary.
+     * @param {string} name
+     * @returns {Promise<object>} the admin
+     */
+    async ensureHubAdmin(name) {
+        const existing = this.admins ? this.getAdminByName(name) : null;
+        if (existing) {
+            //made with a random password (TXHOST_DEFAULT_ACCOUNT): no "change your password" for hub logins
+            if (existing.password_temporary) {
+                delete existing.password_temporary;
+                await this.writeAdminsFile();
+            }
+            return existing;
+        }
+        const randomPassword = `${name}-hub-${nanoid()}-${nanoid()}`;
+        if (this.admins === false || this.admins === null) {
+            return this.createAdminsFile(name, undefined, undefined, randomPassword, true);
+        }
+        const admin = {
+            $schema: ADMIN_SCHEMA_VERSION,
+            name,
+            master: false,
+            password_hash: GetPasswordHash(randomPassword),
+            providers: {},
+            permissions: ['all_permissions'],
+        };
+        this.admins.push(admin);
+        this.refreshOnlineAdmins().catch((e) => { });
+        await this.writeAdminsFile();
+        return admin;
+    }
+
+
+    /**
      * Edit admin and save to the admins file
      * @param {string} name
      * @param {string|null} password

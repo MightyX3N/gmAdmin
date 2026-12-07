@@ -68,6 +68,7 @@ copy('plugins');
 copy('docs');
 copy('locale');
 copy('README.md');
+copy('scripts/hub-runtime', 'hub-runtime');
 copy('LICENSE');
 fs.writeFileSync(path.join(dist, 'package.json'), JSON.stringify({
     name: 'gmadmin',

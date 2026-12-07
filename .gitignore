@@ -83,3 +83,6 @@ yarn.lock
 
 # TypeScript build info
 *.tsbuildinfo
+dist-hub/
+.cache/
+hub-data/

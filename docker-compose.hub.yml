@@ -1,0 +1,18 @@
+# gmAdmin Hub: the server list, accounts and nodes for hosting many gmAdmin servers.
+# Start it with: docker compose -f docker-compose.hub.yml up -d
+# Then open http://<this machine>:8000 and create the host admin account.
+services:
+  hub:
+    image: ghcr.io/mightyx3n/gmadmin-hub:latest
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      # The address people and nodes use to reach the hub (can also be set in the hub's Settings)
+      # HUB_PUBLIC_URL: "https://hub.example.com"
+      # Set to "true" when a reverse proxy (for HTTPS) is in front of the hub
+      # HUB_TRUST_PROXY: "true"
+      PUID: 1000
+      PGID: 1000
+    volumes:
+      - ./hub-data:/data

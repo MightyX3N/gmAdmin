@@ -84,6 +84,10 @@ export default class FxRunner {
      */
     public handleShutdown() {
         if (!this.proc?.isAlive || !this.proc.stdin) return null;
+        const graceful = txCore.gameAdapters.current.gracefulStop?.();
+        if (graceful) {
+            return this.proc.requestStop(graceful.type, graceful.value, graceful.timeoutMs);
+        }
         this.proc.stdin.write(txCore.gameAdapters.current.quitCommand + '\n');
         return new Promise<void>((resolve) => {
             this.proc?.onExit(resolve); //will let fxserver finish by itself
@@ -106,7 +110,7 @@ export default class FxRunner {
         }
 
         if (txConfig.server.quiet || txHostConfig.forceQuietMode) {
-            console.defer(1000).warn('FXServer Quiet mode is enabled. Access the Live Console to see the logs.');
+            console.defer(1000).warn('Quiet mode is enabled. Access the Live Console to see the logs.');
         }
 
         this.spawnServer(true);
@@ -380,6 +384,12 @@ export default class FxRunner {
                 this.isAwaitingShutdownNoticeDelay = true;
                 await sleep(shutdownDelay);
                 this.isAwaitingShutdownNoticeDelay = false;
+            }
+
+            //Games that save on stop get asked first (console command or signal), then terminated
+            const graceful = txCore.gameAdapters.current.gracefulStop?.();
+            if (graceful && this.proc.isAlive) {
+                await this.proc.requestStop(graceful.type, graceful.value, graceful.timeoutMs);
             }
 
             //Stopping server

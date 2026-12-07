@@ -6,6 +6,27 @@ const console = consoleFactory('ProcessHandlers');
 export default function setupProcessHandlers() {
     //Handle any stdio error
     process.stdin.on('error', (data) => { });
+
+    //Started by the gmAdmin Hub (inside a Wings container): what's typed in the hub's
+    //console comes in on stdin and goes to the game server
+    if (process.env.GMADMIN_HUB_SECRET) {
+        let buffer = '';
+        process.stdin.setEncoding('utf8');
+        process.stdin.on('data', (chunk: string) => {
+            buffer += chunk;
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() ?? '';
+            for (const line of lines) {
+                const cmd = line.trim();
+                if (!cmd) continue;
+                try {
+                    if (!txCore?.fxRunner?.sendRawCommand(cmd, 'Hub console')) {
+                        console.warn('The game server is not running, the command was not sent.');
+                    }
+                } catch (error) { }
+            }
+        });
+    }
     process.stdout.on('error', (data) => { });
     process.stderr.on('error', (data) => { });
 

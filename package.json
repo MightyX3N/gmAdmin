@@ -7,14 +7,16 @@
   "workspaces": [
     "core",
     "panel",
-    "shared"
+    "shared",
+    "hub"
   ],
   "scripts": {
     "build": "tsx scripts/build/gmadmin.ts",
     "prepare": "echo skipping husky",
     "test": "npm run test --workspaces",
     "locale:rebase": "node scripts/locale-utils.js rebase",
-    "locale:check": "node scripts/locale-utils.js check --color"
+    "locale:check": "node scripts/locale-utils.js check --color",
+    "build:hub": "tsx scripts/build/hub.ts"
   },
   "repository": {
     "type": "git",

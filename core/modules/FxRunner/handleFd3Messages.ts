@@ -80,7 +80,7 @@ const handleFd3Messages = (mutex: string, trace: StructuredTraceType) => {
             const newDelayBackoffMs = txCore.fxRunner.signalSpawnBackoffRequired(true);
             const [_ip, port] = data.address.split(':');
             const secs = Math.floor(newDelayBackoffMs / 1000);
-            console.defer().error(`Detected FXServer error: Port ${port} is busy! Setting backoff delay to ${secs}s.`);
+            console.defer().error(`Detected server error: Port ${port} is busy! Setting backoff delay to ${secs}s.`);
         } catch (e) { }
         return;
     }
