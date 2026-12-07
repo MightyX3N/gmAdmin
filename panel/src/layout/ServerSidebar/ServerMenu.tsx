@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 import { TxConfigState } from '@shared/enums';
 import { GlobalStatusType } from '@shared/socketioTypes';
 import { useAtomValue } from 'jotai';
-import { BoxIcon, ChevronRightSquareIcon, DnaIcon, DownloadCloudIcon, EyeIcon, FileEditIcon, HourglassIcon, LayoutDashboardIcon, PuzzleIcon } from 'lucide-react';
+import { BoxIcon, HardDriveIcon, ChevronRightSquareIcon, DnaIcon, DownloadCloudIcon, EyeIcon, FileEditIcon, HourglassIcon, LayoutDashboardIcon, PuzzleIcon } from 'lucide-react';
 import { useGmGet } from '@/pages/gmadmin/api';
 import type { PluginsResp } from '@/pages/gmadmin/PluginsPage';
 import { useEffect, useRef, useState } from 'react';
@@ -123,6 +123,9 @@ export default function ServerMenu() {
                 </MenuNavLink>
                 <MenuNavLink href="/server/console" disabled={!hasPerm('console.view')}>
                     <ChevronRightSquareIcon className="mr-2 h-4 w-4" />Live Console
+                </MenuNavLink>
+                <MenuNavLink href="/server/files" disabled={!hasPerm('server.files.view') && !hasPerm('server.files.write')}>
+                    <HardDriveIcon className="mr-2 h-4 w-4" />Files
                 </MenuNavLink>
                 {supports('addons') && (
                     <MenuNavLink href="/server/addons">

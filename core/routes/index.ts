@@ -92,3 +92,10 @@ export {
     pluginPage as gmadmin_pluginPage,
     recipesIndex as gmadmin_recipesIndex,
 } from './gmadmin/index';
+export {
+    filesList as gmadmin_filesList,
+    filesRead as gmadmin_filesRead,
+    filesDownload as gmadmin_filesDownload,
+    filesUpload as gmadmin_filesUpload,
+    filesAction as gmadmin_filesAction,
+} from './gmadmin/files';

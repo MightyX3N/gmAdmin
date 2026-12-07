@@ -12,7 +12,7 @@
     "lint:fix": "eslint ./** --fix"
   },
   "keywords": [],
-  "author": "Andr\u00e9 Tabarra",
+  "author": "André Tabarra",
   "license": "MIT",
   "dependencies": {
     "@koa/cors": "^5.0.0",
@@ -57,9 +57,11 @@
     "stream-json": "^1.9.1",
     "string-argv": "^0.3.2",
     "systeminformation": "^5.23.5",
+    "tar": "^7.5.24",
     "throttle-debounce": "^5.0.2",
     "unicode-emoji-json": "^0.8.0",
     "xss": "^1.0.15",
+    "yazl": "^3.3.1",
     "zod": "^3.23.8",
     "zod-validation-error": "^3.4.0"
   },
@@ -84,6 +86,7 @@
     "@types/slug": "^5.0.9",
     "@types/source-map-support": "^0.5.10",
     "@types/stream-json": "^1.7.7",
+    "@types/yazl": "^3.3.1",
     "windows-release": "^4.0.0"
   }
 }

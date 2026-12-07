@@ -15,6 +15,8 @@ Permissions are stored in `admins.json` in the data folder and edited on the **A
 | `announcement` | Send announcements (panel and in-game menu). |
 | `commands.resources` | Enable, disable and delete addons, and manage the Workshop list. |
 | `server.cfg.editor` | Read and edit `server.cfg` in the CFG editor. |
+| `server.files.view` | Browse, open and download the server's files in the Files page. |
+| `server.files.write` | Also upload, edit, create, rename, move, copy, compress, extract and delete files. This allows changing any Lua the server runs, so treat it like full control of the server. |
 | `txadmin.log.view` | See gmAdmin's system logs. |
 | `server.log.view` | See the server log (chat, deaths, `GMADMIN.Log`). |
 | `players.remove_ids` | Remove identifiers from a player in the database. |

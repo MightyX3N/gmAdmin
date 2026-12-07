@@ -1490,7 +1490,7 @@ local function closeAdminForm()
 end
 
 -- The permissions the panel shows in red
-local DANGEROUS = { all_permissions = true, ["manage.admins"] = true, ["console.write"] = true, ["settings.write"] = true }
+local DANGEROUS = { all_permissions = true, ["manage.admins"] = true, ["console.write"] = true, ["settings.write"] = true, ["server.files.write"] = true }
 
 local function checkbox(label, x, y, w, checked, danger, onToggle)
     local h = S(32)

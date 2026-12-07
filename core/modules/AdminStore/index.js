@@ -61,6 +61,8 @@ export default class AdminStore {
             'announcement': 'Send Announcements',
             'commands.resources': 'Manage Addons & Workshop',
             'server.cfg.editor': 'Read/Write server.cfg', //FIXME: rename to server.cfg_editor
+            'server.files.view': 'Files: View',
+            'server.files.write': 'Files: Change',
             'txadmin.log.view': 'View System Logs', //FIXME: rename to system.log.view
             'server.log.view': 'View Server Logs',
             'players.remove_ids': 'Remove Player IDs',

@@ -1,0 +1,544 @@
+const modulename = 'WebServer:Files';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import fse from 'fs-extra';
+import yazl from 'yazl';
+import StreamZip from 'node-stream-zip';
+import * as tar from 'tar';
+import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
+import consoleFactory from '@lib/console';
+const console = consoleFactory(modulename);
+
+/**
+ * File manager for the server folder.
+ * Every path from the browser is relative to the server folder, and is checked to stay inside it
+ * (also through symlinks), so the file manager can't reach the rest of the machine.
+ */
+export const FILES_VIEW_PERM = 'server.files.view';
+export const FILES_WRITE_PERM = 'server.files.write';
+const MAX_EDIT_SIZE = 8 * 1024 * 1024; //files bigger than this open as download only
+const MAX_CHUNK_SIZE = 64 * 1024 * 1024;
+const UPLOAD_SUFFIX = '.gmupload';
+
+class FilesError extends Error { }
+
+const getRoot = async () => {
+    if (!txConfig.server.dataPath) throw new FilesError('The server is not set up yet.');
+    const root = path.resolve(txConfig.server.dataPath);
+    try {
+        return await fsp.realpath(root);
+    } catch {
+        throw new FilesError('The server folder does not exist.');
+    }
+};
+
+/**
+ * Turns a path from the browser into an absolute path inside the server folder.
+ * Throws if it would leave the folder, directly or through a symlink.
+ */
+const resolveSafe = async (root: string, relPath: unknown, opts: { allowRoot?: boolean, linkItself?: boolean } = {}) => {
+    if (typeof relPath !== 'string') throw new FilesError('Invalid path.');
+    if (relPath.includes('\0')) throw new FilesError('Invalid path.');
+    const cleaned = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    const abs = path.resolve(root, cleaned);
+    const isInside = (p: string) => p === root || p.startsWith(root + path.sep);
+    if (!isInside(abs)) throw new FilesError('That path is outside the server folder.');
+    if (abs === root && !opts.allowRoot) throw new FilesError('You can\'t do that to the server folder itself.');
+
+    //Check the deepest part of the path that exists, through symlinks.
+    //With linkItself, a symlink at the end is the thing itself (to delete or rename it), not where it points.
+    let probe = opts.linkItself ? path.dirname(abs) : abs;
+    while (true) {
+        try {
+            const real = await fsp.realpath(probe);
+            if (!isInside(real)) throw new FilesError('That path leads outside the server folder.');
+            break;
+        } catch (error) {
+            if (error instanceof FilesError) throw error;
+            const parent = path.dirname(probe);
+            if (parent === probe) break;
+            probe = parent;
+        }
+    }
+    return abs;
+};
+
+const toRel = (root: string, abs: string) => path.relative(root, abs).split(path.sep).join('/');
+
+const validName = (name: unknown) => {
+    if (typeof name !== 'string' || !name.length || name.length > 255) return false;
+    if (name === '.' || name === '..') return false;
+    return !/[\/\\\0]/.test(name);
+};
+
+const sendError = (ctx: AuthedCtx, error: unknown) => {
+    if (!(error instanceof FilesError)) {
+        const code = (error as NodeJS.ErrnoException)?.code;
+        const known: Record<string, string> = {
+            ENOENT: 'File or folder not found.',
+            EEXIST: 'Something with that name already exists.',
+            EACCES: 'No permission to access that on the disk.',
+            EPERM: 'No permission to access that on the disk.',
+            ENOTEMPTY: 'The folder is not empty.',
+            ENOSPC: 'The disk is full.',
+            EISDIR: 'That is a folder.',
+            ENOTDIR: 'That is not a folder.',
+        };
+        if (code && known[code]) return ctx.send({ error: known[code] });
+        console.verbose.warn(`File manager error: ${(error as Error)?.message}`);
+    }
+    return ctx.send({ error: (error as Error)?.message ?? String(error) });
+};
+
+const canView = (ctx: AuthedCtx) => ctx.admin.hasPermission(FILES_VIEW_PERM) || ctx.admin.hasPermission(FILES_WRITE_PERM);
+const canWrite = (ctx: AuthedCtx) => ctx.admin.hasPermission(FILES_WRITE_PERM);
+const noViewPerm = (ctx: AuthedCtx) => ctx.send({ error: 'You don\'t have permission to view the server files.' });
+const noWritePerm = (ctx: AuthedCtx) => ctx.send({ error: 'You don\'t have permission to change the server files.' });
+
+/**
+ * Reads the first bytes of a file to guess if it's text
+ */
+const looksBinary = async (absPath: string) => {
+    const fh = await fsp.open(absPath, 'r');
+    try {
+        const buf = Buffer.alloc(8000);
+        const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+        for (let i = 0; i < bytesRead; i++) {
+            if (buf[i] === 0) return true;
+        }
+        return false;
+    } finally {
+        await fh.close();
+    }
+};
+
+
+/**
+ * MARK: GET /gmadmin/files/list?path=
+ */
+export const filesList = async (ctx: AuthedCtx) => {
+    if (!canView(ctx)) return noViewPerm(ctx);
+    try {
+        const root = await getRoot();
+        const dir = await resolveSafe(root, ctx.query.path ?? '', { allowRoot: true });
+        const stat = await fsp.stat(dir);
+        if (!stat.isDirectory()) throw new FilesError('That is not a folder.');
+        const dirents = await fsp.readdir(dir, { withFileTypes: true });
+        const entries = await Promise.all(dirents.map(async (d) => {
+            const abs = path.join(dir, d.name);
+            let st: fs.Stats | undefined;
+            try {
+                st = await fsp.stat(abs);
+            } catch { }
+            const isLink = d.isSymbolicLink();
+            return {
+                name: d.name,
+                type: st?.isDirectory() ? 'dir' : 'file',
+                link: isLink || undefined,
+                broken: (isLink && !st) || undefined,
+                size: st?.isDirectory() ? undefined : st?.size,
+                mtime: st?.mtimeMs,
+            };
+        }));
+        return ctx.send({
+            path: toRel(root, dir),
+            entries: entries.filter((e) => !e.name.endsWith(UPLOAD_SUFFIX)),
+            canWrite: canWrite(ctx),
+        });
+    } catch (error) {
+        return sendError(ctx, error);
+    }
+};
+
+
+/**
+ * MARK: GET /gmadmin/files/read?path=
+ */
+export const filesRead = async (ctx: AuthedCtx) => {
+    if (!canView(ctx)) return noViewPerm(ctx);
+    try {
+        const root = await getRoot();
+        const abs = await resolveSafe(root, ctx.query.path);
+        const stat = await fsp.stat(abs);
+        if (!stat.isFile()) throw new FilesError('That is not a file.');
+        if (stat.size > MAX_EDIT_SIZE) {
+            return ctx.send({ tooBig: true, size: stat.size, mtime: stat.mtimeMs });
+        }
+        if (await looksBinary(abs)) {
+            return ctx.send({ binary: true, size: stat.size, mtime: stat.mtimeMs });
+        }
+        const content = await fsp.readFile(abs, 'utf8');
+        return ctx.send({ content, size: stat.size, mtime: stat.mtimeMs });
+    } catch (error) {
+        return sendError(ctx, error);
+    }
+};
+
+
+/**
+ * MARK: GET /gmadmin/files/download?path=  (a folder comes as a zip)
+ * Uses the session cookie (a plain link), so it is a web route.
+ */
+export const filesDownload = async (ctx: AuthedCtx) => {
+    if (!canView(ctx)) {
+        ctx.status = 403;
+        return ctx.body = 'You don\'t have permission to view the server files.';
+    }
+    try {
+        const root = await getRoot();
+        const rawPaths = ctx.query.path;
+        const relPaths = (Array.isArray(rawPaths) ? rawPaths : [rawPaths]).filter((p) => typeof p === 'string');
+        if (!relPaths.length) throw new FilesError('Nothing to download.');
+        const absPaths = await Promise.all(relPaths.map((p) => resolveSafe(root, p, { allowRoot: true })));
+
+        //Single file: send it as it is
+        if (absPaths.length === 1) {
+            const stat = await fsp.stat(absPaths[0]);
+            if (stat.isFile()) {
+                ctx.attachment(path.basename(absPaths[0]));
+                ctx.length = stat.size;
+                ctx.type = 'application/octet-stream';
+                ctx.body = fs.createReadStream(absPaths[0]);
+                return;
+            }
+        }
+
+        //Folder(s) or several files: zip them on the fly
+        const zip = new yazl.ZipFile();
+        const addPath = async (abs: string, inZip: string) => {
+            const st = await fsp.stat(abs);
+            if (st.isDirectory()) {
+                zip.addEmptyDirectory(inZip);
+                for (const name of await fsp.readdir(abs)) {
+                    const child = path.join(abs, name);
+                    //skip symlinks that leave the folder
+                    try {
+                        const real = await fsp.realpath(child);
+                        if (real !== root && !real.startsWith(root + path.sep)) continue;
+                    } catch {
+                        continue;
+                    }
+                    await addPath(child, `${inZip}/${name}`);
+                }
+            } else if (st.isFile()) {
+                zip.addFile(abs, inZip, { mtime: st.mtime });
+            }
+        };
+        for (const abs of absPaths) {
+            const base = abs === root ? 'server' : path.basename(abs);
+            await addPath(abs, base);
+        }
+        zip.end();
+        const zipName = absPaths.length === 1
+            ? `${absPaths[0] === root ? 'server' : path.basename(absPaths[0])}.zip`
+            : 'files.zip';
+        ctx.attachment(zipName);
+        ctx.type = 'application/zip';
+        ctx.body = zip.outputStream;
+    } catch (error) {
+        ctx.status = error instanceof FilesError ? 400 : 500;
+        ctx.body = (error as Error).message;
+    }
+};
+
+
+/**
+ * MARK: POST /gmadmin/files/upload?path=&offset=&final=
+ * The body is the raw file bytes (or one chunk of them). Big files come in chunks:
+ * offset 0 starts a temporary file, later chunks append, final=1 moves it into place.
+ * The editor saves through this too.
+ */
+export const filesUpload = async (ctx: AuthedCtx) => {
+    if (!canWrite(ctx)) return noWritePerm(ctx);
+    try {
+        const root = await getRoot();
+        const abs = await resolveSafe(root, ctx.query.path);
+        if (!validName(path.basename(abs))) throw new FilesError('Invalid file name.');
+        const offset = Number(ctx.query.offset ?? 0);
+        const isFinal = ctx.query.final === '1';
+        if (!Number.isSafeInteger(offset) || offset < 0) throw new FilesError('Invalid offset.');
+        const declared = Number(ctx.request.headers['content-length'] ?? 0);
+        if (declared > MAX_CHUNK_SIZE) throw new FilesError('Chunk too big.');
+
+        const existing = await fsp.stat(abs).catch(() => undefined);
+        if (existing?.isDirectory()) throw new FilesError('A folder with that name already exists.');
+        await fse.ensureDir(path.dirname(abs));
+        const tmpPath = path.join(path.dirname(abs), `.${path.basename(abs)}${UPLOAD_SUFFIX}`);
+        if (offset === 0) {
+            await fsp.rm(tmpPath, { force: true });
+        } else {
+            const tmpStat = await fsp.stat(tmpPath).catch(() => undefined);
+            if (!tmpStat || tmpStat.size !== offset) {
+                throw new FilesError('The upload got out of order, please try again.');
+            }
+        }
+
+        //Write the chunk, with a size cap in case Content-Length was missing
+        let received = 0;
+        const out = fs.createWriteStream(tmpPath, { flags: offset === 0 ? 'w' : 'a' });
+        await pipeline(
+            ctx.req,
+            async function* (source) {
+                for await (const chunk of source) {
+                    received += chunk.length;
+                    if (received > MAX_CHUNK_SIZE) throw new FilesError('Chunk too big.');
+                    yield chunk;
+                }
+            },
+            out,
+        );
+
+        if (isFinal) {
+            if (existing) {
+                //keep the file's permissions (scripts that need to stay executable)
+                await fsp.chmod(tmpPath, existing.mode & 0o7777).catch(() => { });
+            }
+            await fsp.rename(tmpPath, abs);
+            const verb = ctx.query.edit === '1' ? 'Edited' : 'Uploaded';
+            ctx.admin.logAction(`${verb} file ${toRel(root, abs)}`);
+            const st = await fsp.stat(abs);
+            return ctx.send({ success: true, size: st.size, mtime: st.mtimeMs });
+        }
+        return ctx.send({ success: true, received: offset + received });
+    } catch (error) {
+        return sendError(ctx, error);
+    }
+};
+
+
+/**
+ * MARK: POST /gmadmin/files/:action
+ */
+type ActionBody = {
+    path?: string;
+    paths?: string[];
+    name?: string;
+    dest?: string;
+    newPath?: string;
+};
+
+const uniqueName = async (dir: string, name: string) => {
+    let candidate = name;
+    const ext = path.extname(name);
+    const base = ext ? name.slice(0, -ext.length) : name;
+    for (let i = 2; await fse.pathExists(path.join(dir, candidate)); i++) {
+        candidate = `${base} (${i})${ext}`;
+    }
+    return candidate;
+};
+
+const extractZip = async (root: string, archive: string, destDir: string) => {
+    const zip = new StreamZip.async({ file: archive });
+    try {
+        const entries = Object.values(await zip.entries());
+        //Check every entry before writing anything (zip slip)
+        for (const entry of entries) {
+            const target = path.resolve(destDir, entry.name);
+            if (target !== destDir && !target.startsWith(destDir + path.sep)) {
+                throw new FilesError(`The archive has an unsafe path: ${entry.name}`);
+            }
+        }
+        await fse.ensureDir(destDir);
+        for (const entry of entries) {
+            const target = path.resolve(destDir, entry.name);
+            if (entry.isDirectory) {
+                await fse.ensureDir(target);
+            } else {
+                await fse.ensureDir(path.dirname(target));
+                await resolveSafe(root, toRel(root, path.dirname(target)), { allowRoot: true });
+                await zip.extract(entry.name, target);
+            }
+        }
+        return entries.length;
+    } finally {
+        await zip.close();
+    }
+};
+
+const extractTar = async (root: string, archive: string, destDir: string) => {
+    await fse.ensureDir(destDir);
+    let count = 0;
+    let unsafe: string | undefined;
+    await tar.x({
+        file: archive,
+        cwd: destDir,
+        //tar already refuses ".." and absolute paths; also skip links pointing outside
+        filter: (p, entry) => {
+            const target = path.resolve(destDir, p);
+            if (target !== destDir && !target.startsWith(destDir + path.sep)) {
+                unsafe = p;
+                return false;
+            }
+            const linkpath = (entry as any)?.linkpath as string | undefined;
+            if (linkpath) {
+                const linkTarget = path.resolve(path.dirname(target), linkpath);
+                if (linkTarget !== root && !linkTarget.startsWith(root + path.sep)) {
+                    unsafe = p;
+                    return false;
+                }
+            }
+            count++;
+            return true;
+        },
+    });
+    if (unsafe) console.warn(`Skipped unsafe archive entry: ${unsafe}`);
+    return count;
+};
+
+const ARCHIVE_EXTS = ['.zip', '.tar', '.tar.gz', '.tgz'];
+const archiveType = (name: string) => {
+    const lower = name.toLowerCase();
+    if (lower.endsWith('.zip')) return 'zip';
+    if (ARCHIVE_EXTS.some((ext) => lower.endsWith(ext))) return 'tar';
+    return null;
+};
+const stripArchiveExt = (name: string) => {
+    const lower = name.toLowerCase();
+    const ext = ARCHIVE_EXTS.find((e) => lower.endsWith(e));
+    return ext ? name.slice(0, -ext.length) : name;
+};
+
+export const filesAction = async (ctx: AuthedCtx) => {
+    if (!canWrite(ctx)) return noWritePerm(ctx);
+    const action = (ctx as any).params.action as string;
+    const body = (ctx.request.body ?? {}) as ActionBody;
+    try {
+        const root = await getRoot();
+        const list = async (paths: unknown) => {
+            if (!Array.isArray(paths) || !paths.length || paths.length > 10_000) throw new FilesError('Nothing selected.');
+            return Promise.all(paths.map((p) => resolveSafe(root, p)));
+        };
+        const destDir = async () => {
+            const dir = await resolveSafe(root, body.dest ?? '', { allowRoot: true });
+            const st = await fsp.stat(dir).catch(() => undefined);
+            if (!st?.isDirectory()) throw new FilesError('The destination folder doesn\'t exist.');
+            return dir;
+        };
+
+        if (action === 'mkdir' || action === 'newfile') {
+            if (!validName(body.name)) throw new FilesError('Invalid name.');
+            const parent = await resolveSafe(root, body.path ?? '', { allowRoot: true });
+            const abs = await resolveSafe(root, toRel(root, path.join(parent, body.name!)));
+            if (await fse.pathExists(abs)) throw new FilesError('Something with that name already exists.');
+            if (action === 'mkdir') {
+                await fsp.mkdir(abs, { recursive: true });
+            } else {
+                await fse.ensureDir(parent);
+                await fsp.writeFile(abs, '', { flag: 'wx' });
+            }
+            ctx.admin.logAction(`Created ${action === 'mkdir' ? 'folder' : 'file'} ${toRel(root, abs)}`);
+            return ctx.send({ success: true, path: toRel(root, abs) });
+
+        } else if (action === 'rename') {
+            const from = await resolveSafe(root, body.path, { linkItself: true });
+            if (!validName(body.name)) throw new FilesError('Invalid name.');
+            const to = await resolveSafe(root, toRel(root, path.join(path.dirname(from), body.name!)));
+            if (from === to) return ctx.send({ success: true, path: toRel(root, to) });
+            const sameExceptCase = from.toLowerCase() === to.toLowerCase();
+            if (!sameExceptCase && await fse.pathExists(to)) throw new FilesError('Something with that name already exists.');
+            await fsp.rename(from, to);
+            ctx.admin.logAction(`Renamed ${toRel(root, from)} to ${body.name}`);
+            return ctx.send({ success: true, path: toRel(root, to) });
+
+        } else if (action === 'move' || action === 'copy') {
+            const sources = await list(body.paths);
+            const dest = await destDir();
+            const done: string[] = [];
+            for (const src of sources) {
+                if (dest === src || dest.startsWith(src + path.sep)) {
+                    throw new FilesError(`Can't ${action} a folder into itself.`);
+                }
+                let name = path.basename(src);
+                if (path.dirname(src) === dest) {
+                    if (action === 'move') continue; //already there
+                    name = await uniqueName(dest, name);
+                } else if (await fse.pathExists(path.join(dest, name))) {
+                    throw new FilesError(`"${name}" already exists in the destination.`);
+                }
+                const target = path.join(dest, name);
+                if (action === 'move') {
+                    await fse.move(src, target);
+                } else {
+                    await fse.copy(src, target, {
+                        errorOnExist: true,
+                        overwrite: false,
+                        //don't follow symlinks out of the folder
+                        filter: async (s) => {
+                            const real = await fsp.realpath(s).catch(() => s);
+                            return real === root || real.startsWith(root + path.sep);
+                        },
+                    });
+                }
+                done.push(toRel(root, target));
+            }
+            ctx.admin.logAction(`${action === 'move' ? 'Moved' : 'Copied'} ${sources.length} item(s) to /${toRel(root, dest)}`);
+            return ctx.send({ success: true, paths: done });
+
+        } else if (action === 'delete') {
+            if (!Array.isArray(body.paths) || !body.paths.length) throw new FilesError('Nothing selected.');
+            const targets = await Promise.all(body.paths.map((p) => resolveSafe(root, p, { linkItself: true })));
+            for (const abs of targets) {
+                await fsp.rm(abs, { recursive: true, force: false });
+            }
+            const names = targets.map((t) => toRel(root, t));
+            ctx.admin.logAction(`Deleted ${names.length === 1 ? names[0] : `${names.length} items`}`);
+            return ctx.send({ success: true });
+
+        } else if (action === 'compress') {
+            const sources = await list(body.paths);
+            const parent = path.dirname(sources[0]);
+            const defaultName = sources.length === 1 ? `${path.basename(sources[0])}.zip` : 'archive.zip';
+            let name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : defaultName;
+            if (!name.toLowerCase().endsWith('.zip')) name += '.zip';
+            if (!validName(name)) throw new FilesError('Invalid name.');
+            name = await uniqueName(parent, name);
+            const outPath = await resolveSafe(root, toRel(root, path.join(parent, name)));
+            const zip = new yazl.ZipFile();
+            const addPath = async (abs: string, inZip: string) => {
+                const st = await fsp.stat(abs);
+                if (st.isDirectory()) {
+                    zip.addEmptyDirectory(inZip);
+                    for (const child of await fsp.readdir(abs)) {
+                        const childAbs = path.join(abs, child);
+                        const real = await fsp.realpath(childAbs).catch(() => null);
+                        if (!real || (real !== root && !real.startsWith(root + path.sep))) continue;
+                        await addPath(childAbs, `${inZip}/${child}`);
+                    }
+                } else if (st.isFile()) {
+                    zip.addFile(abs, inZip, { mtime: st.mtime, mode: st.mode });
+                }
+            };
+            for (const src of sources) await addPath(src, path.basename(src));
+            zip.end();
+            await pipeline(zip.outputStream, fs.createWriteStream(outPath));
+            ctx.admin.logAction(`Compressed ${sources.length} item(s) into ${toRel(root, outPath)}`);
+            return ctx.send({ success: true, path: toRel(root, outPath) });
+
+        } else if (action === 'extract') {
+            const archive = await resolveSafe(root, body.path);
+            const type = archiveType(archive);
+            if (!type) throw new FilesError('Only .zip, .tar, .tar.gz and .tgz files can be extracted.');
+            //Extract into a new folder named after the archive, or into dest if given
+            let target: string;
+            if (typeof body.dest === 'string') {
+                target = await resolveSafe(root, body.dest, { allowRoot: true });
+            } else {
+                const parent = path.dirname(archive);
+                const folder = await uniqueName(parent, stripArchiveExt(path.basename(archive)));
+                target = await resolveSafe(root, toRel(root, path.join(parent, folder)));
+            }
+            const count = type === 'zip'
+                ? await extractZip(root, archive, target)
+                : await extractTar(root, archive, target);
+            ctx.admin.logAction(`Extracted ${toRel(root, archive)} into /${toRel(root, target)}`);
+            return ctx.send({ success: true, path: toRel(root, target), count });
+
+        } else {
+            throw new FilesError('Unknown action.');
+        }
+    } catch (error) {
+        return sendError(ctx, error);
+    }
+};

@@ -14,6 +14,7 @@ gmAdmin runs in Docker: one container holds the panel and the game server.
 - **Steam login** for admins, with a backup password. Admins get fine-grained permissions.
 - **Workshop:** add items or whole collections. They're either downloaded and extracted straight into `addons` (kept up to date on every start), or sent the normal Workshop way with `host_workshop_collection`, or both. Players can be made to download them on join.
 - **Addons page:** enable, disable or delete anything in `garrysmod/addons`.
+- **Files:** a file manager for the server folder: browse, edit with syntax highlighting, upload files and folders (drag and drop, big files in chunks), download files or folders as zip, rename, move, copy, compress and extract zip/tar archives. It can't reach anything outside the server folder, symlinks included.
 - **In-game menu** (`!gmadmin`): players, goto/bring, freeze, heal, slay, noclip, god, spectate, cleanup, warn/kick/ban, announcements.
 - **Server log:** chat, deaths and anything gamemodes log with `GMADMIN.Log`.
 - **Plugins:** add panel pages, API routes, recipe steps, Lua addons and even other games. There's a verified plugin list (OpenRP is the first). ([docs/plugins.md](docs/plugins.md))

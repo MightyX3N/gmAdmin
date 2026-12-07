@@ -94,6 +94,7 @@ type PromptDialogType = {
     title: string;
     message?: ReactElement | string;
     placeholder?: string;
+    defaultValue?: string; //starts filled in, with the part before the extension selected
     required?: boolean;
     suggestions?: string[];
     isWide?: boolean;

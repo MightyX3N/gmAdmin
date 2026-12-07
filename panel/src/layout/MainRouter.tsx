@@ -23,6 +23,7 @@ import UnauthorizedPage from "@/pages/UnauthorizedPage";
 import DiagnosticsPage from "@/pages/Diagnostics/DiagnosticsPage";
 import AdvancedPage from "@/pages/AdvancedPage";
 import AddonsPage from "@/pages/gmadmin/AddonsPage";
+import FilesPage from "@/pages/gmadmin/files/FilesPage";
 import WorkshopPage from "@/pages/gmadmin/WorkshopPage";
 import PluginsPage from "@/pages/gmadmin/PluginsPage";
 import PluginFramePage from "@/pages/gmadmin/PluginFramePage";
@@ -103,6 +104,11 @@ const allRoutes: RouteType[] = [
         title: 'Live Console',
         permission: 'console.view',
         Page: <LiveConsolePage />
+    },
+    {
+        path: '/server/files',
+        title: 'Files',
+        Page: <FilesPage />
     },
     {
         path: '/server/addons',

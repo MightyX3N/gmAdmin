@@ -72,6 +72,14 @@ export default function PromptDialog() {
                             autoFocus
                             ref={inputRef}
                             placeholder={dialogState.placeholder}
+                            defaultValue={dialogState.defaultValue}
+                            onFocus={(e) => {
+                                if (!dialogState.defaultValue) return;
+                                const input = e.target;
+                                const dot = dialogState.defaultValue.lastIndexOf('.');
+                                //after the dialog's own focus handling, which selects everything
+                                setTimeout(() => input.setSelectionRange(0, dot > 0 ? dot : input.value.length), 0);
+                            }}
                             autoComplete="off"
                             required={dialogState.required}
                         />

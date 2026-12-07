@@ -130,6 +130,11 @@ export default () => {
     router.post('/plugins/:id/api/(.*)', apiAuthMw, routes.gmadmin_pluginApi);
     router.get('/plugins/:id/page/(.*)', webAuthMw, routes.gmadmin_pluginPage);
     router.get('/legacy/recipes/index.json', webAuthMw, routes.gmadmin_recipesIndex);
+    router.get('/gmadmin/files/list', apiAuthMw, routes.gmadmin_filesList);
+    router.get('/gmadmin/files/read', apiAuthMw, routes.gmadmin_filesRead);
+    router.get('/gmadmin/files/download', webAuthMw, routes.gmadmin_filesDownload);
+    router.post('/gmadmin/files/upload', apiAuthMw, routes.gmadmin_filesUpload);
+    router.post('/gmadmin/files/:action', apiAuthMw, routes.gmadmin_filesAction);
 
     //Host routes
     router.get('/host/status', hostAuthMw, routes.host_status);
