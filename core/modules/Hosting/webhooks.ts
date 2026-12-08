@@ -33,7 +33,7 @@ export const deliver = async (hook: WebhookRow, event: WebhookEvent, data: unkno
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'User-Agent': 'gmAdmin-Hub-Webhook',
+                'User-Agent': 'gmAdmin-Webhook',
                 'X-GmAdmin-Event': event,
                 'X-GmAdmin-Signature': signBody(hook.secret, body),
             },

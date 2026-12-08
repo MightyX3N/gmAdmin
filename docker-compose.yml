@@ -1,56 +1,27 @@
-# gmAdmin with game servers on the same machine (Linux with Docker).
-# Start it with: docker compose up -d
-# Then open http://<this machine>:40120, and on the Nodes page choose "Use this machine".
-# Game servers then run in their own containers (Wings, by the Pelican project), each with its own RAM and storage.
-# For a single Garry's Mod server without Wings, docker-compose.simple.yml is enough.
+# gmAdmin (Linux with Docker). Start it with: docker compose up -d
+# Then open http://<this machine>:40120. gmAdmin makes this machine its first node by itself, and a setup screen
+# asks what to run. Every game server runs in its own container (Wings, by the Pelican project, is built in).
 services:
   gmadmin:
     image: ghcr.io/mightyx3n/gmadmin:latest
     container_name: gmadmin
     restart: unless-stopped
-    # The machine's network, so gmAdmin reaches Wings and the game servers directly.
+    # The machine's network, so game servers are reachable on their own ports.
     # The panel is on port 40120 of this machine (change it with TXHOST_TXA_PORT).
     network_mode: host
     volumes:
       - ./data:/data        # gmAdmin settings, admins, databases, logs
-      - ./server:/server    # files of servers that run inside gmAdmin's own container
-      - ./wings:/wings      # gmAdmin writes Wings' config here, so this machine can be a node without copying anything
-      # Files of servers on this machine (Files, Addons, Workshop and the CFG editor use them)
-      - /var/lib/pelican/volumes:/var/lib/pelican/volumes
+      # Docker: Wings inside gmAdmin starts each game server as its own container
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/docker/containers/:/var/lib/docker/containers/
+      # These must stay at the same path on the machine: Wings gives them to Docker for each game server
+      - /etc/pelican/:/etc/pelican/
+      - /var/lib/pelican/:/var/lib/pelican/
+      - /var/log/pelican/:/var/log/pelican/
+      - /tmp/pelican/:/tmp/pelican/
     environment:
       - TZ=Europe/Copenhagen
-      - PUID=1000           # user/group gmAdmin runs as (Wings below runs game servers as the same one)
+      - PUID=1000           # user/group gmAdmin and the game servers run as
       - PGID=1000
-      - GMADMIN_LOCAL_NODE_DIR=/wings
       # The address people and other nodes use to reach gmAdmin (can also be set on the Nodes page)
       # - GMADMIN_PUBLIC_URL=https://panel.example.com
-    # Gives game servers inside gmAdmin time to save and quit when the container stops
-    # (servers on nodes keep running while gmAdmin restarts or updates)
-    stop_grace_period: 30s
-
-  # Runs game servers in their own containers (Wings, by the Pelican project, MIT). Only this container gets Docker access.
-  # Its config is the one gmAdmin writes into ./wings; on the very first start it restarts a few times until it's there.
-  wings:
-    image: ghcr.io/pelican/wings:latest
-    command: ["/usr/bin/wings", "--config", "/etc/pelican-gmadmin/config.yml"]
-    restart: always
-    network_mode: host
-    depends_on:
-      - gmadmin
-    tty: true
-    environment:
-      TZ: "Europe/Copenhagen"
-      # Game servers run as the same user as gmAdmin, so gmAdmin can work with their files
-      WINGS_UID: 1000
-      WINGS_GID: 1000
-      WINGS_USERNAME: gmadmin
-    volumes:
-      - "/var/run/docker.sock:/var/run/docker.sock"
-      - "/var/lib/docker/containers/:/var/lib/docker/containers/"
-      - "./wings/:/etc/pelican-gmadmin/"
-      # These must stay at the same path on the machine: Wings gives them to Docker for each game server
-      - "/etc/pelican/:/etc/pelican/"
-      - "/var/lib/pelican/:/var/lib/pelican/"
-      - "/var/log/pelican/:/var/log/pelican/"
-      - "/tmp/pelican/:/tmp/pelican/"
-      - "/etc/ssl/certs:/etc/ssl/certs:ro"

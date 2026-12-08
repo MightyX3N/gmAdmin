@@ -162,7 +162,7 @@ export default function GamesPage() {
     };
 
     return (
-        <div>
+        <div className="w-full px-2 md:px-0 mb-10">
             <PageTitle title="Games" icon={<GamepadIcon />}>
                 <Button variant="outline" onClick={() => fileRef.current?.click()}><UploadIcon className="size-4 mr-1" /> Upload egg</Button>
                 <Button onClick={() => setLibOpen(true)}><LibraryIcon className="size-4 mr-1" /> Add from library</Button>

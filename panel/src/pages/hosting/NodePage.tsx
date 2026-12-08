@@ -13,14 +13,6 @@ import { NodeForm, type MachineInfo, type NodeInfo } from "./NodesPage";
 type NodeDetail = NodeInfo & { allocations: { id: number, ip: string, port: number, serverId: number | null, serverName: string | null }[] };
 
 const composeFile = `services:
-  # Copies gmAdmin into /var/lib/pelican/gmadmin, where game servers get it from, then stays idle
-  gmadmin-runtime:
-    image: ghcr.io/mightyx3n/gmadmin:latest
-    restart: unless-stopped
-    user: "0:0"
-    entrypoint: ["/bin/sh", "/opt/gmadmin/hub-runtime/install.sh", "/runtime", "--stay"]
-    volumes:
-      - "/var/lib/pelican/gmadmin/:/runtime/"
   wings:
     image: ghcr.io/pelican/wings:latest
     restart: always
@@ -74,7 +66,7 @@ export default function NodePage({ id }: { id: number }) {
     };
 
     return (
-        <div className="grid gap-5 max-w-6xl">
+        <div className="grid content-start gap-5 w-full px-2 md:px-0 mb-10">
             <div className="flex flex-wrap items-center gap-3">
                 <Button variant="ghost" size="icon" asChild><Link href="/nodes" aria-label="Back"><ArrowLeftIcon className="size-5" /></Link></Button>
                 <h1 className="text-2xl font-semibold mr-auto">{node.name}</h1>
@@ -94,7 +86,15 @@ export default function NodePage({ id }: { id: number }) {
             <div className="grid gap-4 md:grid-cols-3">
                 <Card className="p-4"><UsageBar label="RAM (running servers)" used={node.usage.memoryRunning} limit={node.memory} /></Card>
                 <Card className="p-4"><UsageBar label="Storage (all servers)" used={node.usage.disk} limit={node.disk} /></Card>
-                <Card className="p-4"><UsageBar label="Ports in use" used={node.ports.total - node.ports.free} limit={node.ports.total} format={String} /></Card>
+                <Card className="p-4">
+                    {node.autoPorts ? (
+                        <div className="grid gap-1 text-sm">
+                            <span className="font-medium">Ports in use</span>
+                            <span className="text-2xl font-semibold">{node.ports.total - node.ports.free}</span>
+                            <span className="text-xs text-muted-foreground">Picked for each server, no fixed list.</span>
+                        </div>
+                    ) : <UsageBar label="Ports in use" used={node.ports.total - node.ports.free} limit={node.ports.total} format={String} />}
+                </Card>
             </div>
             <Tabs defaultValue={status && !status.online ? 'install' : 'ports'}>
                 <TabsList>
@@ -106,14 +106,12 @@ export default function NodePage({ id }: { id: number }) {
                     {node.local ? (
                         <Card className="p-5 grid gap-3 text-sm">
                             <p>
-                                This node is the machine the hub runs on. Wings runs next to the hub (the <span className="font-mono">wings</span> service
-                                in <span className="font-mono">docker-compose.hub.yml</span>), and the hub writes its config into the <span className="font-mono">wings</span> folder next to that file.
-                                There's nothing to install.
+                                This node is the machine gmAdmin runs on. Wings is built into gmAdmin and gmAdmin sets it up, so there's nothing to install.
                             </p>
                             {status && !status.online && (
                                 <div className="rounded-md border border-warning/40 bg-warning/10 p-3">
-                                    The hub can't reach Wings right now: {status.error}. Check that the <span className="font-mono">wings</span> container is running
-                                    (<span className="font-mono">docker compose -f docker-compose.hub.yml ps</span>) and look at its log with <span className="font-mono">docker compose -f docker-compose.hub.yml logs wings</span>.
+                                    gmAdmin can't reach Wings right now: {status.error}. Check that the gmAdmin container has Docker's socket
+                                    (<span className="font-mono">/var/run/docker.sock</span>), and look at Wings' log in <span className="font-mono">/var/log/pelican/wings.log</span> on this machine.
                                 </div>
                             )}
                             <p className="text-muted-foreground">
@@ -123,7 +121,7 @@ export default function NodePage({ id }: { id: number }) {
                     ) : (
                     <Card className="p-5 grid gap-4 text-sm">
                         {status && !status.online && (
-                            <div className="rounded-md border border-warning/40 bg-warning/10 p-3">The hub can't reach Wings on this node: {status.error}</div>
+                            <div className="rounded-md border border-warning/40 bg-warning/10 p-3">gmAdmin can't reach Wings on this node: {status.error}</div>
                         )}
                         <p>On the machine (Linux with Docker installed):</p>
                         <ol className="list-decimal pl-5 grid gap-3">
@@ -137,13 +135,13 @@ export default function NodePage({ id }: { id: number }) {
                                 <CodeBlock code={composeFile} />
                             </li>
                             <li>
-                                Open the Wings port ({node.daemonPort}) for the hub, and the game ports you add under Ports for players.
-                                (On the hub's own machine you don't need this: use <span className="font-mono">docker-compose.hub.yml</span> and "Use this machine" on the Nodes page.)
-                                The status at the top turns green when the hub reaches Wings.
+                                Open the Wings port ({node.daemonPort}) for gmAdmin, and the game ports you add under Ports for players.
+                                (On gmAdmin's own machine you don't need this: use gmAdmin's <span className="font-mono">docker-compose.yml</span> and "Use this machine" on the Nodes page.)
+                                The status at the top turns green when gmAdmin reaches Wings.
                             </li>
                         </ol>
                         <p className="text-muted-foreground">
-                            Wings is made by the Pelican project (MIT licence). gmAdmin Hub talks to it the same way Pelican's panel does.
+                            Wings is made by the Pelican project (MIT licence). gmAdmin talks to it the same way Pelican's panel does.
                         </p>
                     </Card>
                     )}
@@ -152,7 +150,11 @@ export default function NodePage({ id }: { id: number }) {
                     <Card className="p-5 grid gap-3">
                         <div>
                             <h2 className="font-semibold">Add ports</h2>
-                            <p className="text-sm text-muted-foreground">Ports the servers on this node can use. Each server gets the ports its game needs.</p>
+                            <p className="text-sm text-muted-foreground">
+                                {node.autoPorts
+                                    ? 'No ports are set, so each new server gets free ports picked for it (its game\'s usual port when it\'s free). Add ports here to limit servers to only those.'
+                                    : 'Servers on this node only get these ports. Each server gets the ports its game needs. Remove the free ones to go back to picking ports automatically.'}
+                            </p>
                         </div>
                         <form onSubmit={addPorts} className="grid gap-3 sm:grid-cols-[12rem_1fr_auto] items-end">
                             <Field label="IP" hint="0.0.0.0 = every IP of the machine."><Input value={ip} onChange={(e) => setIp(e.target.value)} /></Field>
@@ -188,7 +190,7 @@ export default function NodePage({ id }: { id: number }) {
                         <ConfirmButton
                             label="Remove node" icon={<Trash2Icon className="size-4 mr-1" />}
                             title={`Remove ${node.name}?`}
-                            message="The hub forgets this machine and its ports. Wings on the machine keeps running until you remove it there."
+                            message="gmAdmin forgets this machine and its ports. Wings on the machine keeps running until you remove it there."
                             onConfirm={async () => { if (await act('DELETE', `/hosting/nodes/${id}`, undefined, 'Node removed')) navigate('/nodes'); }}
                         />
                     </Card>

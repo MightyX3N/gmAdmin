@@ -25,9 +25,6 @@ export { default as adminManager_actions } from './adminManager/actions';
 export { default as cfgEditor_page } from './cfgEditor/get';
 export { default as cfgEditor_save } from './cfgEditor/save';
 
-export { default as deployer_stepper } from './deployer/stepper';
-export { default as deployer_status } from './deployer/status';
-export { default as deployer_actions } from './deployer/actions';
 
 //FIXME join bantemplates with settings
 export { default as settings_getConfigs } from './settings/getConfigs';
@@ -40,8 +37,6 @@ export { default as masterActions_page } from './masterActions/page';
 export { default as masterActions_getBackup } from './masterActions/getBackup';
 export { default as masterActions_actions } from './masterActions/actions';
 
-export { default as setup_get } from './setup/get';
-export { default as setup_post } from './setup/post';
 
 export { default as fxserver_commands } from './fxserver/commands';
 export { default as fxserver_controls } from './fxserver/controls';
@@ -90,12 +85,14 @@ export {
     pluginsAction as gmadmin_pluginsAction,
     pluginApi as gmadmin_pluginApi,
     pluginPage as gmadmin_pluginPage,
-    recipesIndex as gmadmin_recipesIndex,
 } from './gmadmin/index';
 export {
     serversList as gmadmin_serversList,
     serversAdd as gmadmin_serversAdd,
     serversRemove as gmadmin_serversRemove,
+    welcomeGet as gmadmin_welcomeGet,
+    welcomeDone as gmadmin_welcomeDone,
+    recipesList as gmadmin_recipesList,
 } from './gmadmin/servers';
 export {
     nodeServerGet as gmadmin_nodeServerGet,

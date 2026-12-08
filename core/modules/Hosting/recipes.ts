@@ -1,0 +1,328 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import yaml from 'js-yaml';
+import got from '@lib/got';
+import { txEnv } from '@core/globalData';
+import consoleFactory from '@lib/console';
+import { hostingConfig } from './config';
+import { serverContext } from '@lib/serverContext';
+import { getLibrary, type GameRow } from './games';
+const console = consoleFactory('Recipes');
+
+/**
+ * Recipes: a game from the library, set up a certain way (OpenRP on Garry's Mod, a Paper server with plugins...).
+ * The game installs with its own egg as always; a recipe then
+ *  - sets some of the game's settings (egg variables, like GAMEMODE or SRCDS_MAP), and
+ *  - runs its tasks right after the game's install, in the same install container on the node,
+ *    so downloads happen on the node and work the same on every node.
+ *
+ * Format (YAML):
+ *   $engine: 4
+ *   name: OpenRP
+ *   description: ...
+ *   game: games-steamcmd/gmod/egg-garrys-mod.yaml   (a file of the game library)
+ *   variables: { GAMEMODE: openrp }
+ *   tasks:
+ *     - action: download_github / download_file / unzip / write_file / replace_string / ensure_dir
+ *               / remove_path / move_path / copy_path / steamcmd_app_update / mount_game
+ *   workshop: [ids or links]   (Garry's Mod, also as `action: workshop_add` with `ids`: added to the server's
+                               Workshop list, they download when it starts)
+ */
+export type RecipeTask = { action: string, [key: string]: unknown };
+export type Recipe = {
+    id: string;
+    name: string;
+    description: string;
+    author: string;
+    game: string;
+    variables: Record<string, string>;
+    tasks: RecipeTask[];
+    workshop: string[];
+};
+export type RecipeIndexEntry = { id: string, name: string, description: string, url: string, game?: string };
+
+const REMOTE_INDEX = 'https://raw.githubusercontent.com/MightyX3N/gmAdmin/main/recipes/index.json';
+const recipesDir = () => path.join(txEnv.txaPath, 'recipes');
+
+/** The recipes gmAdmin knows: the ones it ships, then newer ones published in the gmAdmin repo */
+export const listRecipeIndex = async (): Promise<RecipeIndexEntry[]> => {
+    let list: RecipeIndexEntry[] = [];
+    try {
+        list = JSON.parse(fs.readFileSync(path.join(recipesDir(), 'index.json'), 'utf8'));
+    } catch { }
+    try {
+        const remote = await got(REMOTE_INDEX, { timeout: { request: 3000 } }).json<any[]>();
+        for (const entry of Array.isArray(remote) ? remote : []) {
+            if (!entry?.id || typeof entry.url !== 'string' || entry.url.startsWith('builtin:')) continue;
+            if (!/^https:\/\//.test(entry.url) || list.some((l) => l.id === entry.id)) continue;
+            list.push(entry);
+        }
+    } catch { }
+    return list;
+};
+
+const recipeCache = new Map<string, Recipe>();
+export const loadRecipe = async (id: string): Promise<Recipe> => {
+    const cached = recipeCache.get(id);
+    if (cached) return cached;
+    const entry = (await listRecipeIndex()).find((e) => e.id === id);
+    if (!entry) throw new Error(`There is no recipe "${id}".`);
+    let raw: string;
+    if (entry.url.startsWith('builtin:')) {
+        const file = entry.url.slice('builtin:'.length);
+        if (!/^[\w.-]+$/.test(file)) throw new Error('Invalid recipe file.');
+        raw = fs.readFileSync(path.join(recipesDir(), file), 'utf8');
+    } else {
+        raw = await got(entry.url, { timeout: { request: 10000 } }).text();
+    }
+    const recipe = parseRecipe(id, raw);
+    recipeCache.set(id, recipe);
+    return recipe;
+};
+
+/** The library game a recipe is for */
+export const recipeLibraryEntry = (recipe: Pick<Recipe, 'game'>) => getLibrary(hostingConfig.eggsDir).find((e) => e.file === recipe.game);
+export const recipeFitsGame = (recipe: Pick<Recipe, 'game'>, game: GameRow) => recipeLibraryEntry(recipe)?.uuid === game.uuid;
+
+export const parseRecipe = (id: string, raw: string): Recipe => {
+    const data = yaml.load(raw) as any;
+    if (!data || typeof data !== 'object') throw new Error('The recipe is not valid YAML.');
+    if (data.$engine !== 4) throw new Error('The recipe is not for this version of gmAdmin ($engine: 4).');
+    if (typeof data.game !== 'string' || !data.game) throw new Error('The recipe does not say which game it is for.');
+    const variables: Record<string, string> = {};
+    for (const [k, v] of Object.entries(data.variables ?? {})) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) throw new Error(`Invalid variable name "${k}".`);
+        variables[k] = String(v);
+    }
+    const allTasks: RecipeTask[] = Array.isArray(data.tasks) ? data.tasks : [];
+    //Workshop items (Garry's Mod) aren't installed by the node: they go on the server's Workshop list
+    const workshop: string[] = Array.isArray(data.workshop) ? data.workshop.map(String) : [];
+    for (const t of allTasks.filter((x) => x?.action === 'workshop_add')) {
+        if (!Array.isArray((t as any).ids)) throw new Error('workshop_add needs "ids".');
+        workshop.push(...(t as any).ids.map(String));
+    }
+    const tasks = allTasks.filter((x) => x?.action !== 'workshop_add');
+    //checks every task now, so a broken recipe is found before a server is made with it
+    compileTasks(tasks, { serverName: 'x' });
+    return {
+        id,
+        name: String(data.name ?? id),
+        description: String(data.description ?? ''),
+        author: String(data.author ?? ''),
+        game: data.game,
+        variables,
+        tasks,
+        workshop: workshop.map((w) => /^\d+$/.test(w) ? w : /[?&]id=(\d+)/.exec(w)?.[1] ?? '').filter(Boolean),
+    };
+};
+
+
+/**
+ * MARK: Tasks as shell
+ * The install container runs bash (most installers) or ash (Alpine ones), so this is plain POSIX sh
+ * with curl, tar, unzip and awk, which every installer image has.
+ */
+const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+/** A path in the server's folder: relative, no .. */
+const serverPath = (p: unknown, field: string, allowRoot = false) => {
+    if (typeof p !== 'string') throw new Error(`"${field}" must be a path.`);
+    const clean = p.replace(/\\/g, '/').replace(/^\.\/?/, '').replace(/\/+$/, '');
+    if (clean.startsWith('/') || clean.split('/').some((part) => part === '..')) throw new Error(`"${field}" must stay inside the server's folder.`);
+    if (!clean && !allowRoot) throw new Error(`"${field}" can't be the server's folder itself.`);
+    return clean ? `/mnt/server/${clean}` : '/mnt/server';
+};
+const replaceVars = (s: string, vars: Record<string, string>) => s.replace(/\{\{(\w+)\}\}/g, (m, k) => vars[k] ?? m);
+const githubRepo = /^(?:https?:\/\/github\.com\/|@)?([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/;
+
+const heredoc = (content: string) => {
+    let tag = 'GMADMIN_RECIPE_EOF';
+    while (content.includes(tag)) tag += '_';
+    return { tag, content };
+};
+
+/** A small SteamCMD inside the install container (eggs that use SteamCMD already have one, this one is the recipe's) */
+const ensureSteamcmd = [
+    'if [ ! -x /tmp/gmadmin-steamcmd/steamcmd.sh ]; then',
+    '    mkdir -p /tmp/gmadmin-steamcmd',
+    '    curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz -C /tmp/gmadmin-steamcmd',
+    'fi',
+].join('\n');
+const steamcmdAppUpdate = (appid: number, dir: string) => [
+    ensureSteamcmd,
+    `mkdir -p ${q(dir)}`,
+    //a fresh SteamCMD often fails its first install of an app and works when run again
+    'for __gm_try in 1 2 3; do',
+    `    HOME=/tmp/gmadmin-steamcmd /tmp/gmadmin-steamcmd/steamcmd.sh +force_install_dir ${q(dir)} +login anonymous +app_update ${appid} validate +quit 2>&1 | tee /tmp/gmadmin-steamcmd.log`,
+    '    grep -q "Success! App" /tmp/gmadmin-steamcmd.log && break',
+    `    [ "$__gm_try" = 3 ] && { echo "[gmAdmin] SteamCMD could not install app ${appid}"; exit 1; }`,
+    '    sleep 3',
+    'done',
+].join('\n');
+
+const compileTask = (task: RecipeTask, vars: Record<string, string>): string => {
+    const t = task as any;
+    switch (t.action) {
+        case 'download_file': {
+            if (typeof t.url !== 'string' || !/^https?:\/\//.test(t.url)) throw new Error('download_file needs a "url".');
+            const dest = serverPath(t.path, 'path');
+            return `mkdir -p "$(dirname ${q(dest)})"\ncurl -fsSL -o ${q(dest)} ${q(replaceVars(t.url, vars))}`;
+        }
+        case 'download_github': {
+            const m = typeof t.src === 'string' && githubRepo.exec(t.src.trim());
+            if (!m) throw new Error('download_github needs "src" like owner/repo or a github.com link.');
+            const ref = t.ref ? String(t.ref) : '';
+            if (ref && !/^[\w./-]+$/.test(ref)) throw new Error('Invalid "ref".');
+            const sub = t.subpath ? String(t.subpath).replace(/^\/+|\/+$/g, '') : '';
+            if (sub.split('/').some((p) => p === '..')) throw new Error('Invalid "subpath".');
+            const dest = serverPath(t.dest, 'dest');
+            const repo = `${m[1]}/${m[2]}`;
+            const from = `/tmp/gmadmin-gh/repo${sub ? `/${sub}` : ''}`;
+            //git when the installer has it (most do), else GitHub's tarball
+            return [
+                'rm -rf /tmp/gmadmin-gh && mkdir -p /tmp/gmadmin-gh',
+                'if command -v git >/dev/null 2>&1; then',
+                `    git clone -q --depth 1 ${ref ? `--branch ${q(ref)} ` : ''}${q(`https://github.com/${repo}.git`)} /tmp/gmadmin-gh/repo`,
+                'else',
+                '    mkdir -p /tmp/gmadmin-gh/tar',
+                `    curl -fsSL ${q(`https://api.github.com/repos/${repo}/tarball${ref ? `/${ref}` : ''}`)} | tar -xz -C /tmp/gmadmin-gh/tar`,
+                '    mv /tmp/gmadmin-gh/tar/* /tmp/gmadmin-gh/repo',
+                'fi',
+                `[ -d ${q(from)} ] && [ -n "$(ls -A ${q(from)} 2>/dev/null)" ] || { echo "[gmAdmin] ${repo}${sub ? ` has no ${sub} folder` : ' is empty'}"; exit 1; }`,
+                `mkdir -p ${q(dest)}`,
+                `cp -R ${q(from)}/. ${q(dest)}/`,
+                `rm -rf ${q(`${dest}/.git`)} /tmp/gmadmin-gh`,
+            ].join('\n');
+        }
+        case 'unzip': {
+            const src = serverPath(t.src, 'src');
+            const dest = serverPath(t.dest, 'dest', true);
+            return `mkdir -p ${q(dest)}\nunzip -o -q ${q(src)} -d ${q(dest)}`;
+        }
+        case 'write_file': {
+            if (typeof t.data !== 'string') throw new Error('write_file needs "data".');
+            const file = serverPath(t.file, 'file');
+            const { tag, content } = heredoc(replaceVars(t.data, vars));
+            return `mkdir -p "$(dirname ${q(file)})"\ncat ${t.append ? '>>' : '>'} ${q(file)} <<'${tag}'\n${content.replace(/\n$/, '')}\n${tag}`;
+        }
+        case 'replace_string': {
+            const files = (Array.isArray(t.file) ? t.file : [t.file]).map((f: unknown) => serverPath(f, 'file'));
+            if (typeof t.search !== 'string' || !t.search || t.search.includes('\n')) throw new Error('replace_string needs a one-line "search".');
+            if (typeof t.replace !== 'string') throw new Error('replace_string needs "replace".');
+            //plain text, not a pattern: awk with index(), the strings passed in the environment so nothing is escaped
+            return files.map((f: string) => [
+                `GM_S=${q(t.search)} GM_R=${q(replaceVars(t.replace, vars))} awk 'BEGIN{s=ENVIRON["GM_S"];r=ENVIRON["GM_R"]}{o="";while((i=index($0,s))>0){o=o substr($0,1,i-1) r;$0=substr($0,i+length(s))}print o $0}' ${q(f)} > ${q(f)}.gmtmp`,
+                `mv ${q(f)}.gmtmp ${q(f)}`,
+            ].join('\n')).join('\n');
+        }
+        case 'ensure_dir':
+            return `mkdir -p ${q(serverPath(t.path, 'path'))}`;
+        case 'remove_path':
+            return `rm -rf ${q(serverPath(t.path, 'path'))}`;
+        case 'move_path':
+        case 'copy_path': {
+            const src = serverPath(t.src, 'src');
+            const dest = serverPath(t.dest, 'dest');
+            const lines = [`mkdir -p "$(dirname ${q(dest)})"`];
+            if (t.action === 'move_path') lines.push(`rm -rf ${q(dest)}`, `mv ${q(src)} ${q(dest)}`);
+            else lines.push(`cp -R ${q(src)} ${q(dest)}`);
+            return lines.join('\n');
+        }
+        case 'steamcmd_app_update': {
+            if (!Number.isInteger(t.appid)) throw new Error('steamcmd_app_update needs an "appid".');
+            return steamcmdAppUpdate(t.appid, serverPath(t.path, 'path', true));
+        }
+        case 'mount_game': {
+            //Garry's Mod: another Source game's content (CS:S for most RP maps), listed in garrysmod/cfg/mount.cfg
+            if (!Number.isInteger(t.appid)) throw new Error('mount_game needs an "appid".');
+            if (typeof t.game !== 'string' || !/^[\w-]+$/.test(t.game)) throw new Error('mount_game needs "game" (the content folder, like cstrike).');
+            const dir = serverPath(t.path, 'path');
+            //the game container sees the server's folder as /home/container
+            const inGame = `${dir.replace(/^\/mnt\/server/, '/home/container')}/${t.game}`;
+            const cfg = '/mnt/server/garrysmod/cfg/mount.cfg';
+            return [
+                steamcmdAppUpdate(t.appid, dir),
+                `[ -d ${q(`${dir}/${t.game}`)} ] || { echo "[gmAdmin] The installed app has no ${t.game} folder"; exit 1; }`,
+                `mkdir -p /mnt/server/garrysmod/cfg; [ -f ${cfg} ] || printf '"mountcfg"\\n{\\n}\\n' > ${cfg}`,
+                //drops an old line for this game, then adds it before the block's closing brace (comments may contain braces)
+                `GM_G=${q(t.game)} GM_L=${q(`\t"${t.game}"\t"${inGame}"`)} awk 'BEGIN{g=ENVIRON["GM_G"];l=ENVIRON["GM_L"]}{c=$0;sub(/\\/\\/.*/,"",c);gsub(/^[ \\t]+|[ \\t]+$/,"",c);if(index(c,"\\"" g "\\"")==1)next;if(!done&&open&&substr(c,1,1)=="}"){print l;done=1}if(index(c,"{"))open=1;print}' ${cfg} > ${cfg}.gmtmp`,
+                `mv ${cfg}.gmtmp ${cfg}`,
+                `echo "[gmAdmin] Mounted ${t.game}"`,
+            ].join('\n');
+        }
+        default: {
+            //a step added by a plugin
+            const fromPlugin = pluginRecipeTask(String(t.action));
+            if (fromPlugin) {
+                if (!fromPlugin.validate(t)) throw new Error('invalid options');
+                return String(fromPlugin.script(t, vars));
+            }
+            throw new Error(`Recipes can't use "${t.action}".`);
+        }
+    }
+};
+
+const pluginRecipeTask = (action: string) => {
+    const find = () => (globalThis as any).txCore?.pluginManager?.recipeTasks?.get(action);
+    try {
+        const main = serverContext.main();
+        return find() ?? (main ? serverContext.run(main, find) : undefined);
+    } catch {
+        return undefined;
+    }
+};
+
+export const compileTasks = (tasks: RecipeTask[], vars: Record<string, string>) => tasks.map((task, i) => {
+    try {
+        return `echo "[gmAdmin] Recipe step ${i + 1} of ${tasks.length}: ${String(task.action).replace(/[^\w]/g, '')}"\n${compileTask(task, vars)}`;
+    } catch (error) {
+        throw new Error(`Recipe step ${i + 1} (${task?.action}): ${(error as Error).message}`);
+    }
+}).join('\n');
+
+
+/**
+ * MARK: Install script
+ * What Wings runs when a server is installed: the game's own install, then the recipe's tasks.
+ * The game's script runs as it is (its own shell, its own exit code); the recipe only runs when it worked.
+ */
+const extraCa = () => {
+    //For networks that inspect TLS with their own certificate authority: installs trust it too
+    const file = process.env.GMADMIN_EXTRA_CA_FILE;
+    if (!file) return '';
+    try {
+        return fs.readFileSync(file, 'utf8').trim();
+    } catch (error) {
+        console.warn(`GMADMIN_EXTRA_CA_FILE: ${(error as Error).message}`);
+        return '';
+    }
+};
+
+export const buildInstallScript = (gameScript: string, entrypoint: string, recipe: { tasks: RecipeTask[], name: string } | null, vars: Record<string, string>) => {
+    const ca = extraCa();
+    if (!recipe?.tasks.length && !ca) return gameScript;
+    const shell = /^[\w/.-]+$/.test(entrypoint) ? entrypoint : 'bash';
+    const game = heredoc(gameScript.replace(/\r\n/g, '\n'));
+    const lines = ['#!/bin/sh'];
+    if (ca) {
+        const c = heredoc(ca);
+        lines.push(
+            '#gmAdmin: the extra certificate authority (GMADMIN_EXTRA_CA_FILE)',
+            'cat /etc/ssl/certs/ca-certificates.crt > /tmp/gmadmin-ca.pem 2>/dev/null || true',
+            `cat >> /tmp/gmadmin-ca.pem <<'${c.tag}'\n${c.content}\n${c.tag}`,
+            'export CURL_CA_BUNDLE=/tmp/gmadmin-ca.pem SSL_CERT_FILE=/tmp/gmadmin-ca.pem GIT_SSL_CAINFO=/tmp/gmadmin-ca.pem',
+        );
+    }
+    lines.push(
+        `cat > /tmp/gmadmin-game-install.sh <<'${game.tag}'\n${game.content}\n${game.tag}`,
+        `${shell} /tmp/gmadmin-game-install.sh || exit $?`,
+    );
+    if (recipe?.tasks.length) {
+        lines.push(
+            `echo "[gmAdmin] The game is installed, now the recipe: ${recipe.name.replace(/["$`\\]/g, '')}"`,
+            'set -e',
+            compileTasks(recipe.tasks, vars),
+            'echo "[gmAdmin] Recipe done."',
+        );
+    }
+    return lines.join('\n') + '\n';
+};

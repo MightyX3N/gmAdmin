@@ -87,7 +87,8 @@ export default class PluginManager {
     private state: StateFile = { enabled: {}, sources: {} };
     private readonly plugins = new Map<string, LoadedPlugin>();
     private verifiedCache: { ts: number, list: VerifiedPluginEntry[] } | null = null;
-    public readonly recipeTasks = new Map<string, { validate: (options: any) => boolean, run: (options: any, basePath: string, ctx: any) => Promise<void> }>();
+    /** Extra recipe steps: shell (POSIX sh) run on the node in the server's install container, after the game's install */
+    public readonly recipeTasks = new Map<string, { validate: (options: any) => boolean, script: (options: any, vars: Record<string, string>) => string }>();
     public isBusy = false;
 
     constructor() {
@@ -213,7 +214,8 @@ export default class PluginManager {
                 plugin.routes.push({ method: method.toUpperCase() as any, subpath: clean, handler, permission: opts.permission });
             },
             /** Extra recipe step, used as `action: <id>_<name>` */
-            registerRecipeTask: (name: string, task: { validate: (o: any) => boolean, run: (o: any, basePath: string, ctx: any) => Promise<void> }) => {
+            registerRecipeTask: (name: string, task: { validate: (o: any) => boolean, script: (o: any, vars: Record<string, string>) => string }) => {
+                if (typeof task?.script !== 'function') throw new Error('a recipe task needs script(options, vars), returning the shell to run');
                 const fullName = `${id}_${name}`.replace(/-/g, '_');
                 this.recipeTasks.set(fullName, Object.assign({}, task, { pluginId: id }));
             },

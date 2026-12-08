@@ -1,4 +1,5 @@
 import { withSteamcmdRetry } from '../installScript';
+import { buildInstallScript } from '../recipes';
 import crypto from 'node:crypto';
 import Router from '@koa/router';
 import type Koa from 'koa';
@@ -15,7 +16,7 @@ import { pendingLocalNode } from '../localNode';
  */
 const nodeAuth = async (ctx: Koa.Context, next: Koa.Next) => {
     const m = ctx.get('authorization').match(/^Bearer ([^.]+)\.(.+)$/);
-    //Wings next to the hub connects before the admin adds the machine as a node: it gets no servers until then
+    //The Wings built into gmAdmin connects before the admin adds the machine as a node: it gets no servers until then
     const pending = pendingLocalNode();
     const node = m ? (one<NodeRow>('SELECT * FROM nodes WHERE token_id = ?', m[1]) ?? (pending?.token_id === m[1] ? pending : undefined)) : undefined;
     const ok = node && m && m[2].length === node.token.length
@@ -92,8 +93,13 @@ export const remoteRouter = () => {
         ctx.body = {
             container_image: game.install_container,
             entrypoint: game.install_entrypoint,
-            //SteamCMD often fails its first install on a fresh setup: retried
-            script: withSteamcmdRetry(game.install_script),
+            //SteamCMD often fails its first install on a fresh setup: retried. Then the recipe's tasks, if any.
+            script: buildInstallScript(
+                withSteamcmdRetry(game.install_script),
+                game.install_entrypoint,
+                server.recipe ? JSON.parse(server.recipe) : null,
+                { serverName: server.name },
+            ),
         };
     });
 
@@ -122,7 +128,7 @@ export const remoteRouter = () => {
         ctx.status = 204;
     });
 
-    //Not used by the hub, but answered so Wings doesn't log errors
+    //Not used by gmAdmin, but answered so Wings doesn't log errors
     r.post('/servers/:uuid/archive', (ctx) => { ctx.status = 204; });
     r.post('/servers/:uuid/transfer/:state', (ctx) => { ctx.status = 204; });
     r.post('/sftp/auth', (ctx) => {

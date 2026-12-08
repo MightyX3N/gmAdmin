@@ -31,6 +31,7 @@ import ServersPage from "@/pages/gmadmin/ServersPage";
 import NewServerPage from "@/pages/hosting/NewServerPage";
 import NodeServerPage from "@/pages/hosting/NodeServerPage";
 import AdminsPage from "@/pages/gmadmin/AdminsPage";
+import WelcomePage from "@/pages/gmadmin/WelcomePage";
 import ContentPage from "@/pages/gmadmin/ContentPage";
 import HostingPage from "@/pages/hosting/HostingPage";
 import AccountPage from "@/pages/hosting/AccountPage";
@@ -52,6 +53,12 @@ const allRoutes: RouteType[] = [
         path: '/servers',
         title: 'Servers',
         Page: <ServersPage />
+    },
+    {
+        path: '/welcome',
+        title: 'Welcome',
+        permission: 'all_permissions',
+        Page: <WelcomePage />
     },
     {
         path: '/servers/new',
@@ -194,18 +201,6 @@ const allRoutes: RouteType[] = [
         title: 'CFG Editor',
         permission: 'server.cfg.editor',
         Page: <Iframe legacyUrl="cfgEditor" />
-    },
-    {
-        path: '/server/setup',
-        title: 'Server Setup',
-        permission: 'master', //FIXME: eithger change to all_permissions or create a new Setup/Deploy permission
-        Page: <Iframe legacyUrl="setup" />
-    },
-    {
-        path: '/server/deployer',
-        title: 'Server Deployer',
-        permission: 'master', //FIXME: eithger change to all_permissions or create a new Setup/Deploy permission
-        Page: <Iframe legacyUrl="deployer" />
     },
     {
         path: '/advanced',

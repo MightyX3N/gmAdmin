@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { SignJWT } from 'jose';
 import { all, one } from './db';
-import type { GameRow, GameVariable } from './games';
+import { parseGameVariables, type GameRow, type GameVariable } from './games';
 
 /**
  * Everything that talks to Wings (the agent on each node), and the server data Wings asks for.
@@ -23,6 +23,7 @@ export type NodeRow = {
     accepts_new: number;
     local?: number;
     config_remote?: string | null;
+    auto_ports?: number;
 };
 export type ServerRow = {
     id: number;
@@ -46,6 +47,8 @@ export type ServerRow = {
     gm_server_id: string | null;
     /** Start command gmAdmin gives Wings instead of the egg's (eg. Garry's Mod with gmAdmin's settings) */
     startup_override: string | null;
+    /** JSON: the recipe it was made with (name, tasks, workshop) */
+    recipe: string | null;
     created_at: number;
 };
 
@@ -91,7 +94,7 @@ export const wingsRequest = async <T = any>(node: NodeRow, method: string, path:
 };
 
 /**
- * A short-lived token that lets the hub open a console websocket for one server.
+ * A short-lived token that lets gmAdmin open a console websocket for one server.
  */
 export const makeWebsocketToken = async (node: NodeRow, serverUuid: string, userUuid: string, permissions: string[]) => {
     const now = Math.floor(Date.now() / 1000);
@@ -128,7 +131,7 @@ export const eggDoneLines = (game: GameRow): string[] => {
 };
 
 export const serverEnvironment = (server: ServerFull) => {
-    const vars: GameVariable[] = JSON.parse(server.game.variables);
+    const vars: GameVariable[] = parseGameVariables(server.game.variables);
     const values: Record<string, string> = JSON.parse(server.environment || '{}');
     const env: Record<string, string | number> = {};
     for (const v of vars) env[v.env] = values[v.env] ?? v.default;

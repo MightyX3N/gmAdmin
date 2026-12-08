@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { ArrowLeftIcon, GamepadIcon, Loader2Icon, PlusIcon, SearchIcon } from "lucide-react";
+import { ArrowLeftIcon, BookOpenIcon, GamepadIcon, Loader2Icon, PlusIcon, SearchIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,38 @@ import { act, formatMb, minText, startSize, useApi, type Game, type PoolInfo, ty
 const capFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 import { Empty, Field, SizeInput, PageTitle, PoolBars } from "./bits";
 import { switchServer } from "@/lib/currentServer";
+import { LocalNodeDialog, type LocalNodeState } from "./NodesPage";
+import type { RecipeInfo } from "@/pages/gmadmin/WelcomePage";
+
+/**
+ * No node yet: this machine (Wings inside gmAdmin), or why it can't be one
+ */
+function NoNodeCard({ onAdded }: { onAdded: () => void }) {
+    const localSwr = useApi<LocalNodeState>('/hosting/local-node', { refreshInterval: 5000 });
+    const [open, setOpen] = useState(false);
+    const local = localSwr.data;
+    return (
+        <Card className="p-6 text-sm grid gap-3" data-testid="no-node">
+            {local?.available && !local.dockerSocket ? (
+                <div>
+                    Game servers run in their own Docker containers, and gmAdmin can't reach Docker here. Give the gmAdmin container
+                    Docker's socket (<span className="font-mono">/var/run/docker.sock:/var/run/docker.sock</span>), like
+                    the <span className="font-mono">docker-compose.yml</span> in the gmAdmin repository does.
+                </div>
+            ) : local?.available && local.online && local.defaults ? (<>
+                <div>Game servers run on a node, and this machine can be one.</div>
+                <div><Button onClick={() => setOpen(true)} data-testid="no-node-use-local">Use this machine</Button></div>
+                <LocalNodeDialog state={local} open={open} onOpenChange={setOpen} onAdded={() => { setOpen(false); onAdded(); }} />
+            </>) : local?.available ? (
+                <div className="flex items-center gap-2"><Loader2Icon className="size-4 animate-spin" />Waiting for Wings on this machine to start, then it becomes the first node.</div>
+            ) : (
+                <div>
+                    There's no node yet. Add a machine on the <Link href="/nodes" className="text-accent hover:underline">Nodes</Link> page.
+                </div>
+            )}
+        </Card>
+    );
+}
 
 export function VariableFields({ variables, values, onChange, editableOnly }: {
     variables: Game['variables'];
@@ -84,7 +116,23 @@ function GameCard({ g, onPick }: { g: PickableGame, onPick: (g: PickableGame) =>
     );
 }
 
-function GamePicker({ games, onPick }: { games: PickableGame[], onPick: (g: PickableGame) => void }) {
+function RecipeCard({ r, onPick }: { r: RecipeInfo, onPick: (r: RecipeInfo) => void }) {
+    return (
+        <button type="button" onClick={() => onPick(r)} className="text-left" data-recipe={r.id}>
+            <Card className="p-4 h-full hover:border-accent transition-colors flex flex-col gap-1.5">
+                <div className="flex items-start justify-between gap-2">
+                    <span className="font-semibold flex items-center gap-2"><BookOpenIcon className="size-4 text-muted-foreground" />{r.name}</span>
+                    <span className="text-xs text-muted-foreground shrink-0">{r.game.name}</span>
+                </div>
+                <p className="text-sm text-muted-foreground line-clamp-2">{r.description}</p>
+            </Card>
+        </button>
+    );
+}
+
+function GamePicker({ games, onPick, recipes, onPickRecipe }: {
+    games: PickableGame[], onPick: (g: PickableGame) => void, recipes: RecipeInfo[], onPickRecipe: (r: RecipeInfo) => void,
+}) {
     const [search, setSearch] = useState('');
     const [category, setCategory] = useState('');
     const categories = useMemo(() => [...new Set(games.map((g) => g.category))].sort(), [games]);
@@ -107,6 +155,14 @@ function GamePicker({ games, onPick }: { games: PickableGame[], onPick: (g: Pick
                     </Button>
                 ))}
             </div>
+            {!search.trim() && !category && recipes.length > 0 && (
+                <div className="grid gap-2" data-testid="recipes">
+                    <div className="text-sm font-medium">Ready-made</div>
+                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        {recipes.map((r) => <RecipeCard key={r.id} r={r} onPick={onPickRecipe} />)}
+                    </div>
+                </div>
+            )}
             {!search.trim() && !category && popular.length > 0 && (
                 <div className="grid gap-2" data-testid="popular-games">
                     <div className="text-sm font-medium">Popular</div>
@@ -174,9 +230,11 @@ export default function NewServerPage() {
     const [startAfter, setStartAfter] = useState(true);
     const [env, setEnv] = useState<Record<string, string>>({});
     const [busy, setBusy] = useState(false);
+    const recipes = useApi<RecipeInfo[]>('/gmadmin/recipes').data ?? [];
+    const [recipe, setRecipe] = useState<RecipeInfo | null>(null);
     const nodes = (nodesSwr.data ?? []).filter((n) => n.acceptsNew);
 
-    const pick = async (picked: PickableGame) => {
+    const pick = async (picked: PickableGame, withRecipe: RecipeInfo | null = null) => {
         let g: Game = picked;
         if (picked.fromLibrary) {
             //add it to this gmAdmin's games first
@@ -189,14 +247,36 @@ export default function NewServerPage() {
             libSwr.mutate();
         }
         setGame(g);
-        setName(`My ${g.name} server`.slice(0, 64));
+        setRecipe(withRecipe);
+        setName(`My ${withRecipe?.name ?? g.name} server`.slice(0, 64));
         //start at the game's minimum
         setMemory(startSize(g.minimums.memory, g.measured?.memory, 2048));
         setDisk(Math.max(startSize(g.minimums.disk, g.measured?.disk, 10240), 10240));
         setCpu(String(g.minimums.cpu || 0));
         setImage(Object.values(g.images)[0] ?? '');
-        setEnv(Object.fromEntries(g.variables.map((v) => [v.env, v.default])));
+        setEnv(envFor(g, withRecipe));
     };
+    //the game's settings, with the ones a recipe sets
+    const envFor = (g: Game, r: RecipeInfo | null) => ({
+        ...Object.fromEntries(g.variables.map((v) => [v.env, v.default])),
+        ...(r?.variables ?? {}),
+    });
+    const pickRecipe = (r: RecipeInfo) => {
+        const g = games.find((x) => x.uuid === r.game.uuid);
+        if (g) pick(g, r);
+    };
+    //?recipe=<id> (from the setup screen)
+    const wantRecipe = new URLSearchParams(window.location.search).get('recipe');
+    const [autoPicked, setAutoPicked] = useState(false);
+    useEffect(() => {
+        if (!wantRecipe || autoPicked || game) return;
+        const r = recipes.find((x) => x.id === wantRecipe);
+        if (r && games.some((x) => x.uuid === r.game.uuid)) {
+            setAutoPicked(true);
+            pickRecipe(r);
+        }
+    }, [wantRecipe, recipes, games]);
+    const gameRecipes = game ? recipes.filter((r) => r.game.uuid === game.uuid) : [];
 
     const create = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -204,7 +284,7 @@ export default function NewServerPage() {
         setBusy(true);
         const out = await act<{ id: string }>('POST', '/gmadmin/servers/add', {
             where: 'node', name, gameId: game.id, memory, disk, cpu: Number(cpu) || 0, image,
-            environment: env, nodeId: nodeId || undefined, startOnCompletion: startAfter,
+            environment: env, nodeId: nodeId || undefined, startOnCompletion: startAfter, recipe: recipe?.id,
         }, 'Server created, it is installing now.');
         setBusy(false);
         //open the new server: its console shows the install
@@ -212,21 +292,18 @@ export default function NewServerPage() {
     };
 
     return (
-        <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0 mb-10">
+        <div className="w-full px-2 md:px-0 mb-10">
             <PageTitle title="New server on a node" icon={<PlusIcon />} parentName="Servers" parentLink="/servers" />
             {accountSwr.isLoading || gamesSwr.isLoading || nodesSwr.isLoading ? (
                 <div className="flex justify-center py-16 text-muted-foreground"><Loader2Icon className="size-6 animate-spin" /></div>
             ) : !isFull && !accountSwr.data?.canCreate ? (
                 <Card className="p-6 text-sm">Your account can't make servers here. Ask the host.</Card>
             ) : isFull && !nodes.length ? (
-                <Card className="p-6 text-sm">
-                    There's no node to put a server on yet. Add one on the <Link href="/nodes" className="text-accent hover:underline">Nodes</Link> page
-                    (on the machine gmAdmin runs on, that's one click).
-                </Card>
+                <NoNodeCard onAdded={() => nodesSwr.mutate()} />
             ) : !game ? (
                 <div className="grid gap-4">
                     {pool && <PoolBars pool={pool} />}
-                    <GamePicker games={games} onPick={pick} />
+                    <GamePicker games={games} onPick={(g) => pick(g)} recipes={recipes} onPickRecipe={pickRecipe} />
                 </div>
             ) : (
                 <form onSubmit={create} className="grid gap-5">
@@ -238,6 +315,26 @@ export default function NewServerPage() {
                         </div>
                         <Button type="button" variant="outline" size="sm" onClick={() => setGame(null)}>Change game</Button>
                     </Card>
+
+                    {gameRecipes.length > 0 && (
+                        <Card className="p-5 grid gap-2">
+                            <Field label="Recipe" hint={recipe ? recipe.description : 'The game as it comes. A recipe sets it up a certain way (gamemode, content, files).'}>
+                                <select
+                                    className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+                                    value={recipe?.id ?? ''}
+                                    data-testid="recipe-select"
+                                    onChange={(e) => {
+                                        const r = gameRecipes.find((x) => x.id === e.target.value) ?? null;
+                                        setRecipe(r);
+                                        setEnv(envFor(game, r));
+                                    }}
+                                >
+                                    <option value="">None</option>
+                                    {gameRecipes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                                </select>
+                            </Field>
+                        </Card>
+                    )}
 
                     <Card className="p-5 grid gap-5">
                         <div className="grid gap-4 sm:grid-cols-2">

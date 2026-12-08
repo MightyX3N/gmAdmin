@@ -4,8 +4,8 @@ import consoleFactory from '@lib/console';
 import { serverContext } from '@lib/serverContext';
 import { apiAuthMw } from '@modules/WebServer/middlewares/authMws';
 import { openDb } from './db';
-import { hubConfig } from './config';
-import { initLocalNode } from './localNode';
+import { hostingConfig } from './config';
+import { autoAddLocalNode, initLocalNode } from './localNode';
 import { resumeInstallWatches } from './installWatch';
 import { startUsageSampling } from './usage';
 import { remoteRouter } from './routes/remote';
@@ -21,10 +21,11 @@ const console = consoleFactory('Hosting');
  */
 export default class Hosting {
     constructor() {
-        openDb(hubConfig.dataDir);
+        openDb(hostingConfig.dataDir);
         setImmediate(async () => {
             try {
                 await initLocalNode();
+                autoAddLocalNode();
                 resumeInstallWatches();
                 startUsageSampling();
             } catch (error) {

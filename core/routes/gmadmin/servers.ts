@@ -2,11 +2,64 @@ const modulename = 'WebServer:Servers';
 import consoleFactory from '@lib/console';
 import { serverContext, type ServerInstance } from '@lib/serverContext';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
-import { addServer, removeServer } from '@core/txAdmin';
+import { removeServer } from '@core/txAdmin';
 import { createHostedServer, hostedOf, removeHostedServer } from '@modules/Hosting/hostedServers';
 import { hostingEnabled, hostingUserFor, ownerPermissions } from '@modules/Hosting/accounts';
 import { serverPublic, UserError } from '@modules/Hosting/servers';
-import { all } from '@modules/Hosting/db';
+import { all, getSetting, one, setSetting } from '@modules/Hosting/db';
+import { listRecipeIndex, loadRecipe, recipeLibraryEntry } from '@modules/Hosting/recipes';
+import { importFromLibrary } from '@modules/Hosting/games';
+import { hostingConfig } from '@modules/Hosting/config';
+
+/**
+ * GET /gmadmin/welcome: if the setup screen should show (a new gmAdmin: no servers yet, setup screen not done)
+ */
+export const welcomeGet = async (ctx: AuthedCtx) => {
+    const servers = all<{ id: number }>('SELECT id FROM servers LIMIT 1').length;
+    const show = ctx.admin.isFullAdmin && getSetting('welcome_done') !== '1' && !servers;
+    return ctx.send({ show, goTo: show ? '/welcome' : '/servers' });
+};
+
+/**
+ * POST /gmadmin/welcome {choice}: the setup screen is done
+ */
+export const welcomeDone = async (ctx: AuthedCtx) => {
+    if (!ctx.admin.isFullAdmin) return ctx.send({ error: 'Only admins with all permissions can do this.' });
+    const choice = String((ctx.request.body as any)?.choice ?? '').slice(0, 64);
+    setSetting('welcome_done', '1');
+    ctx.admin.logAction(`Finished the setup screen (${choice || 'nothing chosen'}).`);
+    return ctx.send({ success: true });
+};
+
+/**
+ * GET /gmadmin/recipes: games set up a certain way (OpenRP on Garry's Mod...), with the game each is for
+ */
+export const recipesList = async (ctx: AuthedCtx) => {
+    const isFull = ctx.admin.isFullAdmin;
+    if (!isFull && !hostingEnabled()) return ctx.send([]);
+    const out = [];
+    for (const entry of await listRecipeIndex()) {
+        try {
+            const recipe = await loadRecipe(entry.id);
+            const lib = recipeLibraryEntry(recipe);
+            if (!lib) continue;
+            const game = one<{ id: number, enabled: number }>('SELECT id, enabled FROM games WHERE uuid = ?', lib.uuid);
+            //accounts only get recipes for games the host made available
+            if (!isFull && !game?.enabled) continue;
+            out.push({
+                id: recipe.id,
+                name: recipe.name,
+                description: recipe.description,
+                author: recipe.author,
+                variables: recipe.variables,
+                game: { uuid: lib.uuid, name: lib.name, file: lib.file, id: game?.id ?? null },
+            });
+        } catch (error) {
+            console.warn(`Recipe ${entry.id}: ${(error as Error).message}`);
+        }
+    }
+    return ctx.send(out);
+};
 const console = consoleFactory(modulename);
 
 
@@ -47,10 +100,8 @@ export const serversList = async (ctx: AuthedCtx) => {
     let list = serverContext.list()
         .filter((s) => s.state === 'running' && ctx.admin.canAccessServer(s.id))
         .map(serverSummary);
-    //the main server was never set up and other servers are used instead: it is not shown
-    //("Add server > Inside gmAdmin" sets it up when wanted)
-    //(a tab that is on it, to set it up, still has it)
-    if (list.length > 1 && ctx.state.serverId !== 'main') list = list.filter((s) => s.id !== 'main' || s.configured);
+    //every server runs on a node; the built-in context (main) isn't a server
+    list = list.filter((s) => s.id !== 'main');
     return ctx.send({
         servers: list,
         current: ctx.state.serverId ?? 'main',
@@ -73,12 +124,24 @@ export const serversAdd = async (ctx: AuthedCtx) => {
         return ctx.send({ error: 'Only admins with all permissions can add servers.' });
     }
     try {
-        //on a node (Wings): a game from the library, installed there and run by gmAdmin
-        if (body.where === 'node') {
+        //every server runs on a node (Wings): a game from the library, installed there and run by gmAdmin
+        if (body.where !== 'node') throw new UserError('Servers run on nodes (where: "node").');
+        {
             const owner = hostingUserFor(ctx.admin.name, isFull);
+            //made from a recipe: its game (added from the library if it isn't yet, for admins)
+            const recipe = body.recipe ? await loadRecipe(String(body.recipe)) : undefined;
+            let gameId = body.gameId;
+            if (recipe && !gameId) {
+                const lib = recipeLibraryEntry(recipe);
+                if (!lib) throw new UserError(`The game of the recipe "${recipe.name}" isn't in the game library.`);
+                gameId = one<{ id: number }>('SELECT id FROM games WHERE uuid = ?', lib.uuid)?.id;
+                if (!gameId && isFull) gameId = importFromLibrary(hostingConfig.eggsDir, lib.file);
+                if (!gameId) throw new UserError('That game is not available.');
+            }
             const out = await createHostedServer(owner, {
                 name: body.name,
-                gameId: body.gameId,
+                gameId,
+                recipe,
                 memory: body.memory,
                 disk: body.disk,
                 cpu: body.cpu ?? 0,
@@ -94,14 +157,6 @@ export const serversAdd = async (ctx: AuthedCtx) => {
             ctx.admin.logAction(`Added server ${out.instance.id} (${out.hosted.name}) on a node.`);
             return ctx.send({ success: true, id: out.instance.id });
         }
-        //here: gmAdmin runs it itself, set up with the normal setup (the main server first, if it was never set up)
-        const main = serverContext.main();
-        if (main && !serverContext.run(main, () => txCore.fxRunner.isConfigured)) {
-            return ctx.send({ success: true, id: main.id });
-        }
-        const srv = await addServer('local');
-        ctx.admin.logAction(`Added server ${srv.id}.`);
-        return ctx.send({ success: true, id: srv.id });
     } catch (error) {
         if (error instanceof UserError) return ctx.send({ error: error.message });
         console.error(`Failed to add a server: ${(error as Error).message}`);

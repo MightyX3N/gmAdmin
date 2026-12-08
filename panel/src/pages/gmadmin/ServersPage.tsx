@@ -1,8 +1,5 @@
-import { useState } from "react";
 import { CpuIcon, LibraryIcon, Loader2Icon, PlusIcon, ServerIcon, Trash2Icon, UsersIcon } from "lucide-react";
 import { Link } from "wouter";
-import { navigate } from "wouter/use-browser-location";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -69,22 +66,14 @@ export default function ServersPage() {
     const swr = useServersList();
     const post = useGmPost();
     const openConfirmDialog = useOpenConfirmDialog();
-    const [busy, setBusy] = useState(false);
     const current = getCurrentServerId();
 
-    const addServer = async () => {
-        setBusy(true);
-        const out = await post<{ id: string }>('/gmadmin/servers/add', {});
-        setBusy(false);
-        //a new server starts with its setup, like the first one did
-        if (out?.id) switchServer(out.id, '/server/setup');
-    };
     const removeServer = (srv: ServerSummary) => {
         openConfirmDialog({
             title: `Remove "${srv.name}"?`,
             message: srv.node
                 ? <>The server is stopped and deleted: its container and all its files on the node <b>{srv.node}</b> are removed. This can't be undone.</>
-                : <>The server is stopped and taken out of gmAdmin. Its gmAdmin data folder is kept (renamed), and the game files are not touched.</>,
+                : <>The server is stopped and taken out of gmAdmin.</>,
             confirmBtnVariant: 'destructive',
             onConfirm: async () => {
                 const out = await post(`/gmadmin/servers/${srv.id}/remove`, {}, `Removed ${srv.name}`);
@@ -98,7 +87,7 @@ export default function ServersPage() {
 
     const servers = swr.data?.servers ?? [];
     return (
-        <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0 mb-10">
+        <div className="w-full px-2 md:px-0 mb-10">
             <PageHeader title="Servers" icon={<ServerIcon />} />
             <div className="flex flex-wrap items-center gap-3 mb-4">
                 <p className="text-sm text-muted-foreground grow basis-64">
@@ -117,24 +106,9 @@ export default function ServersPage() {
                         <Button size="sm" variant="outline" asChild><Link href="/nodes"><CpuIcon className="size-4 mr-2" />Nodes</Link></Button>
                         <Button size="sm" variant="outline" asChild><Link href="/games"><LibraryIcon className="size-4 mr-2" />Game library</Link></Button>
                         <Button size="sm" variant="outline" asChild><Link href="/hosting"><UsersIcon className="size-4 mr-2" />Hosting</Link></Button>
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <Button size="sm" disabled={busy} data-testid="add-server">
-                                    {busy ? <Loader2Icon className="size-4 mr-2 animate-spin" /> : <PlusIcon className="size-4 mr-2" />}
-                                    Add server
-                                </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-80">
-                                <DropdownMenuItem className="flex-col items-start gap-0.5 cursor-pointer" onSelect={() => navigate('/servers/new')}>
-                                    <span className="font-medium">On a node</span>
-                                    <span className="text-xs text-muted-foreground">Any game from the library, in its own container with its own RAM and storage (Wings).</span>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem className="flex-col items-start gap-0.5 cursor-pointer" onSelect={addServer}>
-                                    <span className="font-medium">Inside gmAdmin</span>
-                                    <span className="text-xs text-muted-foreground">A Garry's Mod server set up like the first one, running in gmAdmin's own container.</span>
-                                </DropdownMenuItem>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
+                        <Button size="sm" asChild data-testid="add-server">
+                            <Link href="/servers/new"><PlusIcon className="size-4 mr-2" />Add server</Link>
+                        </Button>
                     </div>
                 )}
             </div>
@@ -146,7 +120,9 @@ export default function ServersPage() {
                 <Card className="p-8 text-center text-muted-foreground" data-testid="no-servers">
                     {swr.data?.canCreate
                         ? <>You have no servers yet. <Link href="/servers/new" className="text-accent hover:underline">Make your first one</Link>.</>
-                        : 'You have no servers here yet. An admin can give you access to one.'}
+                        : swr.data?.canManage
+                            ? <>No servers yet. <Link href="/servers/new" className="text-accent hover:underline">Add one</Link>.</>
+                            : 'You have no servers here yet. An admin can give you access to one.'}
                 </Card>
             ) : (
                 <div className="grid gap-2">

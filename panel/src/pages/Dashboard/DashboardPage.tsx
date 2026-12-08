@@ -1,3 +1,4 @@
+import { api } from "@/pages/hosting/api";
 import { useEffect, useRef } from 'react';
 import GameServerCard from './GameServerCard';
 import PlayerDropCard from './PlayerDropCard';
@@ -55,10 +56,8 @@ export default function DashboardPage() {
     const setLocation = useLocation()[1];
 
     if (txConfigState === TxConfigState.Setup) {
-        setLocation('/server/setup');
-        return null;
-    } else if (txConfigState === TxConfigState.Deployer) {
-        setLocation('/server/deployer');
+        //no server picked: the setup screen on a new gmAdmin, else the server list
+        api<{ goTo: string }>('GET', '/gmadmin/welcome').then((d) => setLocation(d?.goTo ?? '/servers')).catch(() => setLocation('/servers'));
         return null;
     } else if (txConfigState !== TxConfigState.Ready) {
         return <div className='size-full'>

@@ -4,7 +4,7 @@ import type { GameAdapter } from '../types';
 import { serverState } from '@lib/serverContext';
 
 /**
- * Any game from a Pterodactyl/Pelican egg, for servers created by the gmAdmin Hub.
+ * Any game from a Pterodactyl/Pelican egg, for servers created on a node.
  * gmAdmin runs the egg's startup command, sends its stop command, and treats the server as
  * started when a "done" line shows up in the console. There is no player list or in-game menu,
  * but the console, restarts, schedules, files, Discord status and plugins all work.
@@ -44,7 +44,7 @@ const currentStop = () => String(txCore.gameAdapters.currentSettings.stopCommand
 const eggAdapter: GameAdapter = {
     id: 'egg',
     name: 'Game from an egg',
-    description: 'Any game server from a Pterodactyl/Pelican egg (made by the gmAdmin Hub)',
+    description: 'Any game server from a Pterodactyl/Pelican egg (on a node)',
     capabilities: {
         playerlist: false,
         joinCheck: false,

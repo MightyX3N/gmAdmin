@@ -1,10 +1,10 @@
 # Running gmAdmin in Docker
 
-The image `ghcr.io/mightyx3n/gmadmin` contains gmAdmin, SteamCMD and the 32-bit libraries the Source dedicated server needs. The game server itself is **not** in the image: the setup wizard downloads it into the `/server` volume, so it survives image updates.
+The image `ghcr.io/mightyx3n/gmadmin` contains gmAdmin, Wings (by the Pelican project, MIT) and SteamCMD (for Workshop downloads). Every game server runs in its own container, which Wings starts through Docker, so the gmAdmin container needs Docker's socket. Game files are not in the image: each server's files are in `/var/lib/pelican/volumes/<server>` on the machine.
 
 ## docker compose
 
-The `docker-compose.yml` in the repository runs gmAdmin **and Wings** on the same machine, so it can run servers of any game in their own containers too (see [hosting.md](hosting.md)). For one Garry's Mod server without Wings, this is enough (`docker-compose.simple.yml`):
+The `docker-compose.yml` in the repository:
 
 ```yaml
 services:
@@ -12,18 +12,19 @@ services:
     image: ghcr.io/mightyx3n/gmadmin:latest
     container_name: gmadmin
     restart: unless-stopped
-    ports:
-      - "40120:40120/tcp"   # gmAdmin web panel
-      - "27015:27015/udp"   # Garry's Mod
-      - "27015:27015/tcp"
+    network_mode: host
     volumes:
-      - ./data:/data        # gmAdmin settings, admins, database, logs
-      - ./server:/server    # game server files (several GB)
+      - ./data:/data        # gmAdmin settings, admins, databases, logs
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/docker/containers/:/var/lib/docker/containers/
+      - /etc/pelican/:/etc/pelican/
+      - /var/lib/pelican/:/var/lib/pelican/
+      - /var/log/pelican/:/var/log/pelican/
+      - /tmp/pelican/:/tmp/pelican/
     environment:
       - TZ=Europe/Copenhagen
       - PUID=1000
       - PGID=1000
-    stop_grace_period: 30s
 ```
 
 ```bash
@@ -31,38 +32,37 @@ docker compose up -d
 docker compose logs -f      # shows the PIN for the first login
 ```
 
-Then open `http://<host>:40120`.
+Then open `http://<host>:40120`. gmAdmin makes this machine its first node and a setup screen asks what to run. `docker-compose.simple.yml` is the same without the comments.
 
 ## Volumes
 
-| Path in the container | What's in it |
+| Path | What's in it |
 | --- | --- |
-| `/data` | gmAdmin's data (the "txData" folder): `admins.json`, the `default` profile with settings, player database, logs, Workshop list and plugins. |
-| `/server` | Game servers. The setup wizard suggests `/server/<name>` for new deployments. A server install with CS:S content is around 5 GB. |
+| `/data` | gmAdmin's data: `admins.json`, the `default` profile with settings, player databases, logs, Workshop lists, plugins, the hosting database and Wings' config (`/data/wings`). |
+| `/var/run/docker.sock` | Docker, for Wings to start the game servers' containers. |
+| `/var/lib/pelican`, `/var/log/pelican`, `/tmp/pelican`, `/etc/pelican` | Wings' folders: the servers' files, logs, install scripts and the users servers run as. They must be at the same path on the machine and in the container, because Wings gives these paths to Docker. |
+| `/var/lib/docker/containers` | Lets Wings read the containers' logs. |
 
-gmAdmin runs as uid/gid **1000** by default. Change it with `PUID` and `PGID`, for example to match the user that owns your files.
-On start the container gives `/data` and `/server` to that user if they belong to someone else (like folders Docker created as root), so there's nothing to `chown` yourself.
-If you run the container with `user:` set, it can't fix owners and the folders must already be writable by that user.
+gmAdmin and the game servers run as uid/gid **1000** by default. Change it with `PUID` and `PGID`. On start the container gives `/data` to that user if it belongs to someone else, so there's nothing to `chown` yourself. Wings itself runs as root inside the container, because it needs Docker.
 
 ## Ports
 
-- **40120/tcp:** the panel. Change it with `TXHOST_TXA_PORT`, and change the published port to match.
-- **27015/udp and tcp:** the game server. If you change the port in *Settings > Game Server*, publish the new port instead. Hosts can lock it with `TXHOST_FXS_PORT`.
+The container uses the machine's network (`network_mode: host`), so nothing needs publishing.
 
-If you run more servers, give each container its own volumes and ports.
+- **40120/tcp:** the panel. Change it with `TXHOST_TXA_PORT`.
+- **Game servers:** each server gets its own port (its Node settings page shows it). Open them in your firewall, TCP and UDP.
+- **8080 and 2022** (or the next free ports) are Wings' own API and SFTP on this machine.
 
 ## Environment variables
 
-Everything in [env-config.md](env-config.md) works. The image already sets:
+Everything in [env-config.md](env-config.md) works, plus the ones in [hosting.md](hosting.md). The image already sets:
 
 | Variable | Value |
 | --- | --- |
 | `TXHOST_DATA_PATH` | `/data` |
-| `TXHOST_SERVER_PATH` | `/server` |
 | `TXHOST_STEAMCMD` | `/opt/steamcmd/steamcmd.sh` |
 | `TXHOST_TXA_PORT` | `40120` |
-
-`GMADMIN_*` names work too, for example `GMADMIN_TXA_PORT`.
+| `GMADMIN_LOCAL_NODE_DIR` | `/data/wings` |
 
 ## Updating
 
@@ -71,13 +71,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Your settings and the game server stay in the volumes. The companion addon in `garrysmod/addons/gmadmin` is replaced automatically on the next server start.
-
-To update the game server itself (and mounted games like CS:S), press **Update files** in the Game Server card on the dashboard. gmAdmin stops the server, runs SteamCMD and starts it again. Workshop items update by themselves on every start while Workshop auto-update is on.
-
-## Stopping
-
-`docker stop` sends SIGTERM to gmAdmin, which stops the game server first. Give it time with `stop_grace_period` (30 seconds is plenty).
+Game servers keep running while the gmAdmin container is replaced; gmAdmin picks them up again when it's back. To update a game itself, **Reinstall** on the server's Node settings page runs its install again (and its recipe's steps).
 
 ## Building the image yourself
 
@@ -91,7 +85,7 @@ Set `--build-arg GMADMIN_VERSION=1.2.3` to stamp a version, otherwise the one in
 
 ## Troubleshooting
 
-- **The server never shows as online:** gmAdmin checks it with a Steam query on the game port. Make sure nothing else uses that port in the container's network, and look at the live console for srcds errors.
-- **"Heartbeats to gmAdmin are failing" in the console:** the companion addon can't reach the panel. The server must be started by gmAdmin (it adds `-allowlocalhttp`); don't remove that from the startup arguments.
-- **SteamCMD downloads fail:** the container needs internet access to Steam. Check DNS and any firewall on the host. The first SteamCMD run after a fresh image updates itself and can take a minute.
-- **Permission errors on the volumes:** don't set `user:` in compose; use `PUID`/`PGID` instead so the container can fix the folder owners itself.
+- **The setup screen says gmAdmin can't reach Docker:** the container is missing `/var/run/docker.sock:/var/run/docker.sock`.
+- **Installs fail with `bind source path does not exist`:** Wings' folders aren't at the same path on the machine and in the container (see Volumes).
+- **Wings problems:** its log is `/var/log/pelican/wings.log` on the machine.
+- **"Heartbeats to gmAdmin are failing" in a Garry's Mod console:** the gmAdmin addon can't reach the panel. gmAdmin starts the server with `-allowlocalhttp`; don't remove it from the startup arguments.

@@ -29,12 +29,9 @@ function PendingServerConfigure({ txConfigState }: PendingServerConfigureProps) 
     // and the pendingStep state atom being updated from the socket.io event
     useEffect(() => {
         let newHref = '';
-        if (txConfigState === TxConfigState.Setup && !currLocation.startsWith('/server/setup')) {
-            newHref = '/server/setup';
-            linkText.current = 'Go to the setup page!';
-        } else if (txConfigState === TxConfigState.Deployer && !currLocation.startsWith('/server/deployer')) {
-            newHref = '/server/deployer';
-            linkText.current = 'Go to the deployer page!';
+        if (txConfigState === TxConfigState.Setup && currLocation !== '/servers') {
+            newHref = '/servers';
+            linkText.current = 'Go to the server list';
         } else {
             newHref = '';
         }
@@ -54,17 +51,12 @@ function PendingServerConfigure({ txConfigState }: PendingServerConfigureProps) 
         <div className='absolute inset-0 flex flex-col items-center justify-center gap-4'>
             <HourglassIcon className='h-12 w-12 opacity-75 animate-pulse' />
             <p className='text-center text-lg tracking-wider font-light opacity-75'>
-                You need to configure your server to be able to start it.
+                Pick a server to manage, or add one.
             </p>
             {linkHref ? (<>
                 <TxAnchor href={linkHref} className='animate-toastbar-enter'>
                     {linkText.current}
                 </TxAnchor>
-                {linkHref === '/server/setup' && (
-                    <TxAnchor href='/servers/new' className='animate-toastbar-enter text-sm'>
-                        Or pick any game to install
-                    </TxAnchor>
-                )}
             </>) : (
                 <TxAnchor href='#' className='animate-toastbar-leave pointer-events-none'>
                     {linkText.current || <>&nbsp;</>}

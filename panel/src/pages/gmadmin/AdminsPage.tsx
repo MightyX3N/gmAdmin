@@ -278,7 +278,7 @@ export default function AdminsPage() {
     const sorted = useMemo(() => [...(data?.admins ?? [])].sort((a, b) => Number(b.master) - Number(a.master) || a.name.localeCompare(b.name)), [data]);
 
     if (swr.error) {
-        return <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0">
+        return <div className="w-full px-2 md:px-0">
             <PageTitle title="Admins" icon={<UsersIcon />} />
             <Empty icon={<ShieldCheckIcon />} title="No access">{(swr.error as Error).message}</Empty>
         </div>;
@@ -286,7 +286,7 @@ export default function AdminsPage() {
     if (!data) return <div className="p-8 flex justify-center"><Loader2Icon className="animate-spin" /></div>;
 
     return (
-        <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0 space-y-4" data-testid="admins-page">
+        <div className="w-full px-2 md:px-0 space-y-4" data-testid="admins-page">
             <PageTitle title="Admins" icon={<UsersIcon />}>
                 <Button size="sm" onClick={() => setDialog({ open: true, editing: null, key: Date.now() })} data-testid="add-admin">
                     <PlusIcon className="mr-2 h-4 w-4" />Add admin

@@ -1,7 +1,6 @@
 import { getHostData } from "@lib/diagnostics";
 import { isProxy } from "util/types";
 import { startReadyWatcher } from "./boot/startReadyWatcher";
-import { Deployer } from "./deployer";
 import { TxConfigState, type FxMonitorHealth } from "@shared/enums";
 import type { GlobalStatusType } from "@shared/socketioTypes";
 import quitProcess from "@lib/quitProcess";
@@ -37,14 +36,6 @@ type HostStatusType = {
  * This class is for "high order" logic and methods that shouldn't live inside any specific component.
  */
 export default class TxManager {
-    /** The current server's deployer (each server can be set up on its own) */
-    public get deployer(): Deployer | null {
-        return serverContext.current()?.deployer ?? null;
-    }
-    public set deployer(value: Deployer | null) {
-        const srv = serverContext.current();
-        if (srv) srv.deployer = value;
-    }
     private readonly moduleShutdownHandlers: (() => void)[] = [];
     public isShuttingDown = false;
 
@@ -134,35 +125,11 @@ export default class TxManager {
 
 
     /**
-     * Starts the deployer (TODO: rewrite deployer)
-     */
-    startDeployer(
-        recipeText: string | false,
-        deploymentID: string,
-        targetPath: string,
-        isTrustedSource: boolean,
-        customMetaData: Record<string, string> = {},
-    ) {
-        if (this.deployer) {
-            throw new Error('Deployer is already running');
-        }
-        this.deployer = new Deployer(recipeText, deploymentID, targetPath, isTrustedSource, customMetaData);
-    }
-
-
-    // isDeployerRunning(): this is { deployer: Deployer } {
-    //     return this.deployer !== null;
-    // }
-
-
-    /**
      * Unknown, Deployer, Setup, Ready
      */
     get configState() {
         if (!(globalThis as any).txCoreReady) {
             return TxConfigState.Unkown;
-        } else if (this.deployer) {
-            return TxConfigState.Deployer;
         } else if (!txCore.fxRunner.isConfigured) {
             return TxConfigState.Setup;
         } else {

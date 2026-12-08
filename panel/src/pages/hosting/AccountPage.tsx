@@ -26,13 +26,13 @@ export default function AccountPage() {
     const data = swr.data;
     if (!data) return <div className="p-8 flex justify-center"><Loader2Icon className="animate-spin" /></div>;
     if (!data.hosting) {
-        return <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0">
+        return <div className="w-full px-2 md:px-0">
             <PageTitle title="Account" icon={<UserIcon />} />
             <Empty icon={<UserIcon />} title="Hosting is off">Accounts with their own servers are not used on this gmAdmin.</Empty>
         </div>;
     }
     return (
-        <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0 space-y-4 mb-10" data-testid="account-page">
+        <div className="w-full px-2 md:px-0 space-y-4 mb-10" data-testid="account-page">
             <PageTitle title="Account" icon={<UserIcon />} parentName="Servers" parentLink="/servers">
                 {data.canCreate && <Button size="sm" asChild><Link href="/servers/new"><PlusIcon className="mr-2 h-4 w-4" />New server</Link></Button>}
             </PageTitle>

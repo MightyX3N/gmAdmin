@@ -23,8 +23,6 @@ export type ServerInstance = {
     modules: Record<string, any>;
     /** This server's active config (what txConfig gives) */
     config: any;
-    /** The server's setup deployer while one runs */
-    deployer?: any;
     /** The token this server's game uses to talk to gmAdmin (made on first use) */
     luaComToken?: string;
     /** Small per-server state of shared code (see serverState) */

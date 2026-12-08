@@ -304,7 +304,7 @@ export default function ConfigCardFxserver({ cardCtx, pageCtx }: SettingsCardPro
                     toastLoadingMessage: 'Resetting server data path...',
                     success: (data, toastId) => {
                         if (data.type === 'success') {
-                            setLocation('/server/setup');
+                            setLocation('/servers');
                         }
                     },
                     finally: () => setIsResettingServerData(false),

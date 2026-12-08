@@ -57,7 +57,7 @@ export default function HostingPage() {
     };
 
     return (
-        <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0 space-y-4 mb-10" data-testid="hosting-page">
+        <div className="w-full px-2 md:px-0 space-y-4 mb-10" data-testid="hosting-page">
             <PageTitle title="Hosting" icon={<UsersIcon />} parentName="Servers" parentLink="/servers" />
 
             <Card className="p-5 flex items-start gap-4">

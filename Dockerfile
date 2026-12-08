@@ -1,5 +1,8 @@
-# gmAdmin: web panel + Garry's Mod server in one container.
-# Volumes: /data (gmAdmin settings, database, logs) and /server (game server files).
+# gmAdmin: the web panel, with Wings (Pelican, MIT) inside to run every game server in its own Docker container.
+# Volume: /data (gmAdmin settings, databases, logs). Needs Docker's socket, see docker-compose.yml.
+
+#### Wings ####
+FROM ghcr.io/pelican/wings:latest AS wings
 
 #### Build ####
 FROM node:22-bookworm-slim AS build
@@ -20,8 +23,7 @@ RUN GMADMIN_VERSION=${GMADMIN_VERSION} GMADMIN_COMMIT=${GMADMIN_COMMIT} npx tsx 
 #### Runtime ####
 FROM node:22-bookworm-slim
 
-# 32-bit libraries for SteamCMD and srcds, `script` (util-linux) for the server console,
-# procps for the memory stats, tini as PID 1
+# 32-bit libraries for SteamCMD (Workshop downloads), procps for the memory stats, tini as PID 1
 RUN dpkg --add-architecture i386 \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -31,8 +33,8 @@ RUN dpkg --add-architecture i386 \
 
 # The node image already has a user with uid 1000 ("node"), used to install SteamCMD
 ENV HOME=/home/node
-RUN mkdir -p /opt/steamcmd /opt/gmadmin /data /server \
-    && chown -R node:node /opt/steamcmd /opt/gmadmin /data /server
+RUN mkdir -p /opt/steamcmd /opt/gmadmin /data \
+    && chown -R node:node /opt/steamcmd /opt/gmadmin /data
 USER node
 
 # SteamCMD (updates itself on first run)
@@ -44,21 +46,23 @@ RUN \
     && test -x /opt/steamcmd/linux32/steamcmd
 
 COPY --from=build --chown=node:node /src/dist /opt/gmadmin
+COPY --from=wings /usr/bin/wings /usr/bin/wings
 
-# Starts as root to fix the volume owners, then runs gmAdmin as PUID/PGID (default 1000)
+# Starts as root: fixes the volume owners, starts Wings (as root, it needs Docker), then runs gmAdmin as PUID/PGID (default 1000)
 USER root
 COPY --chmod=755 scripts/docker/entrypoint.sh /usr/local/bin/gmadmin-entrypoint
 
 ENV PUID=1000 \
     PGID=1000 \
     TXHOST_DATA_PATH=/data \
-    TXHOST_SERVER_PATH=/server \
+    TXHOST_SERVER_PATH=/data/server \
+    GMADMIN_LOCAL_NODE_DIR=/data/wings \
     TXHOST_STEAMCMD=/opt/steamcmd/steamcmd.sh \
     TXHOST_TXA_PORT=40120 \
     GMADMIN_INSTALL_PATH=/opt/gmadmin
 
-VOLUME ["/data", "/server"]
-EXPOSE 40120/tcp 27015/udp 27015/tcp
+VOLUME ["/data"]
+EXPOSE 40120/tcp
 
 WORKDIR /opt/gmadmin
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/gmadmin-entrypoint"]

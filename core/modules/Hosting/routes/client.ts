@@ -6,7 +6,7 @@ import { requireAuth, type AuthState } from '../auth';
 import { createHostedServer, powerHosted, reinstallHosted, removeHostedServer } from '../hostedServers';
 import { hostingEnabled, ownerPermissions } from '../accounts';
 import { measuredUsage } from '../usage';
-import { listGames, type GameVariable } from '../games';
+import { listGames, parseGameVariables, type GameVariable } from '../games';
 import {
     UserError, createServer, deleteServer, gameMinimums, getNode, getServer, powerServer, reinstallServer,
     serverPublic, updateServer, type UserRow,
@@ -49,7 +49,7 @@ export const accessServer = (ctx: Koa.Context): ServerRow => {
 };
 
 export const gamePublic = (g: ReturnType<typeof listGames>[number], forAdmin = false) => {
-    const vars: GameVariable[] = JSON.parse(g.variables);
+    const vars: GameVariable[] = parseGameVariables(g.variables);
     return {
         id: g.id,
         uuid: g.uuid,

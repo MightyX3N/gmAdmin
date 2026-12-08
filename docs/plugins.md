@@ -90,7 +90,7 @@ exports.register = (api) => {
 | `api.gmAdminVersion` | The gmAdmin version string. |
 | `api.log(...)`, `api.warn(...)`, `api.error(...)` | Write to gmAdmin's console, tagged with the plugin id. |
 | `api.registerRoute(method, subpath, handler, { permission })` | Adds `GET` or `POST` `/plugins/<id>/api/<subpath>`. Only logged-in admins can call it. With `permission` set, the admin also needs that permission ([list](permissions.md)). `handler(ctx)` returns the JSON to send (it can be async). `ctx.admin.name` is the admin, `ctx.request.body` the POST body, `ctx.query` the query string. |
-| `api.registerRecipeTask(name, { validate, run })` | Adds a recipe action called `<id>_<name>` (dashes become underscores). `validate(options)` returns true if the options are fine. `run(options, basePath, deployerCtx)` does the work; write progress with `deployerCtx.$log?.('...')`. |
+| `api.registerRecipeTask(name, { validate, script })` | Adds a recipe action called `<id>_<name>` (dashes become underscores). `validate(options)` returns true if the options are fine. `script(options, vars)` returns the shell (POSIX `sh`) that does the work: it runs on the node in the server's install container, after the game's install, with the server's folder at `/mnt/server`. `vars.serverName` is the server's name. See [recipe.md](recipe.md). |
 | `api.onServerEvent(handler)` | `handler(data)` runs when Lua calls `GMADMIN.SendPluginEvent("<id>", data)`. |
 | `api.sendServerEvent(name, data)` | Fires the Lua hook `gmAdmin_Event_plugin_<id>_<name>` with `data` (dashes become underscores). Returns `false` if the server is offline. |
 | `api.runCommand(command)` | Runs a console command on the server. |
@@ -174,5 +174,5 @@ The main parts:
 - `healthCheck(ctx)`: is the server answering?
 - `quitCommand`, `bootTimeoutSeconds`, and optional hooks like `beforeSpawn`, `transformOutput`, `formatEvent` and `getServerInfo`.
 
-Once registered, the game shows up in *Settings > Game Server*, and recipes can target it with `$game: <id>`.
+Once registered, the game shows up in *Settings > Game Server*.
 Games without heartbeats count a successful `healthCheck` as one, so the server is still restarted if it stops answering.

@@ -30,6 +30,7 @@ export default function NodeServerPage() {
     const [cpu, setCpu] = useState('0');
     const [image, setImage] = useState('');
     const [env, setEnv] = useState<Record<string, string>>({});
+    const [ports, setPorts] = useState('');
     const [saving, setSaving] = useState(false);
     const [loadedFor, setLoadedFor] = useState<number | null>(null);
 
@@ -43,11 +44,12 @@ export default function NodeServerPage() {
         setCpu(String(server.cpu));
         setImage(server.image);
         setEnv(Object.fromEntries(server.variables.map((v) => [v.env, v.value])));
+        setPorts(server.ports.join(', '));
     }, [server]);
 
     if (swr.isLoading) return <div className="p-8 flex justify-center"><Loader2Icon className="animate-spin" /></div>;
     if (!server) {
-        return <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0">
+        return <div className="w-full px-2 md:px-0">
             <PageTitle title="Node settings" icon={<ServerCogIcon />} />
             <Empty icon={<ServerCogIcon />} title="gmAdmin runs this server itself">
                 These settings are for servers that run on a node.
@@ -62,7 +64,7 @@ export default function NodeServerPage() {
     const save = async () => {
         setSaving(true);
         const out = await act('POST', '/gmadmin/node-server', {
-            name, memory, disk, cpu: Number(cpu) || 0, image, environment: env,
+            name, memory, disk, cpu: Number(cpu) || 0, image, environment: env, ports,
         }, 'Saved.');
         setSaving(false);
         if (out) {
@@ -76,7 +78,7 @@ export default function NodeServerPage() {
     };
 
     return (
-        <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0 space-y-4" data-testid="node-server-page">
+        <div className="w-full px-2 md:px-0 space-y-4" data-testid="node-server-page">
             <PageTitle title="Node settings" icon={<ServerCogIcon />} />
             <Card className="p-4 grid gap-3 sm:grid-cols-3">
                 <div>
@@ -118,6 +120,9 @@ export default function NodeServerPage() {
                         <Input inputMode="numeric" value={cpu} disabled={!canManage} onChange={(e) => setCpu(e.target.value)} />
                     </Field>
                 </div>
+                <Field label="Ports" hint={<>Players need these open in the firewall/router (TCP and UDP). Change them to use other ones; the first is the game's port.</>}>
+                    <Input value={ports} disabled={!canManage} onChange={(e) => setPorts(e.target.value)} data-testid="node-server-ports" />
+                </Field>
                 {images.length > 1 && (
                     <Field label="Image" hint="The container image the server runs in.">
                         <select
@@ -142,7 +147,7 @@ export default function NodeServerPage() {
                     </Button>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                    RAM, storage and CPU apply right away. Startup values and the image apply the next time the server starts.
+                    RAM, storage and CPU apply right away. Ports, startup values and the image apply the next time the server starts.
                 </p>
             </Card>
 

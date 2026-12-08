@@ -16,6 +16,8 @@ const SERVERLESS_PATHS = [
     /^\/gmadmin\/servers(\/add)?$/,
     /^\/gmadmin\/account(\/|$)/,
     /^\/gmadmin\/admins(\/hosting)?$/,
+    /^\/gmadmin\/welcome$/,
+    /^\/gmadmin\/recipes$/,
     /^\/(legacy\/)?adminManager(\/|$)/,
     /^\/systemLog\//,
 ];

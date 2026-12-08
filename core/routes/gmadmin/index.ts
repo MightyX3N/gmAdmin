@@ -354,26 +354,3 @@ export const pluginPage = async (ctx: AuthedCtx) => {
 };
 
 
-/**
- * MARK: Recipes
- */
-const REMOTE_RECIPES_INDEX = 'https://raw.githubusercontent.com/MightyX3N/gmAdmin/main/recipes/index.json';
-export const recipesIndex = async (ctx: InitializedCtx) => {
-    let list: any[] = [];
-    try {
-        list = JSON.parse(await fsp.readFile(path.join(txEnv.txaPath, 'recipes', 'index.json'), 'utf8'));
-    } catch (error) { }
-    //Newer recipes published in the gmAdmin repo
-    try {
-        const remote = await got(REMOTE_RECIPES_INDEX, { timeout: { request: 3000 } }).json<any[]>();
-        if (Array.isArray(remote)) {
-            for (const entry of remote) {
-                if (!entry?.id || typeof entry.url !== 'string') continue;
-                if (list.some((l) => l.id === entry.id)) continue;
-                if (entry.url.startsWith('builtin:')) continue;
-                list.push(entry);
-            }
-        }
-    } catch (error) { }
-    return ctx.send(list);
-};

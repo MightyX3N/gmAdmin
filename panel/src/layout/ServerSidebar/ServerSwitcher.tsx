@@ -7,6 +7,7 @@ import { useEffect } from "react";
 import { serverNameAtom } from "@/hooks/status";
 import { getCurrentServerId, switchServer } from "@/lib/currentServer";
 import { navigate } from "wouter/use-browser-location";
+import { api } from "@/pages/hosting/api";
 import { ServerStateBadge, useServersList } from "@/pages/gmadmin/ServersPage";
 
 /**
@@ -22,8 +23,16 @@ export default function ServerSwitcher() {
     //this admin has no access to the server this tab was on: go to one they have, or to the server list
     useEffect(() => {
         if (!swr.data || currentInfo) return;
-        if (servers.length) switchServer(servers[0].id, window.location.pathname);
-        else if (!window.location.pathname.startsWith('/servers')) navigate('/servers');
+        const path = window.location.pathname;
+        const onServerPage = path === '/' || path.startsWith('/server/');
+        if (servers.length) switchServer(servers[0].id, path);
+        //no servers: pages about one server make no sense, the rest (setup, nodes, admins...) stay usable.
+        //A new gmAdmin goes to its setup screen.
+        else if (onServerPage) {
+            api<{ show: boolean }>('GET', '/gmadmin/welcome')
+                .then((d) => navigate(d?.show ? '/welcome' : '/servers'))
+                .catch(() => navigate('/servers'));
+        }
     }, [swr.data, currentInfo]);
 
     return (

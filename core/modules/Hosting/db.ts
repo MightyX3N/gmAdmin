@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
- * The hub keeps everything in one SQLite file (node:sqlite, no native modules).
+ * gmAdmin keeps everything in one SQLite file (node:sqlite, no native modules).
  */
 export type Db = DatabaseSyncType;
 let db: DatabaseSyncType;
@@ -147,7 +147,7 @@ const migrations: string[] = [
     `,
     //2: per-server secret for signing in to the server's own gmAdmin panel
     `ALTER TABLE servers ADD COLUMN panel_secret TEXT;`,
-    //3: the node on the hub's own machine (Wings set up by the hub)
+    //3: the node on gmAdmin's own machine (Wings set up by gmAdmin)
     `ALTER TABLE nodes ADD COLUMN local INTEGER NOT NULL DEFAULT 0;`,
     //4: gmAdmin itself runs the servers: which gmAdmin server a hosted server is, and the start command gmAdmin gives Wings
     `ALTER TABLE servers ADD COLUMN gm_server_id TEXT;
@@ -162,6 +162,10 @@ const migrations: string[] = [
         peak_disk INTEGER NOT NULL DEFAULT 0,
         updated_at INTEGER NOT NULL
     );`,
+    //7: nodes with no ports set: each new server gets free ones picked for it
+    `ALTER TABLE nodes ADD COLUMN auto_ports INTEGER NOT NULL DEFAULT 0;`,
+    //8: the recipe a server was made with (its tasks run after the game's install, also on a reinstall)
+    `ALTER TABLE servers ADD COLUMN recipe TEXT;`,
 ];
 
 export const openDb = (dataDir: string) => {

@@ -1,10 +1,12 @@
+import { portFree } from '@lib/host/portFree';
 import crypto from 'node:crypto';
 import { all, one, run, tx } from './db';
-import { checkVariable, getGame, type GameRow, type GameVariable } from './games';
+import { checkVariable, getGame, parseGameVariables, type GameRow, type GameVariable } from './games';
 import { watchInstall, clearInstallLog } from './installWatch';
 import { loadServerFull, wingsRequest, WingsError, type NodeRow, type ServerRow } from './wings';
 import { emitEvent } from './webhooks';
 import { logActivity } from './activity';
+import { recipeFitsGame, type Recipe } from './recipes';
 
 /**
  * Servers and the account pools.
@@ -124,7 +126,7 @@ export const checkCanStart = (server: ServerRow) => {
 };
 
 const parseEnv = (game: GameRow, input: Record<string, unknown> | undefined, previous: Record<string, string>, isAdmin: boolean) => {
-    const vars: GameVariable[] = JSON.parse(game.variables);
+    const vars: GameVariable[] = parseGameVariables(game.variables);
     const out: Record<string, string> = {};
     for (const v of vars) {
         const given = input?.[v.env];
@@ -144,7 +146,9 @@ const parseEnv = (game: GameRow, input: Record<string, unknown> | undefined, pre
 const pickNode = (disk: number, ports: number, wantNodeId?: number) => {
     const nodes = all<NodeRow>(wantNodeId ? 'SELECT * FROM nodes WHERE id = ?' : 'SELECT * FROM nodes WHERE accepts_new = 1', ...(wantNodeId ? [wantNodeId] : []));
     const candidates = nodes.map((node) => {
-        const free = one<any>('SELECT COUNT(*) AS n FROM allocations WHERE node_id = ? AND server_id IS NULL', node.id).n as number;
+        //nodes with automatic ports always have some
+        const free = node.auto_ports ? Infinity
+            : one<any>('SELECT COUNT(*) AS n FROM allocations WHERE node_id = ? AND server_id IS NULL', node.id).n as number;
         const usedDisk = nodeUsage(node.id).disk as number;
         return { node, freePorts: free, freeDisk: node.disk - usedDisk };
     }).filter((c) => c.freePorts >= ports && c.freeDisk >= disk);
@@ -155,6 +159,53 @@ const pickNode = (disk: number, ports: number, wantNodeId?: number) => {
             : 'The host has not added any machines (nodes) yet.');
     }
     return candidates[0].node;
+};
+
+//MARK: Ports
+/** Where automatic ports start: the port most clients try first for that game, else the common Source/Steam one */
+const firstPortFor = (game: GameRow) => /minecraft/i.test(game.category) && !/bedrock|nukkit|pocketmine|gomint/i.test(game.name) ? 25565 : 27015;
+
+/**
+ * Free ports for a new server on a node with automatic ports: next to each other where possible, not used by
+ * any server gmAdmin has there, and on this machine also free right now (on other machines gmAdmin knows its own servers)
+ */
+export const pickFreePorts = async (node: NodeRow, count: number, game: GameRow, extraTaken: number[] = []) => {
+    const taken = new Set([
+        ...all<{ port: number }>('SELECT port FROM allocations WHERE node_id = ? AND server_id IS NOT NULL', node.id).map((a) => a.port),
+        node.daemon_port, node.sftp_port, ...extraTaken,
+    ]);
+    const isFree = async (port: number) => !taken.has(port) && (!node.local || await portFree(port));
+    for (let start = firstPortFor(game); start + count - 1 < 65535; start++) {
+        let ok = true;
+        for (let i = 0; i < count && ok; i++) ok = await isFree(start + i);
+        if (ok) return Array.from({ length: count }, (_, i) => start + i);
+    }
+    throw new UserError('No free ports were found on that machine.');
+};
+
+/** A server's ports go back to the node (on nodes with automatic ports they are simply gone) */
+const releasePorts = (server: ServerRow) => {
+    const node = getNode(server.node_id);
+    if (node?.auto_ports) run('DELETE FROM allocations WHERE server_id = ?', server.id);
+    else run('UPDATE allocations SET server_id = NULL WHERE server_id = ?', server.id);
+};
+
+/** Gives a server other ports (on its node): its node settings, or a port something else turned out to use */
+export const setServerPorts = (server: ServerRow, ports: number[]) => {
+    const node = getNode(server.node_id)!;
+    tx(() => {
+        for (const port of ports) {
+            if (!Number.isInteger(port) || port < 1 || port > 65535) throw new UserError(`Invalid port ${port}.`);
+            const row = one<{ server_id: number | null }>('SELECT server_id FROM allocations WHERE node_id = ? AND port = ?', node.id, port);
+            if (row?.server_id && row.server_id !== server.id) throw new UserError(`Port ${port} is used by another server.`);
+            if (!row && !node.auto_ports) throw new UserError(`Port ${port} is not one of this node's ports.`);
+        }
+        releasePorts(server);
+        for (const port of ports) {
+            run('INSERT OR IGNORE INTO allocations (node_id, ip, port) VALUES (?, ?, ?)', node.id, '0.0.0.0', port);
+            run('UPDATE allocations SET server_id = ? WHERE node_id = ? AND port = ?', server.id, node.id, port);
+        }
+    });
 };
 
 export type CreateInput = {
@@ -168,6 +219,8 @@ export type CreateInput = {
     nodeId?: number;
     externalId?: string;
     startOnCompletion?: boolean;
+    /** Made with a recipe: its settings are the starting point, its tasks run after the install */
+    recipe?: Recipe;
 };
 
 export const createServer = async (owner: UserRow, input: CreateInput, actor: { user?: UserRow, isAdmin: boolean, ip?: string }) => {
@@ -181,10 +234,15 @@ export const createServer = async (owner: UserRow, input: CreateInput, actor: { 
     const images: Record<string, string> = JSON.parse(game.docker_images);
     const imageList = Object.values(images);
     const image = input.image && imageList.includes(input.image) ? input.image : imageList[0];
-    const env = parseEnv(game, input.environment, {}, actor.isAdmin);
+    if (input.recipe && !recipeFitsGame(input.recipe, game)) throw new UserError(`The recipe "${input.recipe.name}" is for another game.`);
+    const env = parseEnv(game, input.environment, input.recipe?.variables ?? {}, actor.isAdmin);
     //only the game's own ports: gmAdmin itself manages the server, no extra port for a panel
     const ports = Math.max(1, game.ports_needed);
     const totalPorts = ports;
+
+    //A node with automatic ports: pick free ones first (checking this machine takes a moment, so not inside the transaction)
+    const chosen = pickNode(size.disk, totalPorts, actor.isAdmin ? input.nodeId : undefined);
+    const autoPorts = chosen.auto_ports ? await pickFreePorts(chosen, totalPorts, game) : null;
 
     //Reserve everything in one transaction so two requests can't take the same pool or ports
     const server = tx(() => {
@@ -192,16 +250,29 @@ export const createServer = async (owner: UserRow, input: CreateInput, actor: { 
         if (input.externalId && one('SELECT id FROM servers WHERE external_id = ?', input.externalId)) {
             throw new UserError('A server with that external id already exists.');
         }
-        const node = pickNode(size.disk, totalPorts, actor.isAdmin ? input.nodeId : undefined);
+        const node = chosen;
+        if (autoPorts) {
+            const taken = new Set(all<{ port: number }>('SELECT port FROM allocations WHERE node_id = ? AND server_id IS NOT NULL', node.id).map((a) => a.port));
+            if (autoPorts.some((p) => taken.has(p))) throw new UserError('Another server just took that port. Try again.');
+        }
         if (size.memory > node.memory) throw new UserError('That is more RAM than any machine has.');
         const uuid = crypto.randomUUID();
         const res = run(`INSERT INTO servers (uuid, name, owner_id, node_id, game_id, memory, disk, cpu, image, startup,
-            environment, status, state, external_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'installing', 'offline', ?, ?)`,
+            environment, status, state, external_id, recipe, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'installing', 'offline', ?, ?, ?)`,
         uuid, name, owner.id, node.id, game.id, size.memory, size.disk, size.cpu, image, game.startup,
-        JSON.stringify(env), input.externalId ?? null, Date.now());
+        JSON.stringify(env), input.externalId ?? null,
+        input.recipe ? JSON.stringify({ id: input.recipe.id, name: input.recipe.name, tasks: input.recipe.tasks, workshop: input.recipe.workshop }) : null,
+        Date.now());
         const serverId = Number(res.lastInsertRowid);
-        const free = all<{ id: number, port: number }>('SELECT id, port FROM allocations WHERE node_id = ? AND server_id IS NULL ORDER BY port LIMIT ?', node.id, totalPorts);
-        for (const a of free) run('UPDATE allocations SET server_id = ? WHERE id = ?', serverId, a.id);
+        if (autoPorts) {
+            for (const port of autoPorts) {
+                run('INSERT OR IGNORE INTO allocations (node_id, ip, port) VALUES (?, ?, ?)', node.id, '0.0.0.0', port);
+                run('UPDATE allocations SET server_id = ? WHERE node_id = ? AND port = ?', serverId, node.id, port);
+            }
+        } else {
+            const free = all<{ id: number, port: number }>('SELECT id, port FROM allocations WHERE node_id = ? AND server_id IS NULL ORDER BY port LIMIT ?', node.id, totalPorts);
+            for (const a of free) run('UPDATE allocations SET server_id = ? WHERE id = ?', serverId, a.id);
+        }
         return { ...one<ServerRow>('SELECT * FROM servers WHERE id = ?', serverId)!, node };
     });
 
@@ -212,7 +283,7 @@ export const createServer = async (owner: UserRow, input: CreateInput, actor: { 
     } catch (error) {
         //roll back so the pool isn't used by a server that doesn't exist
         tx(() => {
-            run('UPDATE allocations SET server_id = NULL WHERE server_id = ?', server.id);
+            releasePorts(server);
             run('DELETE FROM servers WHERE id = ?', server.id);
         });
         throw error;
@@ -233,7 +304,7 @@ export const serverPublic = (id: number) => {
     const node = getNode(s.node_id);
     const owner = one<UserRow>('SELECT * FROM users WHERE id = ?', s.owner_id);
     const allocations = all<{ ip: string, port: number }>('SELECT ip, port FROM allocations WHERE server_id = ? ORDER BY id', s.id);
-    const vars: GameVariable[] = game ? JSON.parse(game.variables) : [];
+    const vars: GameVariable[] = game ? parseGameVariables(game.variables) : [];
     const env = JSON.parse(s.environment || '{}');
     return {
         id: s.id,
@@ -341,7 +412,7 @@ export const deleteServer = async (server: ServerRow, actor: { user?: UserRow, i
     }
     const pub = serverPublic(server.id);
     tx(() => {
-        run('UPDATE allocations SET server_id = NULL WHERE server_id = ?', server.id);
+        releasePorts(server);
         run('DELETE FROM servers WHERE id = ?', server.id);
         clearInstallLog(server.id);
     });

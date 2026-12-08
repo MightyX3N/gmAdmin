@@ -6,7 +6,7 @@ import { getSetting } from './db';
  * Hosting settings (nodes, game library) inside gmAdmin
  */
 const env = process.env;
-export const hubConfig = {
+export const hostingConfig = {
     get port() {
         return txHostConfig.txaPort;
     },

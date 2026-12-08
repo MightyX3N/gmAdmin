@@ -100,7 +100,8 @@ export const parseEgg = (raw: string, fileName = 'egg.json') => {
             userEditable: !!v.user_editable,
             rules: splitRules(v.rules),
         }))
-        .filter((v: GameVariable) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(v.env));
+        .filter((v: GameVariable) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(v.env))
+        .map(withFilledDefault);
 
     return {
         uuid: typeof data.uuid === 'string' && data.uuid ? data.uuid : crypto.randomUUID(),
@@ -159,7 +160,7 @@ export const upsertGame = (egg: ParsedEgg, extra: {
 
 
 /**
- * The bundled egg collection (built from pelican-eggs, MIT), see scripts/build/hub-eggs.ts
+ * The bundled egg collection (built from pelican-eggs, MIT), see scripts/build/gmAdmin-eggs.ts
  */
 export type LibraryEntry = {
     file: string;
@@ -196,6 +197,20 @@ export const importFromLibrary = (dir: string, file: string) => {
         min_disk: entry.minDisk ?? null,
     });
 };
+
+/**
+ * Values gmAdmin fills in when an egg leaves them empty but its install needs them.
+ * Paper's download API (and others) refuse requests without a User-Agent naming the software.
+ */
+const FILLED_DEFAULTS: Record<string, string> = {
+    USER_AGENT: 'gmAdmin (https://github.com/MightyX3N/gmadmin)',
+};
+const withFilledDefault = (v: GameVariable): GameVariable => (
+    v.default === '' && FILLED_DEFAULTS[v.env] ? { ...v, default: FILLED_DEFAULTS[v.env] } : v
+);
+
+/** A game's variables as stored, with the defaults gmAdmin fills in */
+export const parseGameVariables = (json: string): GameVariable[] => (JSON.parse(json) as GameVariable[]).map(withFilledDefault);
 
 export const getGame = (id: number) => one<GameRow>('SELECT * FROM games WHERE id = ?', id);
 export const listGames = (onlyEnabled = false) => all<GameRow>(

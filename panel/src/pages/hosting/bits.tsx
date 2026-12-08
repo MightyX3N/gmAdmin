@@ -74,9 +74,9 @@ export function UsageBar({ label, used, limit, format = formatMb, hint }: {
     const pct = limit ? Math.min(100, (used / limit) * 100) : 0;
     return (
         <div className="grid gap-1.5 min-w-0">
-            <div className="flex items-baseline justify-between gap-2 text-sm">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
                 <span className="font-medium">{label}</span>
-                <span className="text-muted-foreground truncate">
+                <span className="text-muted-foreground whitespace-nowrap">
                     {format(used)} / {limit === null ? 'Unlimited' : format(limit)}
                 </span>
             </div>

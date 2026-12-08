@@ -29,6 +29,7 @@ export type NodeInfo = {
     disk: number;
     acceptsNew: boolean;
     local: boolean;
+    autoPorts?: boolean;
     usage: { memoryRunning: number, disk: number, servers: number };
     ports: { total: number, free: number };
 };
@@ -67,10 +68,10 @@ export function NodeForm({ node, onSaved, submitLabel, machine }: { node?: NodeI
         <form onSubmit={save} className="grid gap-4">
             <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Frankfurt 1" required /></Field>
-                {!node?.local && <Field label="Address" hint="The domain or IP the hub uses to reach Wings on this machine.">
+                {!node?.local && <Field label="Address" hint="The domain or IP gmAdmin uses to reach Wings on this machine.">
                     <Input value={fqdn} onChange={(e) => setFqdn(e.target.value)} placeholder="node1.example.com" required />
                 </Field>}
-                {!node?.local && <Field label="Wings uses HTTPS" hint="On if Wings has a certificate (needed when the hub itself is on HTTPS and on another machine).">
+                {!node?.local && <Field label="Wings uses HTTPS" hint="On if Wings has a certificate (needed when gmAdmin itself is on HTTPS and on another machine).">
                     <div className="h-10 flex items-center"><Switch checked={scheme === 'https'} onCheckedChange={(v) => setScheme(v ? 'https' : 'http')} /></div>
                 </Field>}
                 <Field label="Public IP for players" hint="Shown as the server address. Leave empty to show the address above.">
@@ -94,17 +95,18 @@ export function NodeForm({ node, onSaved, submitLabel, machine }: { node?: NodeI
     );
 }
 
-type LocalNodeState = { available: false } | {
+export type LocalNodeState = { available: false } | {
     available: true;
     nodeId: number | null;
     online: boolean;
-    defaults: { name: string, publicIp: string, publicIpSource: 'request' | 'internet' | 'lan', ports: string, memory: number, disk: number, reportedBy: 'wings' | 'hub' } | null;
+    dockerSocket: boolean;
+    defaults: { name: string, publicIp: string, publicIpSource: 'request' | 'internet' | 'lan', ports: string, memory: number, disk: number, reportedBy: 'wings' | 'machine' } | null;
 };
 
 /**
- * Adds the machine the hub runs on as a node (the all-in-one compose file runs Wings next to the hub)
+ * Adds the machine gmAdmin runs on as a node (Wings is built into gmAdmin)
  */
-function LocalNodeDialog({ state, open, onOpenChange, onAdded }: {
+export function LocalNodeDialog({ state, open, onOpenChange, onAdded }: {
     state: Extract<LocalNodeState, { available: true }>, open: boolean, onOpenChange: (o: boolean) => void, onAdded: (id: number) => void,
 }) {
     const d = state.defaults;
@@ -136,7 +138,7 @@ function LocalNodeDialog({ state, open, onOpenChange, onAdded }: {
                 <DialogHeader>
                     <DialogTitle>Use this machine as a node</DialogTitle>
                     <DialogDescription>
-                        Game servers run on the machine the hub runs on. Wings is already set up next to the hub, so there's nothing to install or copy.
+                        Game servers run on the machine gmAdmin runs on. Wings is built into gmAdmin, so there's nothing to install or copy.
                     </DialogDescription>
                 </DialogHeader>
                 {!d ? <div className="flex justify-center py-8"><Loader2Icon className="size-6 animate-spin" /></div> : (
@@ -157,8 +159,8 @@ function LocalNodeDialog({ state, open, onOpenChange, onAdded }: {
                                 <SizeInput value={disk} onChange={setDisk} />
                             </Field>
                         </div>
-                        <Field label="Ports for game servers" hint="Single ports and ranges, like 27015-27030, 25565. Ports something else on the machine already uses are skipped. Open them in the firewall/router for players.">
-                            <Input value={ports} onChange={(e) => setPorts(e.target.value)} />
+                        <Field label="Ports for game servers (optional)" hint="Empty: each server gets free ports picked for it (its game's usual port when it's free). Or only these, like 27015-27030, 25565. Each server's page says which ports to open for players.">
+                            <Input value={ports} onChange={(e) => setPorts(e.target.value)} placeholder="Automatic" />
                         </Field>
                         <DialogFooter>
                             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Not now</Button>
@@ -187,12 +189,12 @@ export default function NodesPage() {
         }
     }, [!!local, local?.nodeId, search]);
     return (
-        <div>
+        <div className="w-full px-2 md:px-0 mb-10">
             <PageTitle title="Nodes" icon={<CpuIcon />}>
                 <Button onClick={() => setOpen(true)}><PlusIcon className="size-4 mr-1" /> Add node</Button>
             </PageTitle>
             <p className="text-sm text-muted-foreground -mt-3 mb-5 max-w-3xl">
-                A node is a machine that runs game servers with Wings. Add the machine here, then install Wings on it with the config the hub gives you.
+                A node is a machine that runs game servers with Wings. Add the machine here, then install Wings on it with the config gmAdmin gives you.
             </p>
             {local && !local.nodeId && (
                 <Card className="p-4 mb-5 flex flex-wrap items-center gap-4 border-accent/50">
@@ -200,7 +202,7 @@ export default function NodesPage() {
                     <div className="grow basis-64">
                         <div className="font-semibold">Run game servers on this machine</div>
                         <p className="text-sm text-muted-foreground">
-                            Wings runs next to the hub here. Use this machine as a node, with no install or config to copy.{' '}
+                            Wings is built into gmAdmin. Use this machine as a node, with no install or config to copy.{' '}
                             {local.online
                                 ? <span className="text-success-inline inline-flex items-center gap-1"><CheckCircle2Icon className="size-3.5" /> Wings is ready.</span>
                                 : <span className="inline-flex items-center gap-1"><Loader2Icon className="size-3.5 animate-spin" /> Waiting for Wings to start…</span>}
@@ -221,19 +223,23 @@ export default function NodesPage() {
             ) : (
                 <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                     {nodesSwr.data.map((n) => (
-                        <Link key={n.id} href={`/nodes/${n.id}`}>
-                            <Card className="p-4 grid gap-3 hover:border-accent/60 transition-colors">
+                        <Link key={n.id} href={`/nodes/${n.id}`} className="block min-w-0">
+                            <Card className="p-4 grid grid-cols-[minmax(0,1fr)] gap-3 hover:border-accent/60 transition-colors">
                                 <div className="flex items-start justify-between gap-2">
                                     <div className="min-w-0">
                                         <div className="font-semibold truncate">{n.name}</div>
-                                        <div className="text-xs text-muted-foreground font-mono truncate">{n.local ? `Players join on ${n.publicIp !== '0.0.0.0' ? n.publicIp : n.fqdn}` : `${n.scheme}://${n.fqdn}:${n.daemonPort}`}</div>
+                                        <div className="text-xs text-muted-foreground font-mono">
+                                            {n.local
+                                                ? <>Players join on <span className="whitespace-nowrap">{n.publicIp !== '0.0.0.0' ? n.publicIp : n.fqdn}</span></>
+                                                : <span className="break-all">{`${n.scheme}://${n.fqdn}:${n.daemonPort}`}</span>}
+                                        </div>
                                     </div>
                                     {n.local && <span className="text-[10px] font-semibold uppercase tracking-wider rounded bg-accent/20 text-accent px-1.5 py-0.5 shrink-0">This machine</span>}
                                     {!n.acceptsNew && <span className="text-[10px] font-semibold uppercase tracking-wider rounded bg-warning/20 text-warning-inline px-1.5 py-0.5 shrink-0">No new servers</span>}
                                 </div>
                                 <UsageBar label="RAM (running)" used={n.usage.memoryRunning} limit={n.memory} />
                                 <UsageBar label="Storage" used={n.usage.disk} limit={n.disk} />
-                                <div className="text-xs text-muted-foreground">{n.usage.servers} server(s) · {n.ports.free} of {n.ports.total} ports free</div>
+                                <div className="text-xs text-muted-foreground">{n.usage.servers} server(s) · {n.autoPorts ? 'ports picked for each server' : `${n.ports.free} of ${n.ports.total} ports free`}</div>
                             </Card>
                         </Link>
                     ))}

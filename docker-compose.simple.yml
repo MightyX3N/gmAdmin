@@ -1,21 +1,15 @@
-# gmAdmin on its own: game servers run inside gmAdmin's container (no Wings, no Docker access).
-# Good for one Garry's Mod server. For several servers, other games or hosting, use docker-compose.yml.
+# The shortest compose file for gmAdmin: the same as docker-compose.yml without the comments.
 services:
   gmadmin:
     image: ghcr.io/mightyx3n/gmadmin:latest
-    build: .
     container_name: gmadmin
     restart: unless-stopped
-    ports:
-      - "40120:40120/tcp"   # gmAdmin web panel
-      - "27015:27015/udp"   # Garry's Mod
-      - "27015:27015/tcp"
+    network_mode: host
     volumes:
-      - ./data:/data        # gmAdmin settings, admins, database, logs
-      - ./server:/server    # game server files (several GB)
-    environment:
-      - TZ=Europe/Copenhagen
-      - PUID=1000           # user/group gmAdmin runs as, the volumes are given to them on start
-      - PGID=1000
-    # Gives the game server time to save and quit when the container stops
-    stop_grace_period: 30s
+      - ./data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/docker/containers/:/var/lib/docker/containers/
+      - /etc/pelican/:/etc/pelican/
+      - /var/lib/pelican/:/var/lib/pelican/
+      - /var/log/pelican/:/var/log/pelican/
+      - /tmp/pelican/:/tmp/pelican/

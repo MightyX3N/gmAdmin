@@ -2,53 +2,52 @@
 
 One gmAdmin runs as many game servers as you like, of any game, and switches between them with the server picker at the top of the menu. Each server keeps its own console, settings, players, bans, logs and schedules.
 
-There are two places a server can run:
+Every server runs on a **node**: a machine running [Wings](https://github.com/pelican/wings) (by the Pelican project, MIT). Every server is its own Docker container with its own RAM, storage and CPU limits, made from a Pterodactyl/Pelican egg. gmAdmin still runs it: the console, start/stop, restarts, players, files, addons and the in-game menu all work the same. Wings only hosts the container.
 
-- **Inside gmAdmin:** gmAdmin starts the game in its own container, like a single Garry's Mod server always worked. *Servers → Add server → Inside gmAdmin* sets one up with the normal setup.
-- **On a node:** a machine running [Wings](https://github.com/pelican/wings) (by the Pelican project, MIT). Every server is its own Docker container with its own RAM, storage and CPU limits, made from a Pterodactyl/Pelican egg. gmAdmin still runs it: the console, start/stop, restarts, players, files, addons and the in-game menu all work the same. Wings only hosts the container. *Servers → Add server → On a node*.
+Wings is built into the gmAdmin image, so the machine gmAdmin runs on is always the first node. More machines can be added as nodes.
 
 ```
-Browser ──► gmAdmin ──► Wings on each node ──► one container per game server
-               └─ also runs servers inside its own container
+Browser ──► gmAdmin (with Wings) ──► one container per game server
+               └──► Wings on other nodes ──► their game servers
 ```
 
-## Run gmAdmin with a node on the same machine
+## Start
 
-Most people run everything on one machine (Linux with Docker). The `docker-compose.yml` in the repository starts gmAdmin and Wings next to each other:
+On a Linux machine with Docker, the `docker-compose.yml` in the repository:
 
 ```sh
 docker compose up -d
 ```
 
-Open `http://<machine>:40120`, make the master account, then go to **Servers → Nodes → Use this machine**:
-- **RAM** and **storage** are filled in with what the machine has. Lower them if it also runs other things.
-- **Address for players** is where players join: your public IP or a domain. Home-network names like `server.local` are refused, players outside your home can't use them.
-- **Ports for game servers**: ports something else already uses are skipped. Open the rest in your firewall or router.
+Open `http://<machine>:40120` and make the master account. gmAdmin makes this machine its first node by itself as soon as Wings is up, with what the machine reports: its RAM, its storage and its public address. The setup screen shows them so you can change the address (to a domain, say), and asks what you want to run first (a recipe like OpenRP, any game from the library, or nothing yet) and whether other people will make servers here.
 
-gmAdmin writes Wings' config into the `wings` folder next to the compose file, so there's nothing to copy. On the very first start Wings restarts a few times until that config is there. Both use the machine's network (`network_mode: host`). Only the Wings container gets access to Docker.
+**Ports** are picked for each server: its game's usual port when it's free (25565 for Minecraft, 27015 for the rest), else the next free one. On this machine gmAdmin checks what is really in use; on other machines it knows its own servers, and if a server can't start because something else holds its port, it moves to the next free one and starts again. Each server's Node settings page shows its ports (open them in your firewall or router, TCP and UDP) and can change them. To keep servers to fixed ports instead, add them on the node's Ports tab.
 
-**Wings' folders must stay where they are.** `/var/lib/pelican`, `/var/log/pelican`, `/tmp/pelican` and `/etc/pelican` must be the same folders on the machine as inside Wings. Wings gives Docker these paths for each game server, so if an app manager points them somewhere else, installs fail with `bind source path does not exist`. gmAdmin notices when an install never starts and says so in the server's console.
+Wings runs inside the gmAdmin container as root (it needs Docker's socket); gmAdmin itself and the game servers run as `PUID`/`PGID`. gmAdmin writes Wings' config into `/data/wings`. Wings' log is `/var/log/pelican/wings.log` on the machine.
 
-For a single Garry's Mod server without Wings, `docker-compose.simple.yml` is enough.
+**Wings' folders must stay where they are.** `/var/lib/pelican`, `/var/log/pelican`, `/tmp/pelican` and `/etc/pelican` must be the same folders on the machine as inside the container. Wings gives Docker these paths for each game server, so if an app manager points them somewhere else, installs fail with `bind source path does not exist`. gmAdmin notices when an install never starts and says so in the server's console.
 
 | Variable | Default | |
 | --- | --- | --- |
-| `GMADMIN_LOCAL_NODE_DIR` | not set (`/wings` in `docker-compose.yml`) | Folder shared with Wings on the same machine. When set, gmAdmin writes Wings' config there and offers **Use this machine**. |
+| `GMADMIN_LOCAL_NODE_DIR` | `/data/wings` in the image | Where gmAdmin writes the config of the Wings built into it. |
 | `GMADMIN_LOCAL_NODE_ADDRESS` | `127.0.0.1` | How gmAdmin reaches that Wings. |
 | `GMADMIN_LOCAL_NODE_REMOTE` | `http://127.0.0.1:<panel port>` | How that Wings reaches gmAdmin. |
 | `GMADMIN_PUBLIC_URL` | `http://localhost:<panel port>` | How people and nodes on other machines reach gmAdmin. Can also be set on the Hosting page. |
+| `GMADMIN_EXTRA_CA_FILE` | not set | A PEM file with an extra certificate authority that installs trust (for networks that inspect HTTPS with their own certificate). |
 
 ## More machines
 
 1. **Nodes → Add node**: a name, the address gmAdmin reaches the machine on, how much RAM and storage servers may use there.
 2. The node's **Install Wings** tab shows two files. On the machine (Linux with Docker), save the first as `/etc/pelican/config.yml` and the second as `docker-compose.yml`, then `docker compose up -d`. The status turns green when gmAdmin reaches Wings.
-3. **Ports**: add the ports servers there may use, like `27015-27100`, and open them in the firewall.
+3. **Ports** (optional): leave them empty and gmAdmin picks free ones for each server, or add the ones servers there may use, like `27015-27100`. Open the servers' ports in the firewall.
 
 gmAdmin works with the files of servers on other machines through Wings: the file manager, CFG editor, addons, Workshop and mods/plugins all work there too. If gmAdmin's public address changes later, the node page says so: copy the new config to the node, since Wings only takes calls from the address it was set up with.
 
 ## Games
 
-**Servers → Add server → On a node** lists every game in the built-in library (Pelican's egg collections, MIT), popular ones first. Picking one that isn't added yet adds it. **Game library → Upload egg** adds any other Pterodactyl or Pelican egg (JSON or YAML).
+**Servers → Add server** lists the recipes, then every game in the built-in library (Pelican's egg collections, MIT), popular ones first. Picking one that isn't added yet adds it. **Game library → Upload egg** adds any other Pterodactyl or Pelican egg (JSON or YAML).
+
+**Recipes** are games set up a certain way, like **OpenRP** (Garry's Mod with the OpenRP gamemode and CS:S content). Picking one makes the server from its game with its settings, and runs its steps right after the game's install. See [recipe.md](recipe.md).
 
 Some games get more than a console:
 - **Garry's Mod** has the gmAdmin addon: the in-game admin menu, players, bans, warnings, Workshop and addons in the panel.
@@ -118,7 +117,7 @@ if (!crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers['x-gm
 
 So players can join servers without opening ports. Not built yet. The plan, from how ZeroOS does it ([PLAYITDocs](https://github.com/MightyX3N/PLAYITDocs)):
 - **One playit agent for gmAdmin**, linked to the host's account with playit's claim link, running the official agent container with the machine's network.
-- **One tunnel per node, covering its whole port range** (`port_count` > 1, TCP + UDP). That uses far fewer tunnels than one per server. A node's ports must then be one unbroken range, so "Use this machine" would look for a free range of that size instead of skipping single used ports.
+- **One tunnel per node, covering a range of ports** (`port_count` > 1, TCP + UDP). That uses far fewer tunnels than one per server. Servers on that node would then get their ports from inside the range.
 - The range is made once, when playit is turned on for a node. playit has no "change tunnel" call, so adding ports later means making the tunnel again, which changes its public address (gmAdmin would say so first).
 - playit doesn't say how much room an account has left. A create that doesn't fit fails and makes nothing; gmAdmin shows that and changes nothing. Because it happens when the node is set up, customers never run into it.
 - Nodes gmAdmin's machine can't reach directly (another network) get their own agent on the same account.

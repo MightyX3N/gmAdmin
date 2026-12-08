@@ -3,7 +3,7 @@ import { PassThrough, Writable } from 'node:stream';
 import { WebSocket } from 'ws';
 import consoleFactory from '@lib/console';
 import { makeWebsocketToken, nodeBaseUrl, wingsRequest, type NodeRow, type ServerRow } from './wings';
-import { hubUrlForNode } from './localNode';
+import { gmAdminUrlForNode } from './localNode';
 const console = consoleFactory('WingsProcess');
 
 const PERMISSIONS = [
@@ -38,6 +38,15 @@ export class WingsProcess extends EventEmitter {
     private pending: string[] = [];
     private authed = false;
     private reconnectTimer: NodeJS.Timeout | undefined;
+
+    /** Called when the node couldn't start it because something else uses one of its ports */
+    public onPortConflict?: (message: string) => void;
+    private portConflictSeen = false;
+    private checkPortConflict(text: string) {
+        if (this.portConflictSeen || !/port is already allocated|address already in use|bind for .* failed/i.test(text)) return;
+        this.portConflictSeen = true;
+        this.onPortConflict?.(text);
+    }
 
     /** true when gmAdmin attached to a server that was already running on the node */
     public get attachedToRunning() {
@@ -85,7 +94,7 @@ export class WingsProcess extends EventEmitter {
     private async connect() {
         const token = await makeWebsocketToken(this.node, this.server.uuid, 'gmadmin', PERMISSIONS);
         const ws = new WebSocket(`${nodeBaseUrl(this.node).replace(/^http/, 'ws')}/api/servers/${this.server.uuid}/ws`, {
-            headers: { Origin: hubUrlForNode(this.node) },
+            headers: { Origin: gmAdminUrlForNode(this.node) },
         });
         this.ws = ws;
         await new Promise<void>((resolve, reject) => {
@@ -117,9 +126,11 @@ export class WingsProcess extends EventEmitter {
                         break;
                     case 'daemon message':
                         this.stdout.write(`[node] ${String(arg ?? '')}\n`);
+                        this.checkPortConflict(String(arg ?? ''));
                         break;
                     case 'daemon error':
                         this.stderr.write(`[node] ${String(arg ?? '')}\n`);
+                        this.checkPortConflict(String(arg ?? ''));
                         break;
                     case 'status':
                         this.onStatus(String(arg));

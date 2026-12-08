@@ -34,8 +34,6 @@ export default () => {
     router.get('/legacy/serverLog', webAuthMw, routes.serverLog);
     // FIXME:NEXT:UPDATE rename route handler
     router.get('/legacy/allowlist', webAuthMw, routes.whitelist_page);
-    router.get('/legacy/setup', webAuthMw, routes.setup_get);
-    router.get('/legacy/deployer', webAuthMw, routes.deployer_stepper);
 
     //Authentication
     router.get('/auth/self', apiAuthMw, routes.auth_self);
@@ -57,9 +55,6 @@ export default () => {
     router.post('/adminManager/:action', apiAuthMw, routes.adminManager_actions);
 
     //Settings
-    router.post('/setup/:action', apiAuthMw, routes.setup_post);
-    router.get('/deployer/status', apiAuthMw, routes.deployer_status);
-    router.post('/deployer/recipe/:action', apiAuthMw, routes.deployer_actions);
     router.get('/settings/configs', apiAuthMw, routes.settings_getConfigs);
     router.post('/settings/configs/:card', apiAuthMw, routes.settings_saveConfigs);
     router.get('/settings/banTemplates', apiAuthMw, routes.settings_getBanTemplates);
@@ -120,6 +115,9 @@ export default () => {
     router.get('/gmadmin/servers', apiAuthMw, routes.gmadmin_serversList);
     router.post('/gmadmin/servers/add', apiAuthMw, routes.gmadmin_serversAdd);
     router.post('/gmadmin/servers/:id/remove', apiAuthMw, routes.gmadmin_serversRemove);
+    router.get('/gmadmin/welcome', apiAuthMw, routes.gmadmin_welcomeGet);
+    router.get('/gmadmin/recipes', apiAuthMw, routes.gmadmin_recipesList);
+    router.post('/gmadmin/welcome', apiAuthMw, routes.gmadmin_welcomeDone);
     router.get('/gmadmin/node-server', apiAuthMw, routes.gmadmin_nodeServerGet);
     router.get('/gmadmin/admins', apiAuthMw, routes.gmadmin_adminsList);
     router.get('/gmadmin/content', apiAuthMw, routes.gmadmin_contentInfo);
@@ -146,7 +144,6 @@ export default () => {
     router.get('/plugins/:id/api/(.*)', apiAuthMw, routes.gmadmin_pluginApi);
     router.post('/plugins/:id/api/(.*)', apiAuthMw, routes.gmadmin_pluginApi);
     router.get('/plugins/:id/page/(.*)', webAuthMw, routes.gmadmin_pluginPage);
-    router.get('/legacy/recipes/index.json', webAuthMw, routes.gmadmin_recipesIndex);
     router.get('/gmadmin/files/list', apiAuthMw, routes.gmadmin_filesList);
     router.get('/gmadmin/files/read', apiAuthMw, routes.gmadmin_filesRead);
     router.get('/gmadmin/files/download', webAuthMw, routes.gmadmin_filesDownload);

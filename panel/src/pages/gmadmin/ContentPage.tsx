@@ -60,7 +60,7 @@ export default function ContentPage({ kind }: { kind: 'plugins' | 'mods' }) {
     if (info.isLoading) return <div className="p-8 flex justify-center"><Loader2Icon className="animate-spin" /></div>;
     const Icon = kind === 'plugins' ? PlugIcon : PackageIcon;
     if (!k) {
-        return <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0">
+        return <div className="w-full px-2 md:px-0">
             <PageTitle title={kind === 'plugins' ? 'Plugins' : 'Mods'} icon={<Icon />} />
             <Empty icon={<Icon />} title="Not for this server">This server's game doesn't take {kind} from Modrinth.</Empty>
         </div>;
@@ -69,7 +69,7 @@ export default function ContentPage({ kind }: { kind: 'plugins' | 'mods' }) {
     const installedIds = new Set(installed.map((i) => i.projectId).filter(Boolean));
 
     return (
-        <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0 space-y-4 mb-10" data-testid="content-page">
+        <div className="w-full px-2 md:px-0 space-y-4 mb-10" data-testid="content-page">
             <PageTitle title={k.label} icon={<Icon />} />
             <Card className="p-4 grid gap-2">
                 <div className="font-medium">Installed ({installed.length})</div>

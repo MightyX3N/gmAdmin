@@ -3,7 +3,10 @@ import consoleFactory from '@lib/console';
 import { serverContext } from '@lib/serverContext';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { hostedOf } from '@modules/Hosting/hostedServers';
-import { gameMinimums, getServer, reinstallServer, serverPublic, updateServer, UserError } from '@modules/Hosting/servers';
+import { gameMinimums, getNode, getServer, reinstallServer, serverPublic, setServerPorts, updateServer, UserError } from '@modules/Hosting/servers';
+import { all } from '@modules/Hosting/db';
+import { portFree } from '@lib/host/portFree';
+import { syncGmPort } from '@modules/Hosting/hostedServers';
 import { hostingEnabled, hostingUserFor, poolPublic } from '@modules/Hosting/accounts';
 import { getGame } from '@modules/Hosting/games';
 import { measuredUsage } from '@modules/Hosting/usage';
@@ -57,7 +60,22 @@ export const nodeServerUpdate = async (ctx: AuthedCtx) => {
     if (!manager) return ctx.send({ error: 'Only admins with all permissions or the server\'s owner can change this.' });
     const b = (ctx.request.body ?? {}) as any;
     try {
-        await updateServer(hosted, {
+        //other ports (a list like "27015, 27016"): checked free, and gmAdmin's own settings follow
+        if (b.ports !== undefined) {
+            const ports = String(b.ports).split(/[\s,]+/).filter(Boolean).map(Number);
+            const current = all<{ port: number }>('SELECT port FROM allocations WHERE server_id = ? ORDER BY id', hosted.id).map((a) => a.port);
+            if (!ports.length) throw new UserError('Give the server at least one port.');
+            if (ports.join(',') !== current.join(',')) {
+                const node = getNode(hosted.node_id)!;
+                for (const port of ports) {
+                    if (current.includes(port)) continue;
+                    if (node.local && !await portFree(port)) throw new UserError(`Port ${port} is used by something else on this machine.`);
+                }
+                setServerPorts(hosted, ports);
+                syncGmPort(hosted.gm_server_id, ports[0]);
+            }
+        }
+        await updateServer(getServer(hosted.id)!, {
             name: b.name,
             memory: b.memory,
             disk: b.disk,

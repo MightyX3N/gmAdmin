@@ -1,15 +1,14 @@
 #!/bin/sh
 # gmAdmin container entrypoint.
 # Starts as root, makes sure the volumes belong to the user gmAdmin runs as (PUID/PGID, default 1000),
-# then runs gmAdmin as that user. Bind-mounted folders created by Docker or other tools are owned by root,
-# which gmAdmin can't write to otherwise.
+# starts Wings (which runs the game servers through Docker), then runs gmAdmin as that user.
 set -e
 
 PUID="${PUID:-1000}"
 PGID="${PGID:-1000}"
 
 if [ "$(id -u)" = "0" ]; then
-    for dir in /data /server /opt/steamcmd /home/node; do
+    for dir in /data /opt/steamcmd /home/node; do
         mkdir -p "$dir"
         if [ "$(stat -c '%u:%g' "$dir")" != "$PUID:$PGID" ]; then
             echo "[gmadmin-entrypoint] Giving $dir to $PUID:$PGID"
@@ -24,13 +23,32 @@ if [ "$(id -u)" = "0" ]; then
     fi
     # Files of game servers on this machine: Wings makes this folder for root only, so gmAdmin (another user)
     # couldn't get into it to reach each server's folder (those belong to gmAdmin's user)
-    if [ -d /var/lib/pelican/volumes ]; then chmod 711 /var/lib/pelican/volumes; fi
+    mkdir -p /var/lib/pelican/volumes && chmod 711 /var/lib/pelican/volumes
+    # Wings: runs as root (it needs Docker), game servers run as PUID/PGID so gmAdmin can work with their files.
+    # gmAdmin writes its config on the first start; Wings starts as soon as it's there, and again if it stops.
+    # Wings runs them as the user named in its config (gmAdmin writes "gmadmin"): made here with PUID/PGID.
+    WINGS_USERNAME="${WINGS_USERNAME:-gmadmin}"
+    export WINGS_USERNAME
+    if ! id "$WINGS_USERNAME" >/dev/null 2>&1; then
+        getent group "$PGID" >/dev/null 2>&1 || groupadd -g "$PGID" "$WINGS_USERNAME"
+        useradd -o -M -N -u "$PUID" -g "$PGID" -d /home/node -s /usr/sbin/nologin "$WINGS_USERNAME"
+    fi
+    if [ -n "$GMADMIN_LOCAL_NODE_DIR" ] && [ -x /usr/bin/wings ]; then
+        (
+            while true; do
+                if [ -f "$GMADMIN_LOCAL_NODE_DIR/config.yml" ] && [ -S /var/run/docker.sock ]; then
+                    /usr/bin/wings --config "$GMADMIN_LOCAL_NODE_DIR/config.yml" >/dev/null 2>&1 || true
+                fi
+                sleep 3
+            done
+        ) &
+    fi
     export HOME=/home/node
     exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups "$@"
 fi
 
 # Already running as a normal user (eg. `user:` set in compose)
-for dir in /data /server; do
+for dir in /data; do
     if [ ! -w "$dir" ]; then
         echo "[gmadmin-entrypoint] $dir is not writable by uid $(id -u). Run the container as root (the default) so it can fix this, or chown the folder to $(id -u)." >&2
         exit 1

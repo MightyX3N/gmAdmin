@@ -1,12 +1,13 @@
+import { movePortsAfterConflict } from './hostedServers';
 import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import { serverContext } from '@lib/serverContext';
 import type { GameAdapter, SpawnContext } from '@modules/GameAdapters/types';
 import { one, run } from './db';
-import { hubConfig } from './config';
+import { hostingConfig } from './config';
 import { checkCanStart, getNode } from './servers';
-import { WINGS_VOLUMES, type NodeRow, type ServerRow } from './wings';
+import { WINGS_VOLUMES, wingsRequest, type NodeRow, type ServerRow } from './wings';
 import { WingsProcess } from './wingsProcess';
 import { localConfigDir } from './localNode';
 import { markEggBooted } from '@modules/GameAdapters/egg';
@@ -17,14 +18,14 @@ export const currentHostedServer = () => {
     return id ? one<ServerRow>('SELECT * FROM servers WHERE gm_server_id = ?', id) : undefined;
 };
 
-/** Where a hosted server's files are, as gmAdmin sees them (on the hub's own machine: the same folder Wings uses) */
+/** Where a hosted server's files are, as gmAdmin sees them (on gmAdmin's own machine: the same folder Wings uses) */
 export const hostedFilesPath = (server: ServerRow) => path.join(WINGS_VOLUMES, server.uuid);
 /** The same folder inside the game's container */
 export const CONTAINER_ROOT = '/home/container';
 
 /**
  * The address the game uses to reach gmAdmin from inside its container:
- * on the hub's own machine, Docker's network gateway (what Wings reports in its config), else gmAdmin's public address
+ * on gmAdmin's own machine, Docker's network gateway (what Wings reports in its config), else gmAdmin's public address
  */
 const gmAdminEndpointFor = (node: NodeRow) => {
     if (node.local) {
@@ -34,9 +35,9 @@ const gmAdminEndpointFor = (node: NodeRow) => {
             const cfg: any = dir ? yaml.load(fs.readFileSync(path.join(dir, 'config.yml'), 'utf8')) : null;
             gateway = cfg?.docker?.network?.interface;
         } catch { }
-        if (gateway) return `${gateway}:${hubConfig.port}`;
+        if (gateway) return `${gateway}:${hostingConfig.port}`;
     }
-    const url = new URL(hubConfig.publicUrl());
+    const url = new URL(hostingConfig.publicUrl());
     return `${url.hostname}:${url.port || (url.protocol === 'https:' ? 443 : 80)}`;
 };
 
@@ -49,6 +50,19 @@ export const adjustSpawnContext = (ctx: SpawnContext) => {
     const node = hosted ? getNode(hosted.node_id) : undefined;
     if (node) ctx.gmAdminEndpoint = gmAdminEndpointFor(node);
     return ctx;
+};
+
+const waitForWings = async (node: NodeRow, maxMs: number) => {
+    const until = Date.now() + maxMs;
+    while (true) {
+        try {
+            await wingsRequest(node, 'GET', '/api/system', undefined, 3000);
+            return;
+        } catch (error) {
+            if (Date.now() > until) return;
+            await new Promise((r) => setTimeout(r, 2000));
+        }
+    }
 };
 
 /**
@@ -76,7 +90,20 @@ export const startOnNode = async (adapter: GameAdapter, ctx: SpawnContext) => {
     }
     run(`UPDATE servers SET startup_override = ?, state = 'starting' WHERE id = ?`, override, hosted.id);
     try {
+        //the Wings built into gmAdmin starts together with it: give it a moment when gmAdmin itself just started
+        if (node.local) await waitForWings(node, 60_000);
         const proc = await WingsProcess.start(node, { ...hosted, startup_override: override });
+        //something that isn't a gmAdmin server uses its port: on a node with automatic ports it moves to free ones
+        //(gmAdmin starts it again by itself after the failed start, now on those)
+        const gmServer = serverContext.current();
+        proc.onPortConflict = () => {
+            if (!gmServer) return;
+            serverContext.run(gmServer, () => {
+                movePortsAfterConflict(hosted.id).catch((error) => {
+                    console.warn(`Could not move ${hosted.name} to other ports: ${(error as Error).message}`);
+                });
+            });
+        };
         //it was already running (gmAdmin restarted): it is past its start, whatever the game prints to say so
         if (proc.attachedToRunning) markEggBooted();
         return proc;

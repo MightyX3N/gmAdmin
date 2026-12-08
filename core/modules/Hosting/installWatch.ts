@@ -3,10 +3,10 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { WebSocket } from 'ws';
 import { all, run } from './db';
-import { hubConfig } from './config';
+import { hostingConfig } from './config';
 import { getNode, getServer, serverPublic } from './servers';
 import { makeWebsocketToken, nodeBaseUrl, wingsRequest, type ServerRow } from './wings';
-import { hubUrlForNode } from './localNode';
+import { gmAdminUrlForNode } from './localNode';
 import { logActivity } from './activity';
 import { emitEvent } from './webhooks';
 import { serverContext } from '@lib/serverContext';
@@ -16,10 +16,10 @@ import ConsoleLineEnum from '@modules/Logger/FXServerLogger/ConsoleLineEnum';
  * Watches installs on the nodes, also when nobody has the server's page open:
  * - keeps the install output, so the console still shows it after leaving the page or reloading
  * - notices when Wings can't even start the install (it then only writes the error to its own log
- *   and never tells the hub), and marks the install as failed with an explanation
+ *   and never tells gmAdmin), and marks the install as failed with an explanation
  */
-export const hubConsole = new EventEmitter();
-hubConsole.setMaxListeners(0);
+export const panelConsole = new EventEmitter();
+panelConsole.setMaxListeners(0);
 
 /** The gmAdmin server a hosted server is */
 const gmInstanceOf = (serverId: number) => {
@@ -27,7 +27,7 @@ const gmInstanceOf = (serverId: number) => {
     return row?.gm_server_id ? serverContext.get(row.gm_server_id) : undefined;
 };
 /** Shows a line in the server's own Live Console (and its log) in gmAdmin */
-const toConsole = (serverId: number, line: string, kind: 'out' | 'info' = 'out') => {
+export const toConsole = (serverId: number, line: string, kind: 'out' | 'info' = 'out') => {
     const inst = gmInstanceOf(serverId);
     if (!inst || inst.state !== 'running') return;
     try {
@@ -53,7 +53,7 @@ const AFTER_PULL_MS = 60_000;
 /** Before the script starts, Wings is pulling images and prints progress all the time */
 const SILENCE_MS = 3 * 60_000;
 
-const logDir = () => path.join(hubConfig.dataDir, 'install-logs');
+const logDir = () => path.join(hostingConfig.dataDir, 'install-logs');
 const logFile = (serverId: number) => path.join(logDir(), `${serverId}.log`);
 
 /** The kept install output of a server (oldest first) */
@@ -88,11 +88,11 @@ const keep = (serverId: number, line: string) => {
 //docker pull progress: shown live, but not worth keeping
 const isPullProgress = (line: string) => /^[0-9a-f]{12} (Downloading|Extracting|Waiting|Verifying Checksum|Pulling fs layer)/.test(line);
 
-/** A line from the hub itself, shown in open consoles and kept with the install output */
+/** A line from gmAdmin itself, shown in open consoles and kept with the install output */
 const hubLine = (serverId: number, text: string, error = false) => {
     keep(serverId, `\x1b[${error ? 31 : 36}m[gmAdmin] ${text}\x1b[0m`);
     toConsole(serverId, `${error ? 'Install failed: ' : ''}${text}`, 'info');
-    hubConsole.emit('line', serverId, { event: error ? 'hub error' : 'hub message', text });
+    panelConsole.emit('line', serverId, { event: error ? 'gmadmin error' : 'gmadmin message', text });
 };
 
 export const clearInstallLog = (serverId: number) => {
@@ -106,14 +106,14 @@ const failInstall = (server: ServerRow, reason: string, overrideSuccess = false)
     if (!now || !(now.status === 'installing' || (overrideSuccess && now.status === null))) return;
     run(`UPDATE servers SET status = 'install_failed' WHERE id = ?`, server.id);
     hubLine(server.id, reason, true);
-    hubConsole.emit('status', server.id);
+    panelConsole.emit('status', server.id);
     refreshStatus(server.id);
     logActivity({ serverId: server.id, event: 'server:install_failed' });
     emitEvent('server.install_failed', serverPublic(server.id));
 };
 
 const CREATE_FAILED = 'The node could not create this server\'s container, so the install never started. '
-    + 'Wings only writes the reason into its own log (on the node: docker compose logs wings). '
+    + 'Wings only writes the reason into its own log (on the node: /var/log/pelican/wings.log). '
     + 'A common cause: Wings\' folders (/var/lib/pelican, /tmp/pelican, /etc/pelican) are not at the same place '
     + 'on the machine as inside Wings, for example when an app manager moved them to another folder. '
     + 'Wings asks Docker for the game server\'s folders by those paths, so they must be the real ones.';
@@ -174,9 +174,9 @@ export const watchInstall = (serverId: number, opts: { fresh?: boolean, startAft
         const current = getServer(serverId);
         if (!current || current.status !== 'installing') return stop();
         try {
-            const token = await makeWebsocketToken(node, server.uuid, 'gmadmin-hub', ['websocket.connect', 'admin.websocket.errors', 'admin.websocket.install']);
+            const token = await makeWebsocketToken(node, server.uuid, 'gmadmin', ['websocket.connect', 'admin.websocket.errors', 'admin.websocket.install']);
             ws = new WebSocket(`${nodeBaseUrl(node).replace(/^http/, 'ws')}/api/servers/${server.uuid}/ws`, {
-                headers: { Origin: hubUrlForNode(node) },
+                headers: { Origin: gmAdminUrlForNode(node) },
             });
             ws.on('open', () => ws!.send(JSON.stringify({ event: 'auth', args: [token] })));
             ws.on('message', async (data) => {
@@ -186,7 +186,7 @@ export const watchInstall = (serverId: number, opts: { fresh?: boolean, startAft
                 switch (msg.event) {
                     case 'token expiring':
                     case 'token expired': {
-                        const t = await makeWebsocketToken(node, server.uuid, 'gmadmin-hub', ['websocket.connect', 'admin.websocket.errors', 'admin.websocket.install']);
+                        const t = await makeWebsocketToken(node, server.uuid, 'gmadmin', ['websocket.connect', 'admin.websocket.errors', 'admin.websocket.install']);
                         ws?.send(JSON.stringify({ event: 'auth', args: [t] }));
                         break;
                     }
@@ -273,7 +273,7 @@ export const watchInstall = (serverId: number, opts: { fresh?: boolean, startAft
     void connect();
 };
 
-/** After a restart of the hub: keep following installs that were running */
+/** After a restart of gmAdmin: keep following installs that were running */
 export const resumeInstallWatches = () => {
     for (const s of all<{ id: number }>(`SELECT id FROM servers WHERE status = 'installing'`)) watchInstall(s.id);
 };

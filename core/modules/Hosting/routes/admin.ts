@@ -12,12 +12,12 @@ import { createUser, deleteUser, getUser, listUsers, updateUser, userPublic } fr
 import { WEBHOOK_EVENTS, deliver } from '../webhooks';
 import { buildNodeConfig, nodeBaseUrl, wingsRequest, type NodeRow } from '../wings';
 import { gamePublic, handle } from './client';
-import { hubConfig } from '../config';
+import { hostingConfig } from '../config';
 import { checkPlayerAddress, createLocalNode, localNodeState, nodeMachine } from '../localNode';
 
 /**
  * Host admin API. The same routes are served twice:
- * /api/admin for the hub page (session) and /api/application for billing systems (application API key).
+ * /api/admin for gmAdmin page (session) and /api/application for billing systems (application API key).
  */
 const actorOf = (ctx: Koa.Context) => {
     const auth = ctx.state.auth as AuthState;
@@ -42,8 +42,9 @@ const nodePublic = (n: NodeRow) => {
         disk: n.disk,
         acceptsNew: !!n.accepts_new,
         local: !!n.local,
+        autoPorts: !!n.auto_ports,
         //gmAdmin's address changed since this node's config was made: Wings still calls the old one
-        configOutdated: !n.local && !!n.config_remote && n.config_remote !== hubConfig.publicUrl(),
+        configOutdated: !n.local && !!n.config_remote && n.config_remote !== hostingConfig.publicUrl(),
         configRemote: n.config_remote ?? null,
         usage: { memoryRunning: usage.memory, disk: usage.disk, servers: usage.servers },
         ports: { total: ports.total ?? 0, free: ports.free ?? 0 },
@@ -66,7 +67,7 @@ const parsePorts = (input: unknown) => {
 };
 
 const nodeInput = (b: any, existing?: NodeRow) => {
-    //the hub set up Wings on its own machine: how it reaches it is not up to the form
+    //gmAdmin set up Wings on its own machine: how it reaches it is not up to the form
     if (existing?.local) b = { ...b, fqdn: existing.fqdn, scheme: existing.scheme, daemonPort: existing.daemon_port, sftpPort: existing.sftp_port };
     const name = String(b.name ?? existing?.name ?? '').trim();
     if (!name) throw new UserError('Give the node a name.');
@@ -141,8 +142,9 @@ export const addRoutes = (r: Router) => {
     r.get('/nodes', handle(() => all<NodeRow>('SELECT * FROM nodes ORDER BY name COLLATE NOCASE').map(nodePublic)));
     r.post('/nodes', handle((ctx) => {
         const n = nodeInput(body(ctx));
+        //until ports are added, servers there get free ports picked for them
         const res = run(`INSERT INTO nodes (uuid, name, fqdn, scheme, daemon_port, sftp_port, public_ip, token_id, token,
-            memory, disk, accepts_new, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            memory, disk, accepts_new, created_at, auto_ports) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
         crypto.randomUUID(), n.name, n.fqdn, n.scheme, n.daemonPort, n.sftpPort, n.publicIp,
         randomToken(12).replace(/[^A-Za-z0-9]/g, '').slice(0, 16), randomToken(48), n.memory, n.disk, n.acceptsNew ? 1 : 0, Date.now());
         return nodePublic(one<NodeRow>('SELECT * FROM nodes WHERE id = ?', Number(res.lastInsertRowid))!);
@@ -163,7 +165,7 @@ export const addRoutes = (r: Router) => {
     r.get('/nodes/:id/config', handle((ctx) => {
         const n = getNodeOr404(ctx);
         //remember which address this node's Wings will call and accept the console from
-        const remoteUrl = hubConfig.publicUrl();
+        const remoteUrl = hostingConfig.publicUrl();
         run('UPDATE nodes SET config_remote = ? WHERE id = ?', remoteUrl, n.id);
         return { yaml: buildNodeConfig(n, remoteUrl) };
     }));
@@ -204,6 +206,8 @@ export const addRoutes = (r: Router) => {
                 const res = run('INSERT OR IGNORE INTO allocations (node_id, ip, port) VALUES (?, ?, ?)', n.id, ip, port);
                 added += Number(res.changes);
             }
+            //a port list: servers there only get ports from it
+            run('UPDATE nodes SET auto_ports = 0 WHERE id = ?', n.id);
         });
         return { added };
     }));
@@ -213,6 +217,10 @@ export const addRoutes = (r: Router) => {
         if (!a) throw new UserError('Port not found.');
         if (a.server_id) throw new UserError('A server is using that port.');
         run('DELETE FROM allocations WHERE id = ?', a.id);
+        //no free ports listed anymore: back to picking them automatically
+        if (!one<any>('SELECT COUNT(*) AS n FROM allocations WHERE node_id = ? AND server_id IS NULL', n.id).n) {
+            run('UPDATE nodes SET auto_ports = 1 WHERE id = ?', n.id);
+        }
         return { success: true };
     }));
 
@@ -220,12 +228,12 @@ export const addRoutes = (r: Router) => {
     r.get('/games', handle(() => listGames().map((g) => gamePublic(g, true))));
     r.get('/games/library', handle(() => {
         const installed = new Set(all<{ uuid: string }>('SELECT uuid FROM games').map((g) => g.uuid));
-        return getLibrary(hubConfig.eggsDir).map((e) => ({ ...e, installed: installed.has(e.uuid) }));
+        return getLibrary(hostingConfig.eggsDir).map((e) => ({ ...e, installed: installed.has(e.uuid) }));
     }));
     r.post('/games/library/import', handle((ctx) => {
         const files = body(ctx).files;
         if (!Array.isArray(files) || !files.length) throw new UserError('Pick at least one game.');
-        const ids = tx(() => files.map((f: string) => importFromLibrary(hubConfig.eggsDir, String(f))));
+        const ids = tx(() => files.map((f: string) => importFromLibrary(hostingConfig.eggsDir, String(f))));
         return { imported: ids.length };
     }));
     r.post('/games/import', handle((ctx) => {
@@ -387,7 +395,7 @@ export const addRoutes = (r: Router) => {
 
     r.get('/settings', handle(() => ({
         hostingEnabled: getSetting('hosting_enabled', '0') === '1',
-        publicUrl: hubConfig.publicUrl(),
+        publicUrl: hostingConfig.publicUrl(),
         allowSignup: getSetting('allow_signup', '0') === '1',
         defaultLimits: JSON.parse(getSetting('default_limits', '{}')),
     })));

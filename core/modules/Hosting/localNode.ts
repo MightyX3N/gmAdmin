@@ -6,28 +6,30 @@ import dgram from 'node:dgram';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import { getSetting, one, run, setSetting, tx } from './db';
+import consoleFactory from '@lib/console';
+const console = consoleFactory('Hosting');
 import { randomToken } from './auth';
-import { hubConfig } from './config';
+import { hostingConfig } from './config';
 import { UserError } from './servers';
 import { buildNodeConfig, wingsRequest, type NodeRow } from './wings';
 
 /**
- * "Use this machine as a node": with the all-in-one compose file, Wings runs next to the hub on the same machine.
- * The hub gives that Wings its identity and writes its config.yml into a folder both containers share,
- * so nothing has to be copied by hand. Wings connects right away; the admin then decides to use it as a node.
+ * This machine as a node: the gmAdmin image has Wings in it, started by the container's entrypoint.
+ * gmAdmin gives that Wings its identity and writes its config.yml (GMADMIN_LOCAL_NODE_DIR), Wings connects,
+ * and gmAdmin adds this machine as its first node by itself.
  */
 const env = process.env;
-/** Folder shared with Wings (its /etc/pelican). Local nodes are only offered when this is set. */
-const configDirEnv = env.GMADMIN_LOCAL_NODE_DIR || env.HUB_LOCAL_NODE_DIR;
+/** Where gmAdmin writes the config of the Wings on this machine */
+const configDirEnv = env.GMADMIN_LOCAL_NODE_DIR;
 const configDir = configDirEnv ? path.resolve(configDirEnv) : null;
-/** How the hub reaches that Wings, and how Wings reaches the hub (both use the machine's network) */
-const wingsAddress = env.GMADMIN_LOCAL_NODE_ADDRESS || env.HUB_LOCAL_NODE_ADDRESS || '127.0.0.1';
-export const hubAddressForWings = () => (env.GMADMIN_LOCAL_NODE_REMOTE || env.HUB_LOCAL_NODE_REMOTE || `http://127.0.0.1:${hubConfig.port}`).replace(/\/+$/, '');
+/** How gmAdmin reaches that Wings, and how Wings reaches gmAdmin (both use the machine's network) */
+const wingsAddress = env.GMADMIN_LOCAL_NODE_ADDRESS || '127.0.0.1';
+export const gmAdminAddressForWings = () => (env.GMADMIN_LOCAL_NODE_REMOTE || `http://127.0.0.1:${hostingConfig.port}`).replace(/\/+$/, '');
 
-/** The hub address a node's Wings was given (Wings only accepts the console from that origin) */
-export const hubUrlForNode = (node: NodeRow) => node.local
-    ? hubAddressForWings()
-    : (node.config_remote || hubConfig.publicUrl());
+/** gmAdmin address a node's Wings was given (Wings only accepts the console from that origin) */
+export const gmAdminUrlForNode = (node: NodeRow) => node.local
+    ? gmAdminAddressForWings()
+    : (node.config_remote || hostingConfig.publicUrl());
 
 type Identity = { uuid: string, token_id: string, token: string, daemonPort: number, sftpPort: number };
 
@@ -78,9 +80,13 @@ const writeConfig = (id: Identity) => {
     fs.mkdirSync(configDir, { recursive: true });
     const file = path.join(configDir, 'config.yml');
     const node = { ...pendingLocalNode()!, daemon_port: id.daemonPort, sftp_port: id.sftpPort };
-    let doc: any = yaml.load(buildNodeConfig(node, hubAddressForWings(), wingsAddress));
+    let doc: any = yaml.load(buildNodeConfig(node, gmAdminAddressForWings(), wingsAddress));
+    //game servers run as this user, made by the container's entrypoint with gmAdmin's uid/gid (PUID/PGID),
+    //so gmAdmin can work with their files
+    const username = env.WINGS_USERNAME || 'gmadmin';
+    doc.system.username = username;
     if (fs.existsSync(file)) {
-        //keep what Wings (or the host) added, and only set what the hub decides
+        //keep what Wings (or the host) added, and only set what gmAdmin decides
         try {
             const existing: any = yaml.load(fs.readFileSync(file, 'utf8'));
             if (existing && typeof existing === 'object') {
@@ -91,7 +97,11 @@ const writeConfig = (id: Identity) => {
                     token: doc.token,
                     remote: doc.remote,
                     api: { ...(existing.api ?? {}), host: doc.api.host, port: doc.api.port },
-                    system: { ...(existing.system ?? {}), sftp: { ...(existing.system?.sftp ?? {}), bind_port: doc.system.sftp.bind_port } },
+                    system: {
+                        ...(existing.system ?? {}),
+                        username,
+                        sftp: { ...(existing.system?.sftp ?? {}), bind_port: doc.system.sftp.bind_port },
+                    },
                 };
             }
         } catch (error) {
@@ -104,7 +114,7 @@ const writeConfig = (id: Identity) => {
 };
 
 /**
- * On start: give the Wings next to the hub its identity and config (once), and refresh the config after that
+ * On start: give the Wings built into gmAdmin its identity and config (once), and refresh the config after that
  */
 export const initLocalNode = async () => {
     if (!configDir) return;
@@ -112,8 +122,8 @@ export const initLocalNode = async () => {
         let id = getIdentity();
         if (!id) {
             //Wings isn't running yet (it waits for this config), so free ports now are free for Wings
-            const daemonPort = await firstFreePort(8080, [hubConfig.port]);
-            const sftpPort = await firstFreePort(2022, [hubConfig.port, daemonPort]);
+            const daemonPort = await firstFreePort(8080, [hostingConfig.port]);
+            const sftpPort = await firstFreePort(2022, [hostingConfig.port, daemonPort]);
             id = {
                 uuid: crypto.randomUUID(),
                 token_id: randomToken(12).replace(/[^A-Za-z0-9]/g, '').slice(0, 16),
@@ -165,7 +175,7 @@ const lookupPublicIp = async () => {
     return null;
 };
 
-/** This machine's address on the home network (the hub uses the machine's network), without Docker's bridges */
+/** This machine's address on the home network (gmAdmin uses the machine's network), without Docker's bridges */
 const lanIp = () => {
     for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
         if (/^(docker|br-|veth|virbr|cni|flannel|cali|lo)/.test(name)) continue;
@@ -187,7 +197,7 @@ const machineTotals = async () => {
     const pending = pendingLocalNode();
     let memoryBytes = os.totalmem();
     let diskBytes = 0;
-    let reportedBy: 'wings' | 'hub' = 'hub';
+    let reportedBy: 'wings' | 'machine' = 'machine';
     if (pending) {
         try {
             const u = await wingsRequest<any>(pending, 'GET', '/api/system/utilization', undefined, 4000);
@@ -223,10 +233,12 @@ export const localNodeState = async (requestHost: string) => {
         available: true as const,
         nodeId: node?.id ?? null,
         online,
+        //Wings starts game containers through Docker: without its socket nothing can run
+        dockerSocket: fs.existsSync(process.env.GMADMIN_DOCKER_SOCKET ?? '/var/run/docker.sock'),
         defaults: node ? null : {
             name: os.hostname() || 'This machine',
             ...(await guessPublicIp(requestHost)),
-            ports: '27015-27030',
+            ports: '',
             ...(await machineTotals()),
         },
     };
@@ -234,7 +246,7 @@ export const localNodeState = async (requestHost: string) => {
 
 //MARK: Add
 export const createLocalNode = async (b: any, parsePorts: (input: unknown) => number[]) => {
-    if (!configDir) throw new UserError('gmAdmin was not started with Wings next to it (see the docker-compose.yml in the gmAdmin docs).');
+    if (!configDir) throw new UserError('GMADMIN_LOCAL_NODE_DIR is not set, so gmAdmin can\'t set up the Wings on this machine.');
     if (getLocalNodeRow()) throw new UserError('This machine is already a node.');
     const id = getIdentity();
     if (!id) throw new UserError('The local Wings config is not ready yet. Restart gmAdmin and try again.');
@@ -252,13 +264,15 @@ export const createLocalNode = async (b: any, parsePorts: (input: unknown) => nu
     const inUse: number[] = [];
     const usable: number[] = [];
     for (const port of ports) {
-        if ([id.daemonPort, id.sftpPort, hubConfig.port].includes(port) || !(await portFree(port))) inUse.push(port);
+        if ([id.daemonPort, id.sftpPort, hostingConfig.port].includes(port) || !(await portFree(port))) inUse.push(port);
         else usable.push(port);
     }
     const nodeId = tx(() => {
         const res = run(`INSERT INTO nodes (uuid, name, fqdn, scheme, daemon_port, sftp_port, public_ip, token_id, token,
-            memory, disk, accepts_new, created_at, local) VALUES (?, ?, ?, 'http', ?, ?, ?, ?, ?, ?, ?, 1, ?, 1)`,
-        id.uuid, name, wingsAddress, id.daemonPort, id.sftpPort, publicIp, id.token_id, id.token, memory, disk, Date.now());
+            memory, disk, accepts_new, created_at, local, auto_ports) VALUES (?, ?, ?, 'http', ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, ?)`,
+        id.uuid, name, wingsAddress, id.daemonPort, id.sftpPort, publicIp, id.token_id, id.token, memory, disk, Date.now(),
+        //no ports given: each server gets free ones picked for it
+        ports.length ? 0 : 1);
         const nid = Number(res.lastInsertRowid);
         for (const port of usable) run('INSERT OR IGNORE INTO allocations (node_id, ip, port) VALUES (?, ?, ?)', nid, '0.0.0.0', port);
         return nid;
@@ -274,4 +288,36 @@ export const nodeMachine = async (node: NodeRow) => {
         memoryTotal: Math.floor((u?.memory_total ?? 0) / 1024 ** 2),
         diskTotal: Math.floor((data?.total_space ?? u?.disk_total ?? 0) / 1024 ** 2),
     };
+};
+
+/**
+ * Wings runs inside the gmAdmin container: this machine becomes the first node by itself as soon as
+ * Wings answers, with what the machine reports (RAM, storage, its public address) and automatic ports.
+ * The setup screen shows it so the address can be changed. Done once: a node removed later isn't added again.
+ */
+export const autoAddLocalNode = () => {
+    if (!configDir) return;
+    const started = Date.now();
+    const tick = async () => {
+        try {
+            if (getSetting('local_node_auto') === 'done') return;
+            if (one<any>('SELECT COUNT(*) AS n FROM nodes').n > 0) {
+                setSetting('local_node_auto', 'done');
+                return;
+            }
+            const st = await localNodeState('');
+            if (st.available && st.online && st.defaults?.publicIp) {
+                const d = st.defaults;
+                await createLocalNode({ name: d.name, memory: d.memory, disk: d.disk, publicIp: d.publicIp, ports: '' }, () => []);
+                setSetting('local_node_auto', 'done');
+                console.ok(`[local node] This machine is now a node (${d.publicIp}, ${d.memory} MB RAM, ${d.disk} MB storage, automatic ports).`);
+                return;
+            }
+        } catch (error) {
+            console.verbose.warn(`[local node] Not added yet: ${(error as Error).message}`);
+        }
+        //Wings starts once gmAdmin wrote its config
+        if (Date.now() - started < 60 * 60_000) setTimeout(() => void tick(), 5000).unref?.();
+    };
+    setTimeout(() => void tick(), 3000).unref?.();
 };
