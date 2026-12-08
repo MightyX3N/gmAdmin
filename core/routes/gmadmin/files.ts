@@ -9,6 +9,8 @@ import StreamZip from 'node-stream-zip';
 import * as tar from 'tar';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import consoleFactory from '@lib/console';
+import * as remote from '@modules/Hosting/remoteFiles';
+import { txEnv } from '@core/globalData';
 const console = consoleFactory(modulename);
 
 /**
@@ -64,6 +66,22 @@ const resolveSafe = async (root: string, relPath: unknown, opts: { allowRoot?: b
     }
     return abs;
 };
+
+/** A path from the browser, for a server on another machine (Wings keeps it inside the server folder) */
+const remoteRel = (relPath: unknown, opts: { allowRoot?: boolean } = {}) => {
+    if (typeof relPath !== 'string' || relPath.includes('\0')) throw new FilesError('Invalid path.');
+    const parts: string[] = [];
+    for (const part of relPath.replace(/\\/g, '/').split('/')) {
+        if (!part || part === '.') continue;
+        if (part === '..') throw new FilesError('That path is outside the server folder.');
+        parts.push(part);
+    }
+    if (!parts.length && !opts.allowRoot) throw new FilesError('You can\'t do that to the server folder itself.');
+    return parts.join('/');
+};
+const posixJoin = (...parts: string[]) => parts.filter(Boolean).join('/');
+const posixDir = (rel: string) => rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+const posixBase = (rel: string) => rel.slice(rel.lastIndexOf('/') + 1);
 
 const toRel = (root: string, abs: string) => path.relative(root, abs).split(path.sep).join('/');
 
@@ -121,6 +139,22 @@ const looksBinary = async (absPath: string) => {
 export const filesList = async (ctx: AuthedCtx) => {
     if (!canView(ctx)) return noViewPerm(ctx);
     try {
+        const rt = remote.remoteTargetOf();
+        if (rt) {
+            const dir = remoteRel(ctx.query.path ?? '', { allowRoot: true });
+            const list = await remote.remoteList(rt, dir);
+            return ctx.send({
+                path: dir,
+                entries: list.filter((e) => !e.name.endsWith(UPLOAD_SUFFIX)).map((e) => ({
+                    name: e.name,
+                    type: e.directory ? 'dir' : 'file',
+                    link: e.symlink || undefined,
+                    size: e.directory ? undefined : e.size,
+                    mtime: e.mtimeMs,
+                })),
+                canWrite: canWrite(ctx),
+            });
+        }
         const root = await getRoot();
         const dir = await resolveSafe(root, ctx.query.path ?? '', { allowRoot: true });
         const stat = await fsp.stat(dir);
@@ -159,6 +193,17 @@ export const filesList = async (ctx: AuthedCtx) => {
 export const filesRead = async (ctx: AuthedCtx) => {
     if (!canView(ctx)) return noViewPerm(ctx);
     try {
+        const rt = remote.remoteTargetOf();
+        if (rt) {
+            const rel = remoteRel(ctx.query.path);
+            const st = await remote.remoteStat(rt, rel);
+            if (!st) throw new FilesError('File or folder not found.');
+            if (!st.file) throw new FilesError('That is not a file.');
+            if (st.size > MAX_EDIT_SIZE) return ctx.send({ tooBig: true, size: st.size, mtime: st.mtimeMs });
+            const buf = await remote.remoteReadBuffer(rt, rel);
+            if (buf.subarray(0, 8000).includes(0)) return ctx.send({ binary: true, size: st.size, mtime: st.mtimeMs });
+            return ctx.send({ content: buf.toString('utf8'), size: st.size, mtime: st.mtimeMs });
+        }
         const root = await getRoot();
         const abs = await resolveSafe(root, ctx.query.path);
         const stat = await fsp.stat(abs);
@@ -187,6 +232,8 @@ export const filesDownload = async (ctx: AuthedCtx) => {
         return ctx.body = 'You don\'t have permission to view the server files.';
     }
     try {
+        const rt = remote.remoteTargetOf();
+        if (rt) return await remoteDownload(ctx, rt);
         const root = await getRoot();
         const rawPaths = ctx.query.path;
         const relPaths = (Array.isArray(rawPaths) ? rawPaths : [rawPaths]).filter((p) => typeof p === 'string');
@@ -244,6 +291,55 @@ export const filesDownload = async (ctx: AuthedCtx) => {
 };
 
 
+/** Download from a server on another machine: one file streams through, folders are zipped on the fly */
+const remoteDownload = async (ctx: AuthedCtx, rt: remote.RemoteTarget) => {
+    const rawPaths = ctx.query.path;
+    const relPaths = (Array.isArray(rawPaths) ? rawPaths : [rawPaths]).filter((p) => typeof p === 'string');
+    if (!relPaths.length) throw new FilesError('Nothing to download.');
+    const rels = relPaths.map((p) => remoteRel(p, { allowRoot: true }));
+    if (rels.length === 1 && rels[0]) {
+        const st = await remote.remoteStat(rt, rels[0]);
+        if (!st) throw new FilesError('File or folder not found.');
+        if (st.file) {
+            ctx.attachment(posixBase(rels[0]));
+            ctx.length = st.size;
+            ctx.type = 'application/octet-stream';
+            ctx.body = await remote.remoteReadStream(rt, rels[0]);
+            return;
+        }
+    }
+    const zip = new yazl.ZipFile();
+    const addPath = async (rel: string, inZip: string, isDir: boolean, mtimeMs: number) => {
+        if (isDir) {
+            zip.addEmptyDirectory(inZip);
+            for (const child of await remote.remoteList(rt, rel)) {
+                if (child.symlink) continue;
+                await addPath(posixJoin(rel, child.name), `${inZip}/${child.name}`, child.directory, child.mtimeMs);
+            }
+        } else {
+            const stream = await remote.remoteReadStream(rt, rel);
+            zip.addReadStream(stream, inZip, { mtime: new Date(mtimeMs || Date.now()) });
+        }
+    };
+    for (const rel of rels) {
+        const st = rel ? await remote.remoteStat(rt, rel) : { directory: true, mtimeMs: 0 };
+        if (!st) throw new FilesError('File or folder not found.');
+        await addPath(rel, rel ? posixBase(rel) : 'server', st.directory, st.mtimeMs);
+    }
+    zip.end();
+    ctx.attachment(rels.length === 1 ? `${rels[0] ? posixBase(rels[0]) : 'server'}.zip` : 'files.zip');
+    ctx.type = 'application/zip';
+    ctx.body = zip.outputStream;
+};
+
+/** Upload chunks for a server on another machine are collected here, then sent to the node in one go */
+const remoteUploadTmp = (rt: remote.RemoteTarget, rel: string) => {
+    const dir = path.join(txEnv.profileSubPath('data'), 'uploads');
+    fs.mkdirSync(dir, { recursive: true });
+    const key = Buffer.from(`${rt.uuid}:${rel}`).toString('base64url');
+    return path.join(dir, key + UPLOAD_SUFFIX);
+};
+
 /**
  * MARK: POST /gmadmin/files/upload?path=&offset=&final=
  * The body is the raw file bytes (or one chunk of them). Big files come in chunks:
@@ -253,6 +349,8 @@ export const filesDownload = async (ctx: AuthedCtx) => {
 export const filesUpload = async (ctx: AuthedCtx) => {
     if (!canWrite(ctx)) return noWritePerm(ctx);
     try {
+        const rt = remote.remoteTargetOf();
+        if (rt) return await remoteUpload(ctx, rt);
         const root = await getRoot();
         const abs = await resolveSafe(root, ctx.query.path);
         if (!validName(path.basename(abs))) throw new FilesError('Invalid file name.');
@@ -307,6 +405,150 @@ export const filesUpload = async (ctx: AuthedCtx) => {
     }
 };
 
+
+const remoteUpload = async (ctx: AuthedCtx, rt: remote.RemoteTarget) => {
+    const rel = remoteRel(ctx.query.path);
+    if (!validName(posixBase(rel))) throw new FilesError('Invalid file name.');
+    const offset = Number(ctx.query.offset ?? 0);
+    const isFinal = ctx.query.final === '1';
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new FilesError('Invalid offset.');
+    const declared = Number(ctx.request.headers['content-length'] ?? 0);
+    if (declared > MAX_CHUNK_SIZE) throw new FilesError('Chunk too big.');
+    const existing = await remote.remoteStat(rt, rel);
+    if (existing?.directory) throw new FilesError('A folder with that name already exists.');
+    const tmpPath = remoteUploadTmp(rt, rel);
+    if (offset === 0) {
+        await fsp.rm(tmpPath, { force: true });
+    } else {
+        const tmpStat = await fsp.stat(tmpPath).catch(() => undefined);
+        if (!tmpStat || tmpStat.size !== offset) throw new FilesError('The upload got out of order, please try again.');
+    }
+    let received = 0;
+    await pipeline(
+        ctx.req,
+        async function* (source) {
+            for await (const chunk of source) {
+                received += chunk.length;
+                if (received > MAX_CHUNK_SIZE) throw new FilesError('Chunk too big.');
+                yield chunk;
+            }
+        },
+        fs.createWriteStream(tmpPath, { flags: offset === 0 ? 'w' : 'a' }),
+    );
+    if (!isFinal) return ctx.send({ success: true, received: offset + received });
+    try {
+        //Wings makes the folders on the way
+        await remote.remoteWrite(rt, rel, { file: tmpPath });
+    } finally {
+        await fsp.rm(tmpPath, { force: true });
+    }
+    ctx.admin.logAction(`${ctx.query.edit === '1' ? 'Edited' : 'Uploaded'} file ${rel}`);
+    const st = await remote.remoteStat(rt, rel);
+    return ctx.send({ success: true, size: st?.size ?? 0, mtime: st?.mtimeMs ?? Date.now() });
+};
+
+/** File actions for a server on another machine, done by its node */
+const remoteAction = async (ctx: AuthedCtx, rt: remote.RemoteTarget, action: string, body: ActionBody) => {
+    const exists = async (rel: string) => !!(await remote.remoteStat(rt, rel));
+    const uniqueRemote = async (dir: string, name: string) => {
+        const names = new Set((await remote.remoteList(rt, dir)).map((e) => e.name));
+        let candidate = name;
+        const ext = path.extname(name);
+        const base = ext ? name.slice(0, -ext.length) : name;
+        for (let i = 2; names.has(candidate); i++) candidate = `${base} (${i})${ext}`;
+        return candidate;
+    };
+    const list = (paths: unknown) => {
+        if (!Array.isArray(paths) || !paths.length || paths.length > 10_000) throw new FilesError('Nothing selected.');
+        return paths.map((p) => remoteRel(p));
+    };
+
+    if (action === 'mkdir' || action === 'newfile') {
+        if (!validName(body.name)) throw new FilesError('Invalid name.');
+        const rel = posixJoin(remoteRel(body.path ?? '', { allowRoot: true }), body.name!);
+        if (await exists(rel)) throw new FilesError('Something with that name already exists.');
+        if (action === 'mkdir') await remote.remoteMkdir(rt, rel);
+        else await remote.remoteWrite(rt, rel, '');
+        ctx.admin.logAction(`Created ${action === 'mkdir' ? 'folder' : 'file'} ${rel}`);
+        return ctx.send({ success: true, path: rel });
+
+    } else if (action === 'rename') {
+        const from = remoteRel(body.path);
+        if (!validName(body.name)) throw new FilesError('Invalid name.');
+        const to = posixJoin(posixDir(from), body.name!);
+        if (from === to) return ctx.send({ success: true, path: to });
+        if (from.toLowerCase() !== to.toLowerCase() && await exists(to)) throw new FilesError('Something with that name already exists.');
+        await remote.remoteRename(rt, from, to);
+        ctx.admin.logAction(`Renamed ${from} to ${body.name}`);
+        return ctx.send({ success: true, path: to });
+
+    } else if (action === 'move' || action === 'copy') {
+        const sources = list(body.paths);
+        const dest = remoteRel(body.dest ?? '', { allowRoot: true });
+        const destSt = await remote.remoteStat(rt, dest);
+        if (!destSt?.directory) throw new FilesError('The destination folder doesn\'t exist.');
+        const done: string[] = [];
+        for (const src of sources) {
+            if (dest === src || dest.startsWith(src + '/')) throw new FilesError(`Can't ${action} a folder into itself.`);
+            let name = posixBase(src);
+            if (posixDir(src) === dest) {
+                if (action === 'move') continue;
+                name = await uniqueRemote(dest, name);
+            } else if (await exists(posixJoin(dest, name))) {
+                throw new FilesError(`"${name}" already exists in the destination.`);
+            }
+            const target = posixJoin(dest, name);
+            if (action === 'move') await remote.remoteRename(rt, src, target);
+            else await remote.remoteCopy(rt, src, target);
+            done.push(target);
+        }
+        ctx.admin.logAction(`${action === 'move' ? 'Moved' : 'Copied'} ${sources.length} item(s) to /${dest}`);
+        return ctx.send({ success: true, paths: done });
+
+    } else if (action === 'delete') {
+        const targets = list(body.paths);
+        await remote.remoteDelete(rt, targets);
+        ctx.admin.logAction(`Deleted ${targets.length === 1 ? targets[0] : `${targets.length} items`}`);
+        return ctx.send({ success: true });
+
+    } else if (action === 'compress') {
+        const sources = list(body.paths);
+        const parent = posixDir(sources[0]);
+        if (sources.some((s) => posixDir(s) !== parent)) throw new FilesError('Pick files from one folder.');
+        const defaultName = sources.length === 1 ? `${posixBase(sources[0])}.zip` : 'archive.zip';
+        let name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : defaultName;
+        if (!name.toLowerCase().endsWith('.zip')) name += '.zip';
+        if (!validName(name)) throw new FilesError('Invalid name.');
+        const out = await remote.remoteCompress(rt, parent, sources.map(posixBase), name);
+        const outRel = posixJoin(parent, out.name);
+        ctx.admin.logAction(`Compressed ${sources.length} item(s) into ${outRel}`);
+        return ctx.send({ success: true, path: outRel });
+
+    } else if (action === 'extract') {
+        const archive = remoteRel(body.path);
+        if (!archiveType(archive)) throw new FilesError('Only .zip, .tar, .tar.gz and .tgz files can be extracted.');
+        let target: string;
+        if (typeof body.dest === 'string') {
+            target = remoteRel(body.dest, { allowRoot: true });
+        } else {
+            const parent = posixDir(archive);
+            target = posixJoin(parent, await uniqueRemote(parent, stripArchiveExt(posixBase(archive))));
+            await remote.remoteMkdir(rt, target);
+        }
+        //Wings extracts next to the archive: move it into the target folder, extract, move it back
+        const inTarget = posixJoin(target, posixBase(archive));
+        const moved = posixDir(archive) !== target;
+        if (moved) await remote.remoteRename(rt, archive, inTarget);
+        try {
+            await remote.remoteDecompress(rt, target, posixBase(archive));
+        } finally {
+            if (moved) await remote.remoteRename(rt, inTarget, archive).catch(() => { });
+        }
+        ctx.admin.logAction(`Extracted ${archive} into /${target}`);
+        return ctx.send({ success: true, path: target });
+    }
+    throw new FilesError('Unknown action.');
+};
 
 /**
  * MARK: POST /gmadmin/files/:action
@@ -405,6 +647,8 @@ export const filesAction = async (ctx: AuthedCtx) => {
     const action = (ctx as any).params.action as string;
     const body = (ctx.request.body ?? {}) as ActionBody;
     try {
+        const rt = remote.remoteTargetOf();
+        if (rt) return await remoteAction(ctx, rt, action, body);
         const root = await getRoot();
         const list = async (paths: unknown) => {
             if (!Array.isArray(paths) || !paths.length || paths.length > 10_000) throw new FilesError('Nothing selected.');

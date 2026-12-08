@@ -15,6 +15,7 @@ import dict49 from 'nanoid-dictionary/nolookalikes';
 
 import { txDevEnv, txEnv, txHostConfig } from '@core/globalData';
 import router from './router';
+import composeKoa from 'koa-compose';
 import serverCtxMw from './middlewares/serverCtxMw';
 import { serverContext } from '@lib/serverContext';
 import consoleFactory from '@lib/console';
@@ -52,6 +53,7 @@ export default class WebServer {
     private app: Koa;
     public sessionStore: SessionMemoryStorage;
     private koaCallback: (req: any, res: any) => Promise<void>;
+    private hostingMw?: Koa.Middleware;
     //setupWebSocket
     private io: SocketIO;
     public webSocket: WebSocket;
@@ -126,7 +128,14 @@ export default class WebServer {
             // The heaviest JSON is the /intercom/resources endpoint.
             // Conservative estimate: 768kb/300b = 2621 resources
             jsonLimit: '768kb',
+            //Wings (nodes) sends a literal `null` as the body of some requests
+            strict: false,
         }));
+        this.app.use(async (ctx, next) => {
+            const body = (ctx.request as any).body;
+            if (body === null || typeof body !== 'object') (ctx.request as any).body = {};
+            return next();
+        });
 
         //Custom stuff
         this.sessionStore = new SessionMemoryStorage();
@@ -135,6 +144,12 @@ export default class WebServer {
         this.app.use(ctxVarsMw);
         this.app.use(ctxUtilsMw);
         this.app.use(serverCtxMw);
+
+        //Hosting (Wings remote API, nodes, games), before gmAdmin's own routes and the panel fallback
+        this.app.use(async (ctx, next) => {
+            this.hostingMw ??= composeKoa(txCore.hosting.routes());
+            return this.hostingMw(ctx, next);
+        });
 
         //Setting up routes
         const txRouter = router();

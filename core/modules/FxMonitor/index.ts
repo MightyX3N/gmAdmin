@@ -561,11 +561,6 @@ export default class FxMonitor {
         const childState = txCore.fxRunner.child;
         if (!childState?.isAlive || !childState?.netEndpoint) return;
 
-        //Servers run by the gmAdmin Hub: Wings looks for this line to show the server as online
-        if (process.env.GMADMIN_HUB_SECRET) {
-            process.stdout.write('[gmAdmin] The game server is online.\n');
-        }
-
         //Registering the boot
         txCore.metrics.txRuntime.registerFxserverBoot(bootDuration);
         txCore.metrics.svRuntime.logServerBoot(bootDuration);

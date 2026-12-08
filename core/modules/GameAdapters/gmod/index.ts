@@ -6,7 +6,8 @@ import path from 'node:path';
 import { GameDig } from 'gamedig';
 import type { GameAdapter, SpawnContext, ConfigCheckResult, SpawnVariables, HealthCheckResult, GameSettingDef } from '../types';
 import { readServerCfgVars } from './serverCfg';
-import { installCompanionAddon, writeEventFile, writeRuntimeFile } from './companion';
+import { installCompanionAddon, isRemotePath, writeEventFile, writeEventFileRemote, writeRuntimeFile } from './companion';
+import { sfs } from '@modules/Hosting/serverFs';
 
 
 //per server: the address its A2S query last answered on
@@ -70,6 +71,41 @@ export const resolveSettings = (stored: Record<string, any> | undefined) => {
 /**
  * Garry's Mod (srcds) adapter
  */
+/**
+ * The srcds command line from gmAdmin's settings (relative to the server folder)
+ */
+const buildSrcdsArgs = (ctx: SpawnContext) => {
+    const s = ctx.settings;
+    const srcdsArgs = [
+        './srcds_run',
+        '-game', 'garrysmod',
+        '-norestart',
+        '-allowlocalhttp',
+        '-port', String(s.port),
+        '-tickrate', String(s.tickrate),
+        '+ip', String(s.ip || '0.0.0.0'),
+        '+maxplayers', String(s.maxPlayers),
+        '+gamemode', String(s.gamemode || 'sandbox'),
+        '+sv_hibernate_think', '1',
+    ];
+    if (s.disableLuaRefresh) srcdsArgs.push('-disableluarefresh');
+    if (s.steamApiKey) srcdsArgs.push('-authkey', String(s.steamApiKey));
+    if (s.workshopCollection) srcdsArgs.push('+host_workshop_collection', String(s.workshopCollection));
+    if (s.gslt) srcdsArgs.push('+sv_setsteamaccount', String(s.gslt));
+
+    //Only exec the cfg explicitly if it isn't the one srcds runs by itself
+    const defaultCfg = path.resolve(ctx.dataPath, 'garrysmod/cfg/server.cfg');
+    const cfgAbs = path.resolve(ctx.cfgPath);
+    const cfgDir = path.resolve(ctx.dataPath, 'garrysmod/cfg');
+    if (cfgAbs !== defaultCfg && cfgAbs.startsWith(cfgDir + path.sep) && (isRemotePath(cfgAbs) || fs.existsSync(cfgAbs))) {
+        srcdsArgs.push('+exec', path.relative(cfgDir, cfgAbs).replace(/\\/g, '/'));
+    }
+    srcdsArgs.push(...ctx.startupArgs);
+    //+map must be the last one, so the cfgs and convars are set before the map loads
+    srcdsArgs.push('+map', String(s.map || 'gm_construct'));
+    return srcdsArgs;
+};
+
 const gmodAdapter: GameAdapter = {
     id: 'gmod',
     name: "Garry's Mod",
@@ -94,10 +130,10 @@ const gmodAdapter: GameAdapter = {
     async validateServerFolder(dataPath) {
         const runner = path.join(dataPath, 'srcds_run');
         const gameDir = path.join(dataPath, 'garrysmod');
-        if (!fs.existsSync(runner)) {
+        if (!await sfs.exists(runner)) {
             return `srcds_run was not found in ${dataPath}. Install the server first (the GMod recipes do it with SteamCMD).`;
         }
-        if (!fs.existsSync(gameDir)) {
+        if (!await sfs.exists(gameDir)) {
             return `The garrysmod folder was not found in ${dataPath}.`;
         }
         return null;
@@ -113,9 +149,9 @@ const gmodAdapter: GameAdapter = {
 
         //The cfg is optional for srcds, but if it was set it must be readable
         let cfgVars: Record<string, string> = {};
-        if (fs.existsSync(ctx.cfgPath)) {
+        if (await sfs.exists(ctx.cfgPath)) {
             try {
-                cfgVars = readServerCfgVars(await fsp.readFile(ctx.cfgPath, 'utf8'));
+                cfgVars = readServerCfgVars(await sfs.readText(ctx.cfgPath));
             } catch (error) {
                 errors.push(`Could not read ${ctx.cfgPath}: ${(error as Error).message}`);
             }
@@ -149,34 +185,7 @@ const gmodAdapter: GameAdapter = {
     },
 
     getSpawnVariables(ctx) {
-        const s = ctx.settings;
-        const srcdsArgs = [
-            './srcds_run',
-            '-game', 'garrysmod',
-            '-norestart',
-            '-allowlocalhttp',
-            '-port', String(s.port),
-            '-tickrate', String(s.tickrate),
-            '+ip', String(s.ip || '0.0.0.0'),
-            '+maxplayers', String(s.maxPlayers),
-            '+gamemode', String(s.gamemode || 'sandbox'),
-            '+sv_hibernate_think', '1',
-        ];
-        if (s.disableLuaRefresh) srcdsArgs.push('-disableluarefresh');
-        if (s.steamApiKey) srcdsArgs.push('-authkey', String(s.steamApiKey));
-        if (s.workshopCollection) srcdsArgs.push('+host_workshop_collection', String(s.workshopCollection));
-        if (s.gslt) srcdsArgs.push('+sv_setsteamaccount', String(s.gslt));
-
-        //Only exec the cfg explicitly if it isn't the one srcds runs by itself
-        const defaultCfg = path.resolve(ctx.dataPath, 'garrysmod/cfg/server.cfg');
-        const cfgAbs = path.resolve(ctx.cfgPath);
-        const cfgDir = path.resolve(ctx.dataPath, 'garrysmod/cfg');
-        if (cfgAbs !== defaultCfg && cfgAbs.startsWith(cfgDir + path.sep) && fs.existsSync(cfgAbs)) {
-            srcdsArgs.push('+exec', path.relative(cfgDir, cfgAbs).replace(/\\/g, '/'));
-        }
-        srcdsArgs.push(...ctx.startupArgs);
-        //+map must be the last one, so the cfgs and convars are set before the map loads
-        srcdsArgs.push('+map', String(s.map || 'gm_construct'));
+        const srcdsArgs = buildSrcdsArgs(ctx);
 
         //srcds only reads console input and flushes its output on a terminal,
         //so it runs inside a pseudo-terminal made by `script` (util-linux).
@@ -194,6 +203,12 @@ const gmodAdapter: GameAdapter = {
                 .join(' '),
         } satisfies SpawnVariables;
     },
+
+    getContainerCommand(ctx) {
+        //Wings gives the container a terminal already
+        return buildSrcdsArgs(ctx).map(shellQuote).join(' ');
+    },
+
 
     transformOutput(chunk) {
         //srcds prints its public address once it connects to Steam, used for join links
@@ -215,8 +230,12 @@ const gmodAdapter: GameAdapter = {
         //The body goes in a file (no length/quote limits), the console only gets its id
         if (!txConfig.server.dataPath) return null;
         const cleanType = eventType.replace(/[^\w]/g, '');
-        const id = writeEventFile(path.normalize(txConfig.server.dataPath), cleanType, data);
+        const dataPath = path.normalize(txConfig.server.dataPath);
         //The type is only there so the Live Console can show what was sent, the addon reads it from the file
+        if (isRemotePath(dataPath)) {
+            return writeEventFileRemote(dataPath, cleanType, data).then((id) => `gmadmin_event ${id} ${cleanType}`);
+        }
+        const id = writeEventFile(dataPath, cleanType, data);
         return `gmadmin_event ${id} ${cleanType}`;
     },
 

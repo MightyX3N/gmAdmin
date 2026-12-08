@@ -60,6 +60,7 @@
     "tar": "^7.5.24",
     "throttle-debounce": "^5.0.2",
     "unicode-emoji-json": "^0.8.0",
+    "ws": "^8.23.1",
     "xss": "^1.0.15",
     "yazl": "^3.3.1",
     "zod": "^3.23.8",

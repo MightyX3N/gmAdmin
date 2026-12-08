@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { Loader2Icon, PlusIcon, ServerIcon, Trash2Icon, UsersIcon } from "lucide-react";
+import { CpuIcon, LibraryIcon, Loader2Icon, PlusIcon, ServerIcon, Trash2Icon, UsersIcon } from "lucide-react";
+import { Link } from "wouter";
+import { navigate } from "wouter/use-browser-location";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -17,18 +20,33 @@ export type ServerSummary = {
     running: boolean;
     health: 'OFFLINE' | 'ONLINE' | 'PARTIAL';
     players: number;
+    /** servers on nodes: 'installing', 'install_failed', 'suspended' or null */
+    install: string | null;
+    node: string | null;
+    address: string | null;
+    resources: { memory: number, disk: number, cpu: number } | null;
 };
 export type ServersResp = {
     servers: ServerSummary[];
     current: string;
     canManage: boolean;
+    /** can make servers on nodes (full admins, and accounts when hosting is on) */
+    canCreate?: boolean;
+    /** servers this account owns (hosting) */
+    ownedIds?: string[];
 };
 
 export const useServersList = (refresh = 5000) => useGmGet<ServersResp>('/gmadmin/servers', refresh);
 
 /** "Online", "Starting", "Stopped", "Not set up" with matching colors */
 export function ServerStateBadge({ server, className }: { server: ServerSummary, className?: string }) {
-    const [text, color] = !server.configured
+    const [text, color] = server.install === 'installing'
+        ? ['Installing', 'bg-info text-info-foreground']
+        : server.install === 'install_failed'
+            ? ['Install failed', 'bg-destructive text-destructive-foreground']
+            : server.install === 'suspended'
+                ? ['Suspended', 'bg-warning text-warning-foreground']
+                : !server.configured
         ? ['Not set up', 'bg-muted text-muted-foreground']
         : !server.running
             ? ['Stopped', 'bg-secondary text-secondary-foreground']
@@ -64,7 +82,9 @@ export default function ServersPage() {
     const removeServer = (srv: ServerSummary) => {
         openConfirmDialog({
             title: `Remove "${srv.name}"?`,
-            message: <>The server is stopped and taken out of gmAdmin. Its gmAdmin data folder is kept (renamed), and the game files are not touched.</>,
+            message: srv.node
+                ? <>The server is stopped and deleted: its container and all its files on the node <b>{srv.node}</b> are removed. This can't be undone.</>
+                : <>The server is stopped and taken out of gmAdmin. Its gmAdmin data folder is kept (renamed), and the game files are not touched.</>,
             confirmBtnVariant: 'destructive',
             onConfirm: async () => {
                 const out = await post(`/gmadmin/servers/${srv.id}/remove`, {}, `Removed ${srv.name}`);
@@ -84,17 +104,50 @@ export default function ServersPage() {
                 <p className="text-sm text-muted-foreground grow basis-64">
                     Every game server this gmAdmin runs. Pick one to manage it; the menu and pages then show that server.
                 </p>
+                {!swr.data?.canManage && swr.data?.canCreate && (
+                    <div className="flex flex-wrap gap-2">
+                        <Button size="sm" variant="outline" asChild><Link href="/account"><UsersIcon className="size-4 mr-2" />Account</Link></Button>
+                        <Button size="sm" asChild data-testid="new-server">
+                            <Link href="/servers/new"><PlusIcon className="size-4 mr-2" />New server</Link>
+                        </Button>
+                    </div>
+                )}
                 {swr.data?.canManage && (
-                    <Button size="sm" onClick={addServer} disabled={busy}>
-                        {busy ? <Loader2Icon className="size-4 mr-2 animate-spin" /> : <PlusIcon className="size-4 mr-2" />}
-                        Add server
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                        <Button size="sm" variant="outline" asChild><Link href="/nodes"><CpuIcon className="size-4 mr-2" />Nodes</Link></Button>
+                        <Button size="sm" variant="outline" asChild><Link href="/games"><LibraryIcon className="size-4 mr-2" />Game library</Link></Button>
+                        <Button size="sm" variant="outline" asChild><Link href="/hosting"><UsersIcon className="size-4 mr-2" />Hosting</Link></Button>
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button size="sm" disabled={busy} data-testid="add-server">
+                                    {busy ? <Loader2Icon className="size-4 mr-2 animate-spin" /> : <PlusIcon className="size-4 mr-2" />}
+                                    Add server
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-80">
+                                <DropdownMenuItem className="flex-col items-start gap-0.5 cursor-pointer" onSelect={() => navigate('/servers/new')}>
+                                    <span className="font-medium">On a node</span>
+                                    <span className="text-xs text-muted-foreground">Any game from the library, in its own container with its own RAM and storage (Wings).</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem className="flex-col items-start gap-0.5 cursor-pointer" onSelect={addServer}>
+                                    <span className="font-medium">Inside gmAdmin</span>
+                                    <span className="text-xs text-muted-foreground">A Garry's Mod server set up like the first one, running in gmAdmin's own container.</span>
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </div>
                 )}
             </div>
             {swr.isLoading && !swr.data ? (
                 <div className="flex justify-center py-10"><Loader2Icon className="size-6 animate-spin" /></div>
             ) : swr.error ? (
                 <Card className="p-6 text-destructive-inline">{(swr.error as Error).message}</Card>
+            ) : !servers.length ? (
+                <Card className="p-8 text-center text-muted-foreground" data-testid="no-servers">
+                    {swr.data?.canCreate
+                        ? <>You have no servers yet. <Link href="/servers/new" className="text-accent hover:underline">Make your first one</Link>.</>
+                        : 'You have no servers here yet. An admin can give you access to one.'}
+                </Card>
             ) : (
                 <div className="grid gap-2">
                     {servers.map((srv) => (
@@ -112,6 +165,8 @@ export default function ServersPage() {
                                 <div className="font-semibold truncate">{srv.name}</div>
                                 <div className="text-xs text-muted-foreground truncate">
                                     {srv.game ? srv.game : 'No game chosen yet'}
+                                    {srv.node ? ` · ${srv.node}` : ' · inside gmAdmin'}
+                                    {srv.address ? ` · ${srv.address}` : ''}
                                     {srv.id === current && ' · open in this tab'}
                                 </div>
                             </div>
@@ -119,7 +174,7 @@ export default function ServersPage() {
                                 <UsersIcon className="size-4" /> {srv.players}
                             </span>
                             <ServerStateBadge server={srv} />
-                            {swr.data?.canManage && srv.id !== 'main' && (
+                            {(swr.data?.canManage || swr.data?.ownedIds?.includes(srv.id)) && srv.id !== 'main' && (
                                 <Button
                                     size="icon"
                                     variant="ghost"

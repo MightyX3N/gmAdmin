@@ -37,6 +37,7 @@ export type InjectedTxConsts = {
     fxsVersion: string;
     fxsOutdated: UpdateDataType,
     txaVersion: string;
+    buildCommit?: string;
     txaOutdated: UpdateDataType,
 
     serverTimezone: string;

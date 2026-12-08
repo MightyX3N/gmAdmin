@@ -6,11 +6,14 @@ import { cn } from '@/lib/utils';
 import { TxConfigState } from '@shared/enums';
 import { GlobalStatusType } from '@shared/socketioTypes';
 import { useAtomValue } from 'jotai';
-import { BoxIcon, HardDriveIcon, ChevronRightSquareIcon, DnaIcon, DownloadCloudIcon, EyeIcon, FileEditIcon, HourglassIcon, LayoutDashboardIcon, PuzzleIcon } from 'lucide-react';
+import { PackageIcon, PlugIcon, ServerCogIcon, BoxIcon, HardDriveIcon, ChevronRightSquareIcon, DnaIcon, DownloadCloudIcon, EyeIcon, FileEditIcon, HourglassIcon, LayoutDashboardIcon, PuzzleIcon } from 'lucide-react';
 import { useGmGet } from '@/pages/gmadmin/api';
 import type { PluginsResp } from '@/pages/gmadmin/PluginsPage';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
+import { useServersList } from '@/pages/gmadmin/ServersPage';
+import { getCurrentServerId } from '@/lib/currentServer';
+import type { ContentInfo } from '@/pages/gmadmin/ContentPage';
 
 
 type PendingServerConfigureProps = {
@@ -53,11 +56,16 @@ function PendingServerConfigure({ txConfigState }: PendingServerConfigureProps) 
             <p className='text-center text-lg tracking-wider font-light opacity-75'>
                 You need to configure your server to be able to start it.
             </p>
-            {linkHref ? (
+            {linkHref ? (<>
                 <TxAnchor href={linkHref} className='animate-toastbar-enter'>
                     {linkText.current}
                 </TxAnchor>
-            ) : (
+                {linkHref === '/server/setup' && (
+                    <TxAnchor href='/servers/new' className='animate-toastbar-enter text-sm'>
+                        Or pick any game to install
+                    </TxAnchor>
+                )}
+            </>) : (
                 <TxAnchor href='#' className='animate-toastbar-leave pointer-events-none'>
                     {linkText.current || <>&nbsp;</>}
                 </TxAnchor>
@@ -104,6 +112,12 @@ export default function ServerMenu() {
     const gameSwr = useGmGet<GameCapsResp>('/gmadmin/game', 60_000);
     const caps = gameSwr.data?.adapters.find((a) => a.id === gameSwr.data?.current)?.capabilities;
     const supports = (cap: string) => caps?.[cap] !== false;
+    //servers on a node have their node settings (RAM, storage, reinstall...)
+    const serversSwr = useServersList(10_000);
+    const onNode = serversSwr.data?.servers.find((s) => s.id === getCurrentServerId())?.runner === 'wings';
+    //mods/plugins for games that take them (Minecraft), named like the game calls them
+    const contentSwr = useGmGet<ContentInfo>(onNode ? "/gmadmin/content" : null, 60_000);
+    const contentKinds = onNode ? contentSwr.data?.kinds ?? [] : [];
 
     const isConfigPending = txConfigState !== TxConfigState.Ready;
     return <div className='relative'>
@@ -125,9 +139,19 @@ export default function ServerMenu() {
                         <BoxIcon className="mr-2 h-4 w-4" />Addons
                     </MenuNavLink>
                 )}
+                {contentKinds.map((k) => (
+                    <MenuNavLink key={k.id} href={`/server/${k.id}`}>
+                        {k.id === 'plugins' ? <PlugIcon className="mr-2 h-4 w-4" /> : <PackageIcon className="mr-2 h-4 w-4" />}{k.label}
+                    </MenuNavLink>
+                ))}
                 {supports('workshop') && (
                     <MenuNavLink href="/server/workshop">
                         <DownloadCloudIcon className="mr-2 h-4 w-4" />Workshop
+                    </MenuNavLink>
+                )}
+                {onNode && (
+                    <MenuNavLink href="/server/node">
+                        <ServerCogIcon className="mr-2 h-4 w-4" />Node settings
                     </MenuNavLink>
                 )}
                 <MenuNavLink href="/server/server-log" disabled={!hasPerm('server.log.view')}>

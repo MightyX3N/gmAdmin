@@ -1,5 +1,5 @@
 const modulename = 'WebServer:CFGEditorSave';
-import { validateModifyServerConfig } from '@lib/fxserver/fxsConfigHelper';
+import { saveGameCfgFile } from '@lib/fxserver/fxsConfigHelper';
 import consoleFactory from '@lib/console';
 const console = consoleFactory(modulename);
 
@@ -38,7 +38,8 @@ export default async function CFGEditorSave(ctx) {
     //Validating config contents + saving file and backup
     let result;
     try {
-        result = await validateModifyServerConfig(
+        //gmAdmin's games (GMod, eggs) have no FXServer cfg rules to check
+        result = await saveGameCfgFile(
             ctx.request.body.cfgData,
             txConfig.server.cfgPath,
             txConfig.server.dataPath,
@@ -47,7 +48,7 @@ export default async function CFGEditorSave(ctx) {
         return ctx.send({
             type: 'danger',
             markdown: true,
-            message: `**Failed to save \`server.cfg\` with error:**\n${error.message}`,
+            message: `**Failed to save the cfg file:**\n${error.message}`,
         });
     }
 

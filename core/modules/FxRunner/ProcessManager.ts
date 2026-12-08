@@ -112,6 +112,9 @@ export default class ProcessManager {
         try {
             if (type === 'command') {
                 this.fxs.stdin?.write(value + '\n');
+            } else if ((this.fxs as any).remote) {
+                //a server on a node: Wings delivers the stop
+                this.fxs.kill(value as NodeJS.Signals);
             } else {
                 try {
                     process.kill(-this.pid, value as NodeJS.Signals);
@@ -137,20 +140,38 @@ export default class ProcessManager {
             //The server runs in its own process group (script > srcds_run > srcds_linux),
             //so the whole group gets the signal, then a SIGKILL if it is still alive after 5s.
             const pid = this.pid;
-            try {
-                process.kill(-pid, 'SIGTERM');
-            } catch (error) {
-                this.fxs?.kill();
+            if ((this.fxs as any).remote) {
+                //a server on a node: Wings stops it (and kills it if it doesn't stop by itself)
+                this.fxs.kill();
+            } else {
+                try {
+                    process.kill(-pid, 'SIGTERM');
+                } catch (error) {
+                    this.fxs?.kill();
+                }
+                setTimeout(() => {
+                    try { process.kill(-pid, 0); process.kill(-pid, 'SIGKILL'); } catch (error) { }
+                }, 5000).unref();
             }
-            setTimeout(() => {
-                try { process.kill(-pid, 0); process.kill(-pid, 'SIGKILL'); } catch (error) { }
-            }, 5000).unref();
         } catch (error) {
             childProcessEventBlackHole('ProcessManager:destroy', error);
         } finally {
             this.fxs = null;
             this.triggerStatusUpdate();
         }
+    }
+
+
+    /**
+     * gmAdmin is stopping: a server on a node keeps running there (gmAdmin attaches again on its next start)
+     * @returns true if the server was left running
+     */
+    public detach() {
+        const fxs = this.fxs as any;
+        if (!fxs?.remote) return false;
+        fxs.detach();
+        this.fxs = null;
+        return true;
     }
 
 

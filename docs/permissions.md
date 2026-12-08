@@ -35,3 +35,9 @@ Permissions are stored in `admins.json` in the data folder and edited on the **A
 | `menu.vehicle`, `menu.viewids` | Not used by gmAdmin itself. Kept so gamemodes and plugins can check them, for example with `GMADMIN.AdminHasPerm(ply, "menu.vehicle")`. |
 
 Plugins can protect their API routes with any of these (see [plugins.md](plugins.md)), and Lua code can check them with `GMADMIN.AdminHasPerm` (see [lua.md](lua.md)).
+
+## Per server
+
+With more than one server, an admin either has the same permissions on **every server**, or **only some servers**, each with its own permissions (set on the Admins page). The second kind only sees their servers, and is only an admin in game on those. *Manage Admins* and *View System Logs* are for gmAdmin as a whole, not one server. *All Permissions* means every server and managing gmAdmin itself (servers, nodes, the game library).
+
+With hosting on, an account that makes a server gets every permission on that server.

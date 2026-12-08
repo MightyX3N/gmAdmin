@@ -4,6 +4,8 @@ The image `ghcr.io/mightyx3n/gmadmin` contains gmAdmin, SteamCMD and the 32-bit 
 
 ## docker compose
 
+The `docker-compose.yml` in the repository runs gmAdmin **and Wings** on the same machine, so it can run servers of any game in their own containers too (see [hosting.md](hosting.md)). For one Garry's Mod server without Wings, this is enough (`docker-compose.simple.yml`):
+
 ```yaml
 services:
   gmadmin:
@@ -85,7 +87,7 @@ cd gmAdmin
 docker build -t gmadmin .
 ```
 
-Set `--build-arg GMADMIN_VERSION=1.2.3` to stamp a version, otherwise the one in `package.json` is used.
+Set `--build-arg GMADMIN_VERSION=1.2.3` to stamp a version, otherwise the one in `package.json` is used. The build clones Pelican's egg collections for the game library (it needs internet access to GitHub).
 
 ## Troubleshooting
 

@@ -6,6 +6,8 @@ import got from '@lib/got';
 import consts from '@shared/consts';
 import consoleFactory from '@lib/console';
 import { AuthedCtx } from '@modules/WebServer/ctxTypes';
+import { serverContext } from '@lib/serverContext';
+import { GLOBAL_ONLY_PERMS } from '@modules/AdminStore';
 const console = consoleFactory(modulename);
 
 //Helpers
@@ -16,6 +18,33 @@ const cfxHttpReqOptions = {
     timeout: { request: 6000 },
 };
 type ProviderDataType = { id: string, identifier: string };
+
+/**
+ * Which servers the admin gets (null: every server, with the normal permissions).
+ * Admins who only have some servers themselves can only give those, with permissions they have there.
+ */
+const parseServers = (ctx: AuthedCtx, raw: unknown): { servers: Record<string, string[]> | null | undefined, error?: string } => {
+    if (raw === undefined) return { servers: undefined };
+    const editorServers = ctx.admin.isFullAdmin ? undefined : ctx.admin.serverPermissions;
+    if (raw === null) {
+        if (editorServers) return { servers: undefined, error: 'You can only give access to the servers you have.' };
+        return { servers: null };
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) return { servers: undefined, error: 'Invalid servers.' };
+    const known = new Set(serverContext.list().map((srv) => srv.id));
+    const out: Record<string, string[]> = {};
+    for (const [id, perms] of Object.entries(raw as Record<string, unknown>)) {
+        if (!known.has(id) || !Array.isArray(perms)) continue;
+        let list = perms.filter((p): p is string => typeof p === 'string' && !GLOBAL_ONLY_PERMS.includes(p));
+        if (editorServers) {
+            if (!Object.hasOwn(editorServers, id)) return { servers: undefined, error: 'You can only give access to the servers you have.' };
+            const denied = list.filter((p) => !editorServers[id].includes(p));
+            if (denied.length) return { servers: undefined, error: `You cannot give permissions you do not have: ${denied.join(', ')}` };
+        }
+        out[id] = [...new Set(list)];
+    }
+    return { servers: out };
+};
 
 /**
  * Returns the output page containing the admins.
@@ -103,8 +132,8 @@ async function handleAdd(ctx: AuthedCtx) {
     }
 
     //Check for privilege escalation
-    if (!ctx.admin.isMaster && !ctx.admin.permissions.includes('all_permissions')) {
-        const deniedPerms = permissions.filter((x: string) => !ctx.admin.permissions.includes(x));
+    if (!ctx.admin.isFullAdmin) {
+        const deniedPerms = permissions.filter((x: string) => !ctx.admin.globalPermissions.includes(x));
         if (deniedPerms.length) {
             return ctx.send({
                 type: 'danger',
@@ -113,16 +142,26 @@ async function handleAdd(ctx: AuthedCtx) {
         }
     }
 
+    //Servers: admins who only have some servers make admins for those servers only
+    const parsedServers = parseServers(ctx, ctx.request.body.servers);
+    if (parsedServers.error) return ctx.send({ type: 'danger', message: parsedServers.error });
+    let servers = parsedServers.servers;
+    if (servers === undefined && !ctx.admin.isFullAdmin && ctx.admin.serverPermissions) servers = {};
+    if (servers && !permissions.includes('all_permissions')) {
+        permissions = permissions.filter((x: string) => GLOBAL_ONLY_PERMS.includes(x));
+    }
+
     //List changes
     const changes = {
         cfxId: citizenfxData ? citizenfxData.identifier : undefined,
         discordId: discordData ? discordData.identifier : undefined,
         permissions: permissions,
+        servers: servers ?? undefined,
     };
 
     //Add admin and give output
     try {
-        await txCore.adminStore.addAdmin(name, citizenfxData, discordData, password, permissions);
+        await txCore.adminStore.addAdmin(name, citizenfxData, discordData, password, permissions, servers ?? undefined);
         ctx.admin.logAction(`Adding user '${name}' with ${JSON.stringify(changes)}`);
         return ctx.send({ type: 'showPassword', password });
     } catch (error) {
@@ -190,6 +229,7 @@ async function handleEdit(ctx: AuthedCtx) {
     //Check if admin exists
     const admin = txCore.adminStore.getAdminByName(name);
     if (!admin) return ctx.send({ type: 'danger', message: 'Admin not found.' });
+    const changes0: string[] = [];
 
     //Check if editing an master admin
     if (!ctx.admin.isMaster && admin.master) {
@@ -197,8 +237,8 @@ async function handleEdit(ctx: AuthedCtx) {
     }
 
     //Check for privilege escalation
-    if (permissions && !ctx.admin.isMaster && !ctx.admin.permissions.includes('all_permissions')) {
-        const deniedPerms = permissions.filter((x: string) => !ctx.admin.permissions.includes(x));
+    if (permissions && !ctx.admin.isFullAdmin) {
+        const deniedPerms = permissions.filter((x: string) => !ctx.admin.globalPermissions.includes(x));
         if (deniedPerms.length) {
             return ctx.send({
                 type: 'danger',
@@ -207,10 +247,28 @@ async function handleEdit(ctx: AuthedCtx) {
         }
     }
 
+    //Servers (undefined: unchanged)
+    const parsedServers = parseServers(ctx, ctx.request.body.servers);
+    if (parsedServers.error) return ctx.send({ type: 'danger', message: parsedServers.error });
+    const servers = parsedServers.servers;
+    const willBePerServer = servers !== undefined ? servers !== null : !!admin.servers;
+    if (willBePerServer && !permissions.includes('all_permissions')) {
+        permissions = permissions.filter((x: string) => GLOBAL_ONLY_PERMS.includes(x));
+    }
+    //admins who only have some servers can't change access to servers they don't have
+    if (!ctx.admin.isFullAdmin && ctx.admin.serverPermissions && admin.servers && servers) {
+        for (const [id, perms] of Object.entries(admin.servers as Record<string, string[]>)) {
+            if (!Object.hasOwn(ctx.admin.serverPermissions, id)) servers[id] = perms;
+        }
+    }
+
     //List changes
+    if (servers !== undefined && JSON.stringify(servers) !== JSON.stringify(admin.servers ?? null)) {
+        changes0.push(servers === null ? 'Now has every server.' : `Servers: ${JSON.stringify(servers)}.`);
+    }
     const permsAdded = permissions.filter((x: string) => !admin.permissions.includes(x));
     const permsRemoved = admin.permissions.filter((x: string) => !permissions.includes(x));
-    const changes: string[] = [];
+    const changes: string[] = changes0;
     if (permsAdded.includes('all_permissions')) {
         changes.push('Added all permissions.');
     } else {
@@ -246,7 +304,7 @@ async function handleEdit(ctx: AuthedCtx) {
         } else {
             logMessage += '. No changes were made.';
         }
-        await txCore.adminStore.editAdmin(name, null, citizenfxData, discordData, permissions);
+        await txCore.adminStore.editAdmin(name, null, citizenfxData, discordData, permissions, servers);
         ctx.admin.logAction(logMessage);
         return ctx.send({ type: 'success', refresh: true });
     } catch (error) {

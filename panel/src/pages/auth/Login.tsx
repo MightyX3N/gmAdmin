@@ -72,6 +72,11 @@ export default function Login() {
     const [errorMessage, setErrorMessage] = useState<string | undefined>();
     const [isFetching, setIsFetching] = useState(false);
     const setLocation = useLocation()[1];
+    //with hosting and sign up on, people can make their own account
+    const [signupAllowed, setSignupAllowed] = useState(false);
+    useEffect(() => {
+        fetch('/auth/signup').then((r) => r.json()).then((d) => setSignupAllowed(!!d?.allowed)).catch(() => { });
+    }, []);
 
     const onError = (error: any) => {
         const { errorTitle, errorMessage } = processFetchError(error);
@@ -236,6 +241,12 @@ export default function Login() {
                         <LogInIcon className="inline mr-2 h-4 w-4" />
                     )} Sign in through Steam
                 </Button>
+                {signupAllowed && (
+                    <button type="button" className="text-sm text-muted-foreground hover:text-foreground hover:underline"
+                        onClick={() => setLocation('/signup')} data-testid="goto-signup">
+                        No account yet? Create one
+                    </button>
+                )}
             </CardContent>
         </form>
     );

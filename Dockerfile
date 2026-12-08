@@ -3,16 +3,18 @@
 
 #### Build ####
 FROM node:22-bookworm-slim AS build
+# git: the build clones Pelican's egg collections for the game library
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY core/package.json core/package.json
 COPY panel/package.json panel/package.json
 COPY shared/package.json shared/package.json
-COPY hub/package.json hub/package.json
 RUN npm ci --no-audit --no-fund --ignore-scripts
 COPY . .
 ARG GMADMIN_VERSION
-RUN GMADMIN_VERSION=${GMADMIN_VERSION} npx tsx scripts/build/gmadmin.ts
+ARG GMADMIN_COMMIT
+RUN GMADMIN_VERSION=${GMADMIN_VERSION} GMADMIN_COMMIT=${GMADMIN_COMMIT} npx tsx scripts/build/gmadmin.ts
 
 
 #### Runtime ####

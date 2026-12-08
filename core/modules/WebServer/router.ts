@@ -40,7 +40,8 @@ export default () => {
     //Authentication
     router.get('/auth/self', apiAuthMw, routes.auth_self);
     router.post('/auth/password', authLimiter, routes.auth_verifyPassword);
-    router.get('/auth/hub', authLimiter, routes.auth_hubLogin);
+    router.get('/auth/signup', routes.auth_signupInfo);
+    router.post('/auth/signup', authLimiter, routes.auth_signupSave);
     router.post('/auth/logout', authLimiter, routes.auth_logout);
     router.post('/auth/addMaster/pin', authLimiter, routes.auth_addMasterPin);
     router.post('/auth/addMaster/callback', authLimiter, routes.auth_addMasterCallback);
@@ -119,6 +120,18 @@ export default () => {
     router.get('/gmadmin/servers', apiAuthMw, routes.gmadmin_serversList);
     router.post('/gmadmin/servers/add', apiAuthMw, routes.gmadmin_serversAdd);
     router.post('/gmadmin/servers/:id/remove', apiAuthMw, routes.gmadmin_serversRemove);
+    router.get('/gmadmin/node-server', apiAuthMw, routes.gmadmin_nodeServerGet);
+    router.get('/gmadmin/admins', apiAuthMw, routes.gmadmin_adminsList);
+    router.get('/gmadmin/content', apiAuthMw, routes.gmadmin_contentInfo);
+    router.get('/gmadmin/content/search', apiAuthMw, routes.gmadmin_contentSearch);
+    router.post('/gmadmin/content/install', apiAuthMw, routes.gmadmin_contentInstall);
+    router.post('/gmadmin/content/remove', apiAuthMw, routes.gmadmin_contentRemove);
+    router.post('/gmadmin/admins/hosting', apiAuthMw, routes.gmadmin_adminHostingSet);
+    router.get('/gmadmin/account', apiAuthMw, routes.gmadmin_accountGet);
+    router.post('/gmadmin/account/api-keys', apiAuthMw, routes.gmadmin_accountApiKeyAdd);
+    router.post('/gmadmin/account/api-keys/:id/delete', apiAuthMw, routes.gmadmin_accountApiKeyDelete);
+    router.post('/gmadmin/node-server', apiAuthMw, routes.gmadmin_nodeServerUpdate);
+    router.post('/gmadmin/node-server/reinstall', apiAuthMw, routes.gmadmin_nodeServerReinstall);
     router.get('/gmadmin/game', apiAuthMw, routes.gmadmin_gameGet);
     router.post('/gmadmin/game', apiAuthMw, routes.gmadmin_gameSave);
     router.get('/gmadmin/serverUpdate', apiAuthMw, routes.gmadmin_serverUpdateGet);

@@ -1,3 +1,4 @@
+import { sfs } from '@modules/Hosting/serverFs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -166,19 +167,20 @@ export const readRawCFGFile = async (cfgPath: string) => {
         throw new Error('File path must be absolute.');
     }
 
-    //Validating file existence
-    if (!fs.existsSync(cfgPath)) {
+    //Validating file existence (on a node on another machine it is read through the node)
+    const st = await sfs.stat(cfgPath).catch(() => null);
+    if (!st) {
         throw new Error("File doesn't exist or its unreadable.");
     }
 
     //Validating if its actually a file
-    if (!fs.lstatSync(cfgPath).isFile()) {
+    if (!st.isFile()) {
         throw new Error("File doesn't exist or its unreadable. Make sure to include the CFG file in the path, and not just the directory that contains it.");
     }
 
     //Reading file
     try {
-        return await fsp.readFile(cfgPath, 'utf8');
+        return await sfs.readText(cfgPath);
     } catch (error) {
         throw new Error('Cannot read CFG file.');
     }
@@ -685,6 +687,27 @@ export const validateFixServerConfig = async (cfgPath: string, serverDataPath: s
  * Used whenever a user wants to modify server.cfg.
  * Returns if saved, and warnings
  */
+/**
+ * Saves a game's cfg as it is (with a backup): game servers other than FXServer have no cfg rules gmAdmin checks
+ */
+export const saveGameCfgFile = async (cfgInputString: string, cfgPath: string, serverDataPath: string) => {
+    if (typeof cfgInputString !== 'string') throw new Error('cfgInputString expected to be string.');
+    const cfgAbsolutePath = resolveCFGFilePath(cfgPath, serverDataPath);
+    const dataRoot = path.resolve(serverDataPath);
+    if (cfgAbsolutePath !== dataRoot && !cfgAbsolutePath.startsWith(dataRoot + path.sep)) {
+        throw new Error('The cfg file must be inside the server folder.');
+    }
+    try {
+        if (await sfs.exists(cfgAbsolutePath)) {
+            await sfs.writeFile(`${cfgAbsolutePath}.bkp`, await sfs.readFile(cfgAbsolutePath));
+        }
+        await sfs.writeFile(cfgAbsolutePath, cfgInputString);
+    } catch (error) {
+        throw new Error(`Failed to save the cfg file: ${(error as Error).message}`);
+    }
+    return { success: true, errors: undefined, warnings: undefined };
+};
+
 export const validateModifyServerConfig = async (
     cfgInputString: string,
     cfgPath: string,

@@ -70,7 +70,7 @@ if (window.location.pathname === '/whitelist') {
 }
 
 //Rendering auth or main pages depending on if the user is authenticated
-const authRoutePrefixes = ['/login', '/addMaster'];
+const authRoutePrefixes = ['/login', '/signup', '/addMaster'];
 const isAuthRoute = (pathname: string) => {
     return authRoutePrefixes.some(prefix => pathname.startsWith(prefix));
 }

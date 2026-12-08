@@ -3,6 +3,7 @@
  * Usage: npx tsx scripts/build/gmadmin.ts [--skip-panel]
  * The version comes from GMADMIN_VERSION or the root package.json.
  */
+import { EGG_REPOS, buildEggLibrary } from './eggs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
@@ -68,14 +69,41 @@ copy('plugins');
 copy('docs');
 copy('locale');
 copy('README.md');
-copy('scripts/hub-runtime', 'hub-runtime');
 copy('LICENSE');
+
+//The game library for servers on nodes: Pelican's eggs (MIT). GMADMIN_EGGS_SRC (or HUB_EGGS_SRC) can point
+//to a folder with the repos already cloned, otherwise they are cloned into .cache/eggs.
+{
+    let eggsSrc = process.env.GMADMIN_EGGS_SRC ?? process.env.HUB_EGGS_SRC;
+    if (!eggsSrc) {
+        eggsSrc = path.join(root, '.cache/eggs');
+        fs.mkdirSync(eggsSrc, { recursive: true });
+        for (const { repo } of EGG_REPOS) {
+            const dir = path.join(eggsSrc, repo);
+            if (!fs.existsSync(dir)) {
+                execSync(`git clone -q --depth 1 https://github.com/pelican-eggs/${repo} ${dir}`, { stdio: 'inherit' });
+            }
+        }
+    }
+    const count = buildEggLibrary(path.resolve(eggsSrc), path.join(dist, 'eggs'));
+    console.log(`Game library: ${count} games`);
+}
+
 fs.writeFileSync(path.join(dist, 'package.json'), JSON.stringify({
     name: 'gmadmin',
     version,
     type: 'commonjs',
     private: true,
 }, null, 2));
+//Which commit this build is (shown in the panel, so a published image can be checked)
+{
+    let commit = process.env.GMADMIN_COMMIT ?? '';
+    if (!commit) {
+        try { commit = execSync('git rev-parse HEAD', { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { }
+    }
+    fs.writeFileSync(path.join(dist, 'build.json'), JSON.stringify({ version, commit: commit.slice(0, 7), builtAt: new Date().toISOString() }));
+}
+
 //Stamp the version into the companion addon
 const addonInfo = path.join(dist, 'gmod', 'gmadmin', 'lua', 'gmadmin', 'sh_version.lua');
 fs.writeFileSync(addonInfo, `GMADMIN = GMADMIN or {}\nGMADMIN.AddonVersion = "${version}"\n`);

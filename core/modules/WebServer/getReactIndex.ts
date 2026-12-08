@@ -1,4 +1,5 @@
 const modulename = 'WebCtxUtils';
+import fs from 'node:fs';
 import fsp from "node:fs/promises";
 import path from "node:path";
 import type { InjectedTxConsts, ThemeType } from '@shared/otherTypes';
@@ -120,6 +121,7 @@ export default async function getReactIndex(ctx: CtxWithVars | AuthedCtx) {
         fxsVersion: txEnv.fxsVersionTag,
         fxsOutdated: txCore.updateChecker.fxsUpdateData,
         txaVersion: txEnv.txaVersion,
+        buildCommit: buildCommit(),
         txaOutdated: txCore.updateChecker.txaUpdateData,
         serverTimezone,
         isWindows: txEnv.isWindows,
@@ -203,4 +205,17 @@ export default async function getReactIndex(ctx: CtxWithVars | AuthedCtx) {
     }
 
     return htmlOut;
+}
+
+
+/** The commit this gmAdmin was built from (build.json next to it), to tell builds apart */
+let cachedCommit: string | undefined;
+function buildCommit() {
+    if (cachedCommit !== undefined) return cachedCommit;
+    try {
+        cachedCommit = String(JSON.parse(fs.readFileSync(path.join(txEnv.txaPath, 'build.json'), 'utf8')).commit ?? '');
+    } catch {
+        cachedCommit = '';
+    }
+    return cachedCommit;
 }

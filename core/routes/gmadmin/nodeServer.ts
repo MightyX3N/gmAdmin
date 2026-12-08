@@ -1,0 +1,102 @@
+const modulename = 'WebServer:NodeServer';
+import consoleFactory from '@lib/console';
+import { serverContext } from '@lib/serverContext';
+import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
+import { hostedOf } from '@modules/Hosting/hostedServers';
+import { gameMinimums, getServer, reinstallServer, serverPublic, updateServer, UserError } from '@modules/Hosting/servers';
+import { hostingEnabled, hostingUserFor, poolPublic } from '@modules/Hosting/accounts';
+import { getGame } from '@modules/Hosting/games';
+import { measuredUsage } from '@modules/Hosting/usage';
+const console = consoleFactory(modulename);
+
+/**
+ * Changing what a server gets from its node: admins with all permissions, and (with hosting on) its owner, within their pool
+ */
+const managerOf = (ctx: AuthedCtx, hosted: { owner_id: number }) => {
+    if (ctx.admin.isFullAdmin) return { user: hostingUserFor(ctx.admin.name, true), isAdmin: true };
+    if (!hostingEnabled()) return null;
+    const me = hostingUserFor(ctx.admin.name, false);
+    return hosted.owner_id === me.id ? { user: me, isAdmin: false } : null;
+};
+
+/** The node server behind the server this request is for, if it runs on a node */
+const currentHosted = () => {
+    const srv = serverContext.current();
+    if (!srv || srv.runner !== 'wings') return undefined;
+    return hostedOf(srv.id);
+};
+
+/**
+ * GET /gmadmin/node-server: what the current server gets on its node (null when gmAdmin runs it itself)
+ */
+export const nodeServerGet = async (ctx: AuthedCtx) => {
+    const hosted = currentHosted();
+    if (!hosted) return ctx.send({ server: null });
+    const game = getGame(hosted.game_id);
+    return ctx.send({
+        server: serverPublic(hosted.id),
+        minimums: game ? gameMinimums(game) : null,
+        measured: game ? measuredUsage(game.id) : null,
+        images: game ? JSON.parse(game.docker_images) as Record<string, string> : {},
+        pool: (() => {
+            const m = managerOf(ctx, hosted);
+            return m && !m.isAdmin ? poolPublic(m.user) : null;
+        })(),
+        canManage: !!managerOf(ctx, hosted),
+        isFullAdmin: ctx.admin.isFullAdmin,
+    });
+};
+
+/**
+ * POST /gmadmin/node-server: new name, resources, startup values or image
+ */
+export const nodeServerUpdate = async (ctx: AuthedCtx) => {
+    const hosted = currentHosted();
+    if (!hosted) return ctx.send({ error: 'This server does not run on a node.' });
+    const manager = managerOf(ctx, hosted);
+    if (!manager) return ctx.send({ error: 'Only admins with all permissions or the server\'s owner can change this.' });
+    const b = (ctx.request.body ?? {}) as any;
+    try {
+        await updateServer(hosted, {
+            name: b.name,
+            memory: b.memory,
+            disk: b.disk,
+            cpu: b.cpu,
+            environment: b.environment,
+            image: b.image,
+        }, { user: manager.user, isAdmin: manager.isAdmin, ip: ctx.ip });
+        //the panel shows the same name
+        const fresh = getServer(hosted.id)!;
+        if (fresh.name !== txConfig.general.serverName) {
+            txCore.configStore.saveConfigs({ general: { serverName: fresh.name } }, ctx.admin.name);
+        }
+        ctx.admin.logAction(`Changed the node settings of server ${serverContext.current()?.id}.`);
+        return ctx.send({ success: true, server: serverPublic(hosted.id) });
+    } catch (error) {
+        if (error instanceof UserError) return ctx.send({ error: error.message });
+        console.error(`Failed to change a node server: ${(error as Error).message}`);
+        return ctx.send({ error: `Could not save: ${(error as Error).message}` });
+    }
+};
+
+/**
+ * POST /gmadmin/node-server/reinstall: stops the server and runs the game's install script again
+ */
+export const nodeServerReinstall = async (ctx: AuthedCtx) => {
+    const hosted = currentHosted();
+    if (!hosted) return ctx.send({ error: 'This server does not run on a node.' });
+    const manager = managerOf(ctx, hosted);
+    if (!manager) return ctx.send({ error: 'Only admins with all permissions or the server\'s owner can reinstall it.' });
+    if (hosted.status === 'installing') return ctx.send({ error: 'It is already being installed.' });
+    try {
+        //Wings only reinstalls a stopped server
+        const wasRunning = !txCore.fxRunner.isIdle;
+        if (wasRunning) await txCore.fxRunner.killServer('reinstall', ctx.admin.name);
+        await reinstallServer(getServer(hosted.id)!, { user: manager.user, ip: ctx.ip }, wasRunning);
+        ctx.admin.logAction(`Reinstalled server ${serverContext.current()?.id}.`);
+        return ctx.send({ success: true });
+    } catch (error) {
+        if (error instanceof UserError) return ctx.send({ error: error.message });
+        return ctx.send({ error: `Could not reinstall: ${(error as Error).message}` });
+    }
+};

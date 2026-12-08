@@ -1,5 +1,6 @@
 import path from 'node:path';
 import fse from 'fs-extra';
+import { sfs, isRemotePath } from '@modules/Hosting/serverFs';
 import type { SpawnContext } from '../types';
 import consoleFactory from '@lib/console';
 import localeMap from '@shared/localeMap';
@@ -51,14 +52,25 @@ export const getGamePhrases = () => {
  * the addon reads and deletes, and only `gmadmin_event <id>` goes through the console.
  */
 let eventSeq = 0;
-export const writeEventFile = (dataPath: string, eventType: string, data: object) => {
+const nextEventId = () => {
     eventSeq = (eventSeq + 1) % 1_000_000;
-    const id = `${Date.now().toString(36)}${eventSeq.toString(36)}`;
+    return `${Date.now().toString(36)}${eventSeq.toString(36)}`;
+};
+export const writeEventFile = (dataPath: string, eventType: string, data: object) => {
+    const id = nextEventId();
     const dir = path.join(dataPath, 'garrysmod', 'data', 'gmadmin', 'events');
     fse.ensureDirSync(dir);
     fse.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ type: eventType, data: data ?? {} }));
     return id;
 };
+/** The same for a server on a node on another machine (written through its node) */
+export const writeEventFileRemote = async (dataPath: string, eventType: string, data: object) => {
+    const id = nextEventId();
+    const file = path.join(dataPath, 'garrysmod', 'data', 'gmadmin', 'events', `${id}.json`);
+    await sfs.writeFile(file, JSON.stringify({ type: eventType, data: data ?? {} }));
+    return id;
+};
+export { isRemotePath };
 
 /**
  * Copies the gmAdmin companion addon (lua that talks to the panel) into garrysmod/addons.
@@ -70,8 +82,7 @@ export const installCompanionAddon = async (ctx: SpawnContext) => {
     if (!await fse.pathExists(src)) {
         throw new Error(`The companion addon is missing from the gmAdmin install (${src}).`);
     }
-    await fse.remove(dest);
-    await fse.copy(src, dest);
+    await sfs.copyInFromLocal(src, dest);
     console.verbose.log(`Companion addon installed to ${dest}`);
 };
 
@@ -81,7 +92,7 @@ export const installCompanionAddon = async (ctx: SpawnContext) => {
  */
 export const writeRuntimeFile = async (ctx: SpawnContext) => {
     const dest = path.join(ctx.dataPath, 'garrysmod', 'data', 'gmadmin', 'runtime.json');
-    await fse.outputJson(dest, {
+    await sfs.writeFile(dest, JSON.stringify({
         host: ctx.gmAdminEndpoint,
         token: ctx.luaComToken,
         version: ctx.gmAdminVersion,
@@ -92,7 +103,7 @@ export const writeRuntimeFile = async (ctx: SpawnContext) => {
         adminPermissions: Object.entries(txCore.adminStore.registeredPermissions as Record<string, string>)
             .map(([key, label]) => ({ key, label })),
         writtenAt: Date.now(),
-    });
+    }, null, 2));
     //Old event files from the last run
-    await fse.emptyDir(path.join(ctx.dataPath, 'garrysmod', 'data', 'gmadmin', 'events'));
+    await sfs.emptyDir(path.join(ctx.dataPath, 'garrysmod', 'data', 'gmadmin', 'events'));
 };

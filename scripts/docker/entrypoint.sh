@@ -16,6 +16,15 @@ if [ "$(id -u)" = "0" ]; then
             chown -R "$PUID:$PGID" "$dir"
         fi
     done
+    # The folder shared with Wings on this machine (gmAdmin writes Wings' config.yml there)
+    if [ -n "$GMADMIN_LOCAL_NODE_DIR" ]; then
+        mkdir -p "$GMADMIN_LOCAL_NODE_DIR"
+        chown "$PUID:$PGID" "$GMADMIN_LOCAL_NODE_DIR"
+        if [ -f "$GMADMIN_LOCAL_NODE_DIR/config.yml" ]; then chown "$PUID:$PGID" "$GMADMIN_LOCAL_NODE_DIR/config.yml"; fi
+    fi
+    # Files of game servers on this machine: Wings makes this folder for root only, so gmAdmin (another user)
+    # couldn't get into it to reach each server's folder (those belong to gmAdmin's user)
+    if [ -d /var/lib/pelican/volumes ]; then chmod 711 /var/lib/pelican/volumes; fi
     export HOME=/home/node
     exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups "$@"
 fi

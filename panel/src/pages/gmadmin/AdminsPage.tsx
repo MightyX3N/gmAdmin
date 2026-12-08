@@ -1,0 +1,361 @@
+import { useMemo, useState } from "react";
+import { CopyIcon, Loader2Icon, PencilIcon, PlusIcon, ShieldCheckIcon, Trash2Icon, TriangleAlertIcon, UsersIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { txToast } from "@/components/TxToaster";
+import { api, formatMb, useApi, type PoolInfo } from "@/pages/hosting/api";
+import { ConfirmButton, Empty, Field, PageTitle, SizeInput, copyText } from "@/pages/hosting/bits";
+import { cn } from "@/lib/utils";
+
+type Perm = { id: string, label: string, global: boolean, dangerous: boolean, group: 'players' | 'panel' };
+type AdminRow = {
+    name: string;
+    master: boolean;
+    isSelf: boolean;
+    steamId: string;
+    discordId: string;
+    permissions: string[];
+    servers: Record<string, string[]> | null;
+    pool: (PoolInfo & { canCreate: boolean }) | null;
+};
+type Limits = { memory?: number | null, disk?: number | null, cpu?: number | null, ports?: number | null };
+type AdminsResp = {
+    admins: AdminRow[];
+    permissions: Perm[];
+    servers: { id: string, name: string }[];
+    canEditMaster: boolean;
+    isFullAdmin: boolean;
+    myPermissions: string[];
+    myServers: Record<string, string[]> | null;
+    /** hosting on: accounts have pools */
+    hosting: { defaults: Limits } | null;
+};
+
+/** The legacy admin actions answer with { type, message } */
+const adminAction = async (action: 'add' | 'edit' | 'delete', body: object) => {
+    try {
+        const out = await api<any>('POST', `/adminManager/${action}`, body);
+        if (out?.type === 'danger' || out?.type === 'error') throw new Error(String(out.message ?? out.msg ?? 'Failed.').replace(/<br>/g, ' '));
+        return out;
+    } catch (error) {
+        txToast.error({ title: 'Error', msg: (error as Error).message });
+        return null;
+    }
+};
+
+function PermChecklist({ perms, value, onChange, disabled, testId }: {
+    perms: Perm[];
+    value: string[];
+    onChange: (v: string[]) => void;
+    disabled?: (p: Perm) => boolean;
+    testId?: string;
+}) {
+    const groups = [
+        { key: 'panel', title: 'Panel' },
+        { key: 'players', title: 'Players & in-game menu' },
+    ] as const;
+    const toggle = (id: string, on: boolean) => onChange(on ? [...new Set([...value, id])] : value.filter((v) => v !== id));
+    return (
+        <div className="grid gap-4 sm:grid-cols-2" data-testid={testId}>
+            {groups.map((g) => {
+                const list = perms.filter((p) => p.group === g.key);
+                if (!list.length) return null;
+                return (
+                    <div key={g.key} className="grid gap-1.5 content-start">
+                        <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{g.title}</div>
+                        {list.map((p) => (
+                            <label key={p.id} className={cn("flex items-center gap-2 text-sm", disabled?.(p) && "opacity-50")}>
+                                <Checkbox
+                                    checked={value.includes(p.id)}
+                                    disabled={disabled?.(p)}
+                                    onCheckedChange={(c) => toggle(p.id, c === true)}
+                                    data-perm={p.id}
+                                />
+                                <span className={cn(p.dangerous && "text-warning-inline")}>{p.label}</span>
+                            </label>
+                        ))}
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
+    data: AdminsResp;
+    editing: AdminRow | null;
+    open: boolean;
+    onOpenChange: (o: boolean) => void;
+    onSaved: (password?: string) => void;
+}) {
+    const isNew = !editing;
+    const [name, setName] = useState(editing?.name ?? '');
+    const [steam, setSteam] = useState(editing?.steamId ?? '');
+    const [discord, setDiscord] = useState(editing?.discordId ?? '');
+    const [perms, setPerms] = useState<string[]>(editing?.permissions ?? []);
+    //per server: every server the same, or only some servers each with its own permissions
+    const editorLimited = !data.isFullAdmin && !!data.myServers;
+    const [scope, setScope] = useState<'all' | 'some'>(editing?.servers || editorLimited ? 'some' : 'all');
+    const [servers, setServers] = useState<Record<string, string[]>>(editing?.servers ?? {});
+    const [saving, setSaving] = useState(false);
+    //hosting: if they can make servers, and in what pool
+    const startPool: Limits = editing?.pool?.limits ?? data.hosting?.defaults ?? {};
+    const [canCreate, setCanCreate] = useState(editing?.pool?.canCreate ?? true);
+    const [limits, setLimits] = useState<Limits>(startPool);
+
+    const isAll = perms.includes('all_permissions');
+    const globalPerms = data.permissions.filter((p) => p.global);
+    const serverPerms = data.permissions.filter((p) => !p.global);
+    const canGive = (p: Perm, serverId?: string) => {
+        if (data.isFullAdmin) return true;
+        if (serverId && data.myServers) return data.myServers[serverId]?.includes(p.id) ?? false;
+        return data.myPermissions.includes(p.id);
+    };
+
+    const save = async () => {
+        setSaving(true);
+        const body: any = {
+            name: name.trim(),
+            citizenfxID: steam.trim(),
+            discordID: discord.trim(),
+            permissions: scope === 'all' || isAll ? perms : perms.filter((p) => globalPerms.some((g) => g.id === p)),
+            servers: isAll ? null : scope === 'all' ? null : servers,
+        };
+        const out = await adminAction(isNew ? 'add' : 'edit', body);
+        if (out && data.hosting && data.isFullAdmin && !isAll) {
+            try {
+                const r = await api<any>('POST', '/gmadmin/admins/hosting', { name: body.name, canCreate, limits });
+                if (r?.error) throw new Error(r.error);
+            } catch (error) {
+                txToast.error({ title: 'Pool not saved', msg: (error as Error).message });
+            }
+        }
+        setSaving(false);
+        if (!out) return;
+        onSaved(out.type === 'showPassword' ? out.password : undefined);
+    };
+
+    return (
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent className="max-w-3xl max-h-[90dvh] overflow-y-auto" data-testid="admin-dialog">
+                <DialogHeader>
+                    <DialogTitle>{isNew ? 'Add admin' : `Edit ${editing!.name}`}</DialogTitle>
+                    <DialogDescription>
+                        {isNew ? 'They get a temporary password to log in with, and choose their own on the first login.' : 'Changes apply right away, also in game.'}
+                    </DialogDescription>
+                </DialogHeader>
+                <div className="grid gap-4">
+                    <div className="grid gap-4 sm:grid-cols-3">
+                        <Field label="Username">
+                            <Input value={name} disabled={!isNew} onChange={(e) => setName(e.target.value)} placeholder="up to 20 letters, numbers, _ . -" />
+                        </Field>
+                        <Field label="Steam" hint="SteamID64, STEAM_0:… or a profile link. For the in-game menu.">
+                            <Input value={steam} onChange={(e) => setSteam(e.target.value)} />
+                        </Field>
+                        <Field label="Discord ID" hint="Optional, for the Discord bot.">
+                            <Input value={discord} onChange={(e) => setDiscord(e.target.value)} />
+                        </Field>
+                    </div>
+
+                    {data.isFullAdmin && (
+                        <label className="flex items-center gap-2 text-sm font-medium">
+                            <Checkbox checked={isAll} onCheckedChange={(c) => setPerms(c === true ? ['all_permissions'] : [])} data-perm="all_permissions" />
+                            <span className="text-warning-inline">All permissions</span>
+                            <span className="text-muted-foreground font-normal">: every server, and managing gmAdmin itself (servers, nodes, admins)</span>
+                        </label>
+                    )}
+
+                    {!isAll && (<>
+                        <div className="grid gap-2">
+                            <div className="text-sm font-medium">Servers</div>
+                            <div className="flex flex-wrap gap-2">
+                                <Button type="button" size="sm" variant={scope === 'all' ? 'default' : 'outline'} disabled={editorLimited}
+                                    onClick={() => setScope('all')} data-testid="scope-all">Every server, same permissions</Button>
+                                <Button type="button" size="sm" variant={scope === 'some' ? 'default' : 'outline'}
+                                    onClick={() => setScope('some')} data-testid="scope-some">Only some servers</Button>
+                            </div>
+                        </div>
+
+                        {scope === 'all' ? (
+                            <Card className="p-4">
+                                <PermChecklist perms={data.permissions.filter((p) => p.id !== 'all_permissions')} value={perms} onChange={setPerms}
+                                    disabled={(p) => !canGive(p)} />
+                            </Card>
+                        ) : (<>
+                            {globalPerms.some((p) => p.id !== 'all_permissions') && (
+                                <Card className="p-4 grid gap-2">
+                                    <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">For gmAdmin itself</div>
+                                    {globalPerms.filter((p) => p.id !== 'all_permissions').map((p) => (
+                                        <label key={p.id} className={cn("flex items-center gap-2 text-sm", !canGive(p) && "opacity-50")}>
+                                            <Checkbox checked={perms.includes(p.id)} disabled={!canGive(p)} data-perm={p.id}
+                                                onCheckedChange={(c) => setPerms(c === true ? [...perms, p.id] : perms.filter((x) => x !== p.id))} />
+                                            <span className={cn(p.dangerous && "text-warning-inline")}>{p.label}</span>
+                                        </label>
+                                    ))}
+                                </Card>
+                            )}
+                            {data.servers.map((srv) => {
+                                const has = srv.id in servers;
+                                return (
+                                    <Card key={srv.id} className="p-4 grid gap-3" data-server={srv.id}>
+                                        <label className="flex items-center gap-2 font-medium">
+                                            <Checkbox checked={has} data-testid={`server-access-${srv.id}`}
+                                                onCheckedChange={(c) => setServers((s) => {
+                                                    const n = { ...s };
+                                                    if (c === true) n[srv.id] = n[srv.id] ?? [];
+                                                    else delete n[srv.id];
+                                                    return n;
+                                                })} />
+                                            {srv.name}
+                                        </label>
+                                        {has && (
+                                            <PermChecklist perms={serverPerms} value={servers[srv.id]}
+                                                onChange={(v) => setServers((s) => ({ ...s, [srv.id]: v }))}
+                                                disabled={(p) => !canGive(p, srv.id)} />
+                                        )}
+                                    </Card>
+                                );
+                            })}
+                        </>)}
+                    </>)}
+
+                    {data.hosting && data.isFullAdmin && !isAll && (
+                        <Card className="p-4 grid gap-3" data-testid="pool-editor">
+                            <div className="text-sm font-medium">Hosting</div>
+                            <label className="flex items-center gap-2 text-sm">
+                                <Checkbox checked={canCreate} onCheckedChange={(c) => setCanCreate(c === true)} data-testid="pool-can-create" />
+                                Can make their own servers on the nodes, in this pool
+                            </label>
+                            <div className="grid gap-3 sm:grid-cols-4">
+                                <Field label="RAM"><SizeInput value={limits.memory ?? null} allowEmpty placeholder="No limit" onChange={(v) => setLimits({ ...limits, memory: v })} /></Field>
+                                <Field label="Storage"><SizeInput value={limits.disk ?? null} allowEmpty placeholder="No limit" onChange={(v) => setLimits({ ...limits, disk: v })} /></Field>
+                                <Field label="CPU (%)">
+                                    <Input inputMode="numeric" placeholder="No limit" value={limits.cpu ?? ''}
+                                        onChange={(e) => setLimits({ ...limits, cpu: e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')) })} />
+                                </Field>
+                                <Field label="Ports">
+                                    <Input inputMode="numeric" placeholder="No limit" value={limits.ports ?? ''} data-testid="pool-ports"
+                                        onChange={(e) => setLimits({ ...limits, ports: e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')) })} />
+                                </Field>
+                            </div>
+                            {editing?.pool && (
+                                <p className="text-xs text-muted-foreground">
+                                    Using now: {formatMb(editing.pool.used.memory)} RAM (running), {formatMb(editing.pool.used.disk)} storage, {editing.pool.used.ports} ports.
+                                </p>
+                            )}
+                        </Card>
+                    )}
+                </div>
+                <DialogFooter>
+                    <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+                    <Button onClick={save} disabled={saving || !name.trim()} data-testid="admin-save">
+                        {saving && <Loader2Icon className="mr-2 h-4 w-4 animate-spin" />}{isNew ? 'Add admin' : 'Save'}
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+const accessText = (a: AdminRow, servers: AdminsResp['servers']) => {
+    if (a.master) return 'Master account';
+    if (a.permissions.includes('all_permissions')) return 'All permissions';
+    if (!a.servers) return `${a.permissions.length} permission${a.permissions.length === 1 ? '' : 's'} on every server`;
+    const names = Object.keys(a.servers).map((id) => servers.find((s) => s.id === id)?.name ?? id);
+    if (!names.length) return 'No servers';
+    return names.join(', ');
+};
+
+export default function AdminsPage() {
+    const swr = useApi<AdminsResp>('/gmadmin/admins');
+    const [dialog, setDialog] = useState<{ open: boolean, editing: AdminRow | null, key: number }>({ open: false, editing: null, key: 0 });
+    const [password, setPassword] = useState<string | null>(null);
+    const data = swr.data;
+    const sorted = useMemo(() => [...(data?.admins ?? [])].sort((a, b) => Number(b.master) - Number(a.master) || a.name.localeCompare(b.name)), [data]);
+
+    if (swr.error) {
+        return <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0">
+            <PageTitle title="Admins" icon={<UsersIcon />} />
+            <Empty icon={<ShieldCheckIcon />} title="No access">{(swr.error as Error).message}</Empty>
+        </div>;
+    }
+    if (!data) return <div className="p-8 flex justify-center"><Loader2Icon className="animate-spin" /></div>;
+
+    return (
+        <div className="w-full max-w-screen-lg mx-auto px-2 md:px-0 space-y-4" data-testid="admins-page">
+            <PageTitle title="Admins" icon={<UsersIcon />}>
+                <Button size="sm" onClick={() => setDialog({ open: true, editing: null, key: Date.now() })} data-testid="add-admin">
+                    <PlusIcon className="mr-2 h-4 w-4" />Add admin
+                </Button>
+            </PageTitle>
+            <Card className="divide-y">
+                {sorted.map((a) => (
+                    <div key={a.name} className="flex flex-wrap items-center gap-3 p-3" data-admin={a.name}>
+                        <div className="grow min-w-0">
+                            <div className="font-medium flex items-center gap-2">
+                                {a.name}
+                                {a.isSelf && <Badge variant="secondary">You</Badge>}
+                            </div>
+                            <div className="text-sm text-muted-foreground truncate">
+                                {accessText(a, data.servers)}
+                                {a.steamId && <> · Steam {a.steamId}</>}
+                                {a.discordId && <> · Discord {a.discordId}</>}
+                            </div>
+                        </div>
+                        <Button size="sm" variant="outline" disabled={a.isSelf || (a.master && !data.canEditMaster)}
+                            title={a.isSelf ? 'Change your own account from the menu at the top right' : undefined}
+                            onClick={() => setDialog({ open: true, editing: a, key: Date.now() })} aria-label={`Edit ${a.name}`}>
+                            <PencilIcon className="mr-2 h-4 w-4" />Edit
+                        </Button>
+                        {!a.master && !a.isSelf && (
+                            <ConfirmButton
+                                label="Delete"
+                                size="sm"
+                                icon={<Trash2Icon className="mr-2 h-4 w-4" />}
+                                title={`Delete ${a.name}?`}
+                                message="They can't log in anymore, and lose their in-game admin menu."
+                                onConfirm={async () => {
+                                    if (await adminAction('delete', { name: a.name })) swr.mutate();
+                                }}
+                            />
+                        )}
+                    </div>
+                ))}
+            </Card>
+            {dialog.open && (
+                <AdminDialog
+                    key={dialog.key}
+                    data={data}
+                    editing={dialog.editing}
+                    open={dialog.open}
+                    onOpenChange={(o) => setDialog((d) => ({ ...d, open: o }))}
+                    onSaved={(pwd) => {
+                        setDialog((d) => ({ ...d, open: false }));
+                        if (pwd) setPassword(pwd);
+                        else txToast.success('Saved.');
+                        swr.mutate();
+                    }}
+                />
+            )}
+            <Dialog open={!!password} onOpenChange={(o) => !o && setPassword(null)}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Admin added</DialogTitle>
+                        <DialogDescription>Give them this temporary password. They choose their own on the first login.</DialogDescription>
+                    </DialogHeader>
+                    <div className="flex gap-2">
+                        <Input readOnly value={password ?? ''} className="font-mono text-center" data-testid="new-admin-password" />
+                        <Button variant="outline" onClick={() => copyText(password ?? '')} aria-label="Copy"><CopyIcon className="h-4 w-4" /></Button>
+                    </div>
+                    <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+                        <TriangleAlertIcon className="h-3.5 w-3.5" />It is only shown now.
+                    </p>
+                </DialogContent>
+            </Dialog>
+        </div>
+    );
+}

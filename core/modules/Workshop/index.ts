@@ -1,3 +1,4 @@
+import { sfs, isRemotePath } from '@modules/Hosting/serverFs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -49,13 +50,53 @@ export type WorkshopItemDetails = {
 
 
 /**
- * Extracts a .gma with gmad (shipped with every GMod dedicated server in bin/)
+ * Reads a .gma and writes its files (for servers whose install isn't on this machine, so gmad isn't here).
+ * Format: "GMAD", version, steamid, timestamp, [required content], name, description, author, addon version,
+ * the file list (number, name, size, crc) ending with 0, then every file's bytes in order.
+ */
+export const extractGmaJs = async (gmaPath: string, outDir: string) => {
+    const buf = await fsp.readFile(gmaPath);
+    if (buf.toString('ascii', 0, 4) !== 'GMAD') throw new Error('Not a .gma file.');
+    let o = 4;
+    const version = buf[o]; o += 1;
+    o += 16; //steamid + timestamp
+    const str = () => {
+        const end = buf.indexOf(0, o);
+        if (end === -1) throw new Error('The .gma file is cut off.');
+        const out = buf.toString('utf8', o, end);
+        o = end + 1;
+        return out;
+    };
+    if (version > 1) while (str() !== '') { }
+    str(); str(); str(); //name, description, author
+    o += 4; //addon version
+    const files: { name: string, size: number }[] = [];
+    while (true) {
+        const num = buf.readUInt32LE(o); o += 4;
+        if (num === 0) break;
+        const name = str();
+        const size = Number(buf.readBigInt64LE(o)); o += 8;
+        o += 4; //crc
+        files.push({ name, size });
+    }
+    const root = path.resolve(outDir);
+    for (const f of files) {
+        const target = path.resolve(root, f.name.replace(/\\/g, '/'));
+        if (!target.startsWith(root + path.sep)) throw new Error(`The .gma has an unsafe path: ${f.name}`);
+        if (o + f.size > buf.length) throw new Error('The .gma file is cut off.');
+        await fse.outputFile(target, buf.subarray(o, o + f.size));
+        o += f.size;
+    }
+};
+
+/**
+ * Extracts a .gma with gmad (shipped with every GMod dedicated server in bin/), or without it if it isn't here
  */
 export const extractGma = (serverPath: string, gmaPath: string, outDir: string) => {
     return new Promise<void>((resolve, reject) => {
         const candidates = ['gmad_linux', 'gmad'].map((n) => path.join(serverPath, 'bin', n));
         const gmad = candidates.find((c) => fs.existsSync(c));
-        if (!gmad) return reject(new Error('gmad was not found in the server\'s bin folder (is the server installed?).'));
+        if (!gmad) return extractGmaJs(gmaPath, outDir).then(resolve, reject);
         const child = spawn(gmad, ['extract', '-file', gmaPath, '-out', outDir], {
             cwd: path.dirname(gmad),
             env: { ...process.env, LD_LIBRARY_PATH: path.dirname(gmad) },
@@ -238,7 +279,7 @@ export default class Workshop {
         const item = this.data.items.find((i) => i.id === id);
         if (!item) throw new Error('Item not found.');
         if (item.fileName) {
-            await fse.remove(path.join(this.addonsPath, item.fileName)).catch(() => { });
+            await sfs.rm(path.join(this.addonsPath, item.fileName)).catch(() => { });
         }
         this.data.items = this.data.items.filter((i) => i.id !== id);
         await this.save();
@@ -266,14 +307,15 @@ export default class Workshop {
             }
             const detailsMap = new Map(details.map((d) => [d.id, d]));
             if (opts.onlyOutdated) {
-                targets = targets.filter((t) => {
+                const keep = await Promise.all(targets.map(async (t) => {
                     const d = detailsMap.get(t.id);
-                    const onDisk = t.fileName && fs.existsSync(path.join(this.addonsPath, t.fileName));
+                    const onDisk = t.fileName && await sfs.exists(path.join(this.addonsPath, t.fileName));
                     if (!onDisk) return true;
                     //Installed by an older version as a loose .gma (GMod doesn't mount those)
                     if (t.fileName!.endsWith('.gma')) return true;
                     return !!d?.timeUpdated && d.timeUpdated !== t.downloadedVersion;
-                });
+                }));
+                targets = targets.filter((_, i) => keep[i]);
             }
             if (!targets.length) {
                 this.log('All Workshop items are up to date.');
@@ -289,7 +331,7 @@ export default class Workshop {
 
             let updated = 0;
             let failed = 0;
-            await fse.ensureDir(this.addonsPath);
+            await sfs.mkdir(this.addonsPath);
             for (const item of targets) {
                 const itemDir = path.join(res.contentDir, item.id);
                 try {
@@ -314,10 +356,15 @@ export default class Workshop {
                         gmadmin: true,
                     }, { spaces: 2 });
                     if (item.fileName && item.fileName !== newName) {
-                        await fse.remove(path.join(this.addonsPath, item.fileName)).catch(() => { });
+                        await sfs.rm(path.join(this.addonsPath, item.fileName)).catch(() => { });
                     }
-                    await fse.remove(path.join(this.addonsPath, newName));
-                    await fse.move(tmpOut, path.join(this.addonsPath, newName));
+                    if (isRemotePath(this.addonsPath)) {
+                        await sfs.copyInFromLocal(tmpOut, path.join(this.addonsPath, newName));
+                        await fse.remove(tmpOut);
+                    } else {
+                        await fse.remove(path.join(this.addonsPath, newName));
+                        await fse.move(tmpOut, path.join(this.addonsPath, newName));
+                    }
                     const d = detailsMap.get(item.id);
                     item.fileName = newName;
                     item.downloadedAt = Date.now();
@@ -372,6 +419,6 @@ export default class Workshop {
             }
         }
         const luaPath = path.join(ctx.dataPath, 'garrysmod', 'addons', 'gmadmin', 'lua', 'autorun', 'server', 'gmadmin_workshop.lua');
-        await fse.outputFile(luaPath, this.getClientDownloadLua());
+        await sfs.writeFile(luaPath, this.getClientDownloadLua());
     }
 }

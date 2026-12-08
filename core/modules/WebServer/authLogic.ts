@@ -4,6 +4,8 @@ import { txEnv } from '@core/globalData';
 import consoleFactory from '@lib/console';
 import type { SessToolsType } from "./middlewares/sessionMws";
 import { ReactAuthDataType } from "@shared/authApiTypes";
+import { serverContext } from '@lib/serverContext';
+import { GLOBAL_ONLY_PERMS } from '@modules/AdminStore';
 const console = consoleFactory(modulename);
 
 
@@ -13,7 +15,10 @@ const console = consoleFactory(modulename);
 export class AuthedAdmin {
     public readonly name: string;
     public readonly isMaster: boolean;
-    public readonly permissions: string[];
+    /** Permissions on every server (or only the gmAdmin-wide ones, for admins with per-server permissions) */
+    public readonly globalPermissions: string[];
+    /** Only these servers, each with its own permissions (undefined: the same permissions on every server) */
+    public readonly serverPermissions?: Record<string, string[]>;
     public readonly isTempPassword: boolean;
     public readonly profilePicture: string | undefined;
     public readonly csrfToken?: string;
@@ -21,12 +26,41 @@ export class AuthedAdmin {
     constructor(vaultAdmin: any, csrfToken?: string) {
         this.name = vaultAdmin.name;
         this.isMaster = vaultAdmin.master;
-        this.permissions = vaultAdmin.permissions;
+        this.globalPermissions = Array.isArray(vaultAdmin.permissions) ? vaultAdmin.permissions : [];
+        if (vaultAdmin.servers && typeof vaultAdmin.servers === 'object') this.serverPermissions = vaultAdmin.servers;
         this.isTempPassword = (typeof vaultAdmin.password_temporary !== 'undefined');
         this.csrfToken = csrfToken;
 
         const cachedPfp = txCore.cacheStore.get(`admin:picture:${vaultAdmin.name}`);
         this.profilePicture = typeof cachedPfp === 'string' ? cachedPfp : undefined;
+    }
+
+    /** Full admins (master or all permissions) manage gmAdmin itself: servers, nodes, admins... */
+    public get isFullAdmin() {
+        return this.isMaster || this.globalPermissions.includes('all_permissions');
+    }
+
+    /** If this admin can see a server at all */
+    public canAccessServer(serverId: string | undefined) {
+        if (this.isFullAdmin || !this.serverPermissions) return true;
+        return !!serverId && Object.hasOwn(this.serverPermissions, serverId);
+    }
+
+    /** The servers this admin can see (undefined: all of them) */
+    public get accessibleServerIds() {
+        if (this.isFullAdmin || !this.serverPermissions) return undefined;
+        return Object.keys(this.serverPermissions);
+    }
+
+    /**
+     * Permissions on the server this request is for
+     */
+    public get permissions(): string[] {
+        if (this.isFullAdmin || !this.serverPermissions) return this.globalPermissions;
+        const global = this.globalPermissions.filter((p) => GLOBAL_ONLY_PERMS.includes(p));
+        const srvId = serverContext.current()?.id;
+        const onServer = srvId ? this.serverPermissions[srvId] ?? [] : [];
+        return [...new Set([...global, ...onServer])];
     }
 
     /**
@@ -270,6 +304,9 @@ export const nuiAuthLogic = (
                 return failResp('nui_admin_not_found');
             }
         }
+        //admins with access to some servers only are not admins on the others
+        const authed = new AuthedAdmin(vaultAdmin, undefined);
+        if (!authed.canAccessServer(serverContext.current()?.id)) return failResp('nui_admin_not_found');
         return successResp(vaultAdmin, undefined);
     } catch (error) {
         console.debug(`Error validating session data: ${(error as Error).message}`);

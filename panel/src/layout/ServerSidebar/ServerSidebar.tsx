@@ -9,8 +9,10 @@ import ServerSchedule from './ServerSchedule';
 
 type ServerSidebarProps = {
     isSheet?: boolean;
+    /** false: this admin has no server open (none they can access) */
+    hasServer?: boolean;
 };
-export function ServerSidebar({ isSheet }: ServerSidebarProps) {
+export function ServerSidebar({ isSheet, hasServer = true }: ServerSidebarProps) {
     return (
         <aside
             className={cn(
@@ -23,10 +25,10 @@ export function ServerSidebar({ isSheet }: ServerSidebarProps) {
                 'flex flex-col gap-3',
             )}>
                 <ServerSwitcher />
-                <ServerMenu />
+                {hasServer && <ServerMenu />}
             </div>
             <hr className={isSheet ? 'block' : 'hidden'} />
-            <div className={cn(
+            {hasServer && <div className={cn(
                 !isSheet && 'rounded-xl border bg-card text-card-foreground shadow-sm p-4',
                 'flex flex-col gap-4'
             )}>
@@ -36,7 +38,7 @@ export function ServerSidebar({ isSheet }: ServerSidebarProps) {
                 <ServerControls />
                 <ServerStatus />
                 <ServerSchedule />
-            </div>
+            </div>}
             <hr className={isSheet ? 'block' : 'hidden'} />
 
 
@@ -47,6 +49,7 @@ export function ServerSidebar({ isSheet }: ServerSidebarProps) {
                         window.txConsts.txaVersion.includes('-') && 'text-destructive-inline font-semibold',
                     )}>
                         gmAdmin <strong>v{window.txConsts.txaVersion}</strong>
+                        {window.txConsts.buildCommit && <span className="opacity-70"> ({window.txConsts.buildCommit})</span>}
                     </span>
                 </div>
             ) : null}

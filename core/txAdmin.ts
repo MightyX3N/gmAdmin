@@ -24,6 +24,7 @@ import UpdateChecker from '@modules/UpdateChecker';
 import GameAdapters from '@modules/GameAdapters';
 import Workshop from '@modules/Workshop';
 import PluginManager from '@modules/PluginManager';
+import Hosting from '@modules/Hosting';
 const console = consoleFactory();
 
 
@@ -53,6 +54,7 @@ export type TxCoreType = {
     translator: Translator;
     updateChecker: UpdateChecker;
     webServer: WebServer;
+    hosting: Hosting;
 }
 
 /**
@@ -220,18 +222,20 @@ const makeInstance = (id: string, runner: ServerRunnerKind): ServerInstance => (
  * Adds a server to gmAdmin while it runs. It starts like the main server does at boot:
  * not configured yet, until its setup is saved.
  */
-export const addServer = async (runner: ServerRunnerKind = 'local') => {
+export const addServer = async (runner: ServerRunnerKind = 'local', initialConfig?: Record<string, any>) => {
     let id: string;
     do {
         id = Math.random().toString(36).slice(2, 8);
     } while (serverContext.get(id) || id === MAIN_SERVER_ID);
     const server = makeInstance(id, runner);
-    const port = await pickGamePort();
-    ensureServerFolder(server.profilePath, port ? { server: { gameSettings: { port } } } : undefined);
+    //a server on a node comes with its config (ports from the node), a local one gets a free port here
+    const port = initialConfig ? null : await pickGamePort();
+    ensureServerFolder(server.profilePath, initialConfig ?? (port ? { server: { gameSettings: { port } } } : undefined));
     writeStoredServers([...readStoredServers(), { id, runner, createdAt: Date.now() }]);
     serverContext.add(server);
     bootServerModules(server);
-    serverContext.run(server, () => txCore.fxRunner.signalStartReady());
+    //a server on a node starts once its install finished (the install watcher does that)
+    if (runner === 'local') serverContext.run(server, () => txCore.fxRunner.signalStartReady());
     console.ok(`Added server ${id}.`);
     return server;
 };
@@ -256,6 +260,8 @@ export const removeServer = async (id: string) => {
     try {
         fs.renameSync(server.profilePath, `${server.profilePath}.removed-${Date.now()}`);
     } catch { }
+    //nobody keeps access to a server that is gone
+    await txCore.adminStore.forgetServer(id).catch(() => { });
     console.ok(`Removed server ${id}.`);
 };
 
@@ -285,6 +291,7 @@ export default function bootTxAdmin() {
         shared.adminStore = start(AdminStore);
         shared.webServer = start(WebServer);
         shared.translator = start(Translator);
+        shared.hosting = start(Hosting);
     });
 
     //Per-server modules: the main server, then the others

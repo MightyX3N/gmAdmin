@@ -1,0 +1,84 @@
+const modulename = 'WebServer:Account';
+import consoleFactory from '@lib/console';
+import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
+import { all, run } from '@modules/Hosting/db';
+import { createApiKey } from '@modules/Hosting/auth';
+import { listGames } from '@modules/Hosting/games';
+import { gamePublic } from '@modules/Hosting/routes/client';
+import { findHostingUser, hostingEnabled, hostingUserFor, poolPublic, signupAllowed } from '@modules/Hosting/accounts';
+import { getUser, updateUser } from '@modules/Hosting/users';
+import { UserError } from '@modules/Hosting/servers';
+const console = consoleFactory(modulename);
+
+/**
+ * GET /gmadmin/account: what this admin can do with hosting (their pool, the games they can make servers of)
+ */
+export const accountGet = async (ctx: AuthedCtx) => {
+    const enabled = hostingEnabled();
+    const isFull = ctx.admin.isFullAdmin;
+    if (!enabled && !isFull) return ctx.send({ hosting: false });
+    const user = hostingUserFor(ctx.admin.name, isFull);
+    return ctx.send({
+        hosting: enabled,
+        signup: signupAllowed(),
+        isFullAdmin: isFull,
+        pool: poolPublic(user),
+        canCreate: isFull || (enabled && !!user.can_create),
+        games: listGames(!isFull).map((g) => gamePublic(g)),
+        apiKeys: enabled
+            ? all<any>(`SELECT id, identifier, description, last_used_at AS lastUsedAt, created_at AS createdAt
+                FROM api_keys WHERE user_id = ? AND type = 'client' ORDER BY id DESC`, user.id)
+            : [],
+    });
+};
+
+/**
+ * POST /gmadmin/account/api-keys: a key for the client API (their own servers)
+ */
+export const accountApiKeyAdd = async (ctx: AuthedCtx) => {
+    if (!hostingEnabled()) return ctx.send({ error: 'The API is only on when hosting is on.' });
+    const user = hostingUserFor(ctx.admin.name, ctx.admin.isFullAdmin);
+    const description = String((ctx.request.body as any)?.description ?? '').trim();
+    const key = createApiKey(user.id, 'client', description);
+    ctx.admin.logAction(`Made an API key${description ? ` (${description})` : ''}.`);
+    return ctx.send({ key });
+};
+
+/**
+ * POST /gmadmin/account/api-keys/:id/delete
+ */
+export const accountApiKeyDelete = async (ctx: AuthedCtx) => {
+    const user = findHostingUser(ctx.admin.name);
+    if (user) run(`DELETE FROM api_keys WHERE id = ? AND user_id = ? AND type = 'client'`, Number(ctx.params.id), user.id);
+    return ctx.send({ success: true });
+};
+
+/**
+ * POST /gmadmin/admins/hosting: a full admin sets what an account can use (can create servers, its pool)
+ */
+export const adminHostingSet = async (ctx: AuthedCtx) => {
+    if (!ctx.admin.isFullAdmin) return ctx.send({ error: 'Only admins with all permissions can change pools.' });
+    const b = (ctx.request.body ?? {}) as any;
+    const vault = txCore.adminStore.getAdminByName(String(b.name ?? ''));
+    if (!vault) return ctx.send({ error: 'Admin not found.' });
+    const isFull = vault.master || vault.permissions?.includes('all_permissions');
+    try {
+        const user = hostingUserFor(vault.name, !!isFull);
+        const limits = b.limits ?? {};
+        await updateUser(getUser(user.id)!, {
+            canCreate: b.canCreate !== undefined ? !!b.canCreate : undefined,
+            limits: {
+                memory: limits.memory ?? null,
+                disk: limits.disk ?? null,
+                cpu: limits.cpu ?? null,
+                ports: limits.ports ?? null,
+            },
+        });
+        ctx.admin.logAction(`Changed the hosting pool of ${vault.name}: ${JSON.stringify({ canCreate: b.canCreate, limits })}`);
+        return ctx.send({ success: true });
+    } catch (error) {
+        if (error instanceof UserError) return ctx.send({ error: error.message });
+        console.error(`Failed to change a pool: ${(error as Error).message}`);
+        return ctx.send({ error: 'Could not save the pool.' });
+    }
+};

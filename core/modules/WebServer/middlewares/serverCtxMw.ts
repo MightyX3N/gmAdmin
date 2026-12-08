@@ -17,8 +17,14 @@ export default async function serverCtxMw(ctx: CtxWithVars, next: Next) {
     const gameToken = ctx.get('x-txadmin-token') || (ctx.request as any).body?.txAdminToken;
     const byToken = serverContext.byGameToken(gameToken);
     //panel requests send a header; links opened directly (downloads) fall back to the panel's last server cookie
-    const id = byToken?.id ?? pickServerId(ctx.get('x-gmadmin-server'), ctx.query.server ?? ctx.cookies.get('gmadmin_server'));
-    const server = byToken ?? serverContext.get(id);
+    const explicit = ctx.get('x-gmadmin-server') || ctx.query.server;
+    let id = byToken?.id ?? pickServerId(ctx.get('x-gmadmin-server'), ctx.query.server ?? ctx.cookies.get('gmadmin_server'));
+    let server = byToken ?? serverContext.get(id);
+    //only the cookie named it (opening the panel) and that server is gone: the main server, the panel moves on from there
+    if (!byToken && !explicit && (!server || server.state !== 'running')) {
+        id = MAIN_SERVER_ID;
+        server = serverContext.get(id);
+    }
     if (!server || server.state !== 'running') {
         ctx.status = 404;
         ctx.set('X-GmAdmin-Unknown-Server', '1');

@@ -1,4 +1,5 @@
 const modulename = 'AdminStore';
+import { serverContext } from '@lib/serverContext';
 import { GetPasswordHash, VerifyPasswordHash } from '@lib/passwordHash';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -37,6 +38,22 @@ const migrateProviderIdentifiers = (providerName, providerData) => {
 /**
  * Module responsible for storing, retrieving and validating admins data.
  */
+/**
+ * Per-server permissions: { serverId: [permission, ...] }, only strings, only server permissions
+ * (managing admins and the system log are for the whole gmAdmin)
+ */
+export const GLOBAL_ONLY_PERMS = ['all_permissions', 'manage.admins', 'txadmin.log.view'];
+const cleanServerPerms = (servers) => {
+    const out = {};
+    if (!servers || typeof servers !== 'object') return out;
+    for (const [id, perms] of Object.entries(servers)) {
+        if (typeof id !== 'string' || !/^[\w-]{1,32}$/.test(id) || !Array.isArray(perms)) continue;
+        out[id] = [...new Set(perms.filter((p) => typeof p === 'string' && !GLOBAL_ONLY_PERMS.includes(p)))];
+    }
+    return out;
+};
+
+
 export default class AdminStore {
     constructor() {
         this.adminsFile = txHostConfig.dataSubPath('admins.json');
@@ -227,6 +244,7 @@ export default class AdminStore {
                 master: user.master,
                 providers: user.providers,
                 permissions: user.permissions,
+                servers: user.servers,
             };
         });
     }
@@ -359,7 +377,7 @@ export default class AdminStore {
      * @param {string} password
      * @param {array} permissions
      */
-    async addAdmin(name, citizenfxData, discordData, password, permissions) {
+    async addAdmin(name, citizenfxData, discordData, password, permissions, servers) {
         if (this.admins == false) throw new Error('Admins not set');
 
         //Check if username is already taken
@@ -375,6 +393,7 @@ export default class AdminStore {
             providers: {},
             permissions,
         };
+        if (servers) admin.servers = cleanServerPerms(servers);
 
         //Check if provider uid already taken and inserting into admin object
         if (citizenfxData) {
@@ -408,42 +427,6 @@ export default class AdminStore {
 
 
     /**
-     * Finds or creates the admin for someone signing in from the gmAdmin Hub.
-     * The first one becomes the master account. Their password is random and never used
-     * (they always come in through the hub), so it is not marked as temporary.
-     * @param {string} name
-     * @returns {Promise<object>} the admin
-     */
-    async ensureHubAdmin(name) {
-        const existing = this.admins ? this.getAdminByName(name) : null;
-        if (existing) {
-            //made with a random password (TXHOST_DEFAULT_ACCOUNT): no "change your password" for hub logins
-            if (existing.password_temporary) {
-                delete existing.password_temporary;
-                await this.writeAdminsFile();
-            }
-            return existing;
-        }
-        const randomPassword = `${name}-hub-${nanoid()}-${nanoid()}`;
-        if (this.admins === false || this.admins === null) {
-            return this.createAdminsFile(name, undefined, undefined, randomPassword, true);
-        }
-        const admin = {
-            $schema: ADMIN_SCHEMA_VERSION,
-            name,
-            master: false,
-            password_hash: GetPasswordHash(randomPassword),
-            providers: {},
-            permissions: ['all_permissions'],
-        };
-        this.admins.push(admin);
-        this.refreshOnlineAdmins().catch((e) => { });
-        await this.writeAdminsFile();
-        return admin;
-    }
-
-
-    /**
      * Edit admin and save to the admins file
      * @param {string} name
      * @param {string|null} password
@@ -451,7 +434,7 @@ export default class AdminStore {
      * @param {object|false} [discordData] or false
      * @param {string[]} [permissions]
      */
-    async editAdmin(name, password, citizenfxData, discordData, permissions) {
+    async editAdmin(name, password, citizenfxData, discordData, permissions, servers) {
         if (this.admins == false) throw new Error('Admins not set');
 
         //Find admin index
@@ -489,6 +472,9 @@ export default class AdminStore {
             }
         }
         if (typeof permissions !== 'undefined') this.admins[adminIndex].permissions = permissions;
+        //null: the same permissions on every server, an object: only those servers, each with its own permissions
+        if (servers === null) delete this.admins[adminIndex].servers;
+        else if (typeof servers !== 'undefined') this.admins[adminIndex].servers = cleanServerPerms(servers);
 
         //Prevent race condition, will allow the session to be updated before refreshing socket.io
         //sessions which will cause reauth and closing of the temp password modal on first access
@@ -503,6 +489,42 @@ export default class AdminStore {
         } catch (error) {
             throw new Error(`Failed to save admins.json with error: ${error.message}`);
         }
+    }
+
+
+    /**
+     * Gives an admin access to one server with these permissions (null takes the access away).
+     * Admins with the same permissions on every server are left as they are.
+     * @param {string} name
+     * @param {string} serverId
+     * @param {string[]|null} permissions
+     */
+    async setAdminServerPerms(name, serverId, permissions) {
+        //the stored admin itself (getAdminByName gives a copy)
+        const admin = this.admins ? this.admins.find((a) => a.name.toLowerCase() === String(name).toLowerCase()) : null;
+        if (!admin) throw new Error('Admin not found');
+        if (!admin.servers) return;
+        if (permissions === null) delete admin.servers[serverId];
+        else admin.servers[serverId] = cleanServerPerms({ [serverId]: permissions })[serverId] ?? [];
+        this.refreshOnlineAdmins().catch((e) => { });
+        await this.writeAdminsFile();
+    }
+
+
+    /**
+     * A server was removed: nobody keeps access to it
+     * @param {string} serverId
+     */
+    async forgetServer(serverId) {
+        if (!this.admins) return;
+        let changed = false;
+        for (const admin of this.admins) {
+            if (admin.servers && serverId in admin.servers) {
+                delete admin.servers[serverId];
+                changed = true;
+            }
+        }
+        if (changed) await this.writeAdminsFile();
     }
 
 
@@ -605,6 +627,7 @@ export default class AdminStore {
             });
             if (providersTest) return true;
             if (!Array.isArray(x.permissions)) return true;
+            if (x.servers !== undefined && (typeof x.servers !== 'object' || x.servers === null || Array.isArray(x.servers))) return true;
             return false;
         });
         if (structureIntegrityTest) {
@@ -660,11 +683,18 @@ export default class AdminStore {
     async refreshOnlineAdmins() {
         //Refresh auth of all admins connected to socket.io
         txCore.webServer.webSocket.reCheckAdminAuths().catch((e) => { });
+        //every server gets its own list (admins can have access to some servers only)
+        serverContext.forEach(() => this.refreshOnlineAdminsHere());
+    }
 
+    refreshOnlineAdminsHere() {
         try {
-            //Getting all admin identifiers
+            //Getting all admin identifiers (of the admins that have access to this server)
             //FIXME: use getAdminsIdentifiers() instead
-            const adminIDs = this.admins.reduce((ids, adm) => {
+            const srvId = serverContext.current()?.id;
+            const withAccess = this.admins.filter((adm) => !adm.servers || adm.master
+                || adm.permissions?.includes('all_permissions') || (srvId && Object.hasOwn(adm.servers, srvId)));
+            const adminIDs = withAccess.reduce((ids, adm) => {
                 const adminIDs = Object.keys(adm.providers).map((pName) => adm.providers[pName].identifier);
                 return ids.concat(adminIDs);
             }, []);

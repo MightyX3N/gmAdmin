@@ -118,18 +118,24 @@ export default class WebSocket {
                 return terminateSession(socket, 'session invalidated by websocket.reCheckAdminAuths()', true);
             }
 
-            //Sending auth data update - even if nothing changed
+            //Sending auth data update - even if nothing changed (with the permissions on this socket's server)
             const { admin: authedAdmin } = authResult;
-            socket.emit('updateAuthData', authedAdmin.getAuthData());
+            const sockServerId = [...socket.rooms].find((r) => r.includes('#'))?.split('#')[1];
+            const sockServer = sockServerId ? serverContext.get(sockServerId) : undefined;
+            socket.emit('updateAuthData', sockServer
+                ? serverContext.run(sockServer, () => authedAdmin.getAuthData())
+                : authedAdmin.getAuthData());
 
-            //Checking permission of all joined rooms
+            //Checking permission of all joined rooms (on the server each room is for)
             for (const roomName of socket.rooms) {
                 if (roomName === socket.id) continue;
-                const roomData = this.#rooms[roomName.split('#')[0] as RoomNames];
+                const [baseName, roomServerId] = roomName.split('#');
+                const roomData = this.#rooms[baseName as RoomNames];
                 if (!roomData) continue;
-                if (roomData.permission !== true && !authedAdmin.hasPermission(roomData.permission)) {
-                    socket.leave(roomName);
-                }
+                const roomServer = serverContext.get(roomServerId);
+                const allowed = !!roomServer && serverContext.run(roomServer, () => authedAdmin.canAccessServer(roomServer.id)
+                    && (roomData.permission === true || authedAdmin.hasPermission(roomData.permission)));
+                if (!allowed) socket.leave(roomName);
             }
         }
     }
@@ -167,6 +173,11 @@ export default class WebSocket {
                 return terminateSession(socket, 'invalid session', false);
             }
             const { admin: authedAdmin } = authResult;
+            if (!authedAdmin.canAccessServer(serverId)) {
+                //not a logout: the panel moves the tab to a server this admin has
+                socket.disconnect();
+                return;
+            }
 
 
             //Check if joining any room

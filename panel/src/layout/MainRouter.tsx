@@ -28,6 +28,15 @@ import WorkshopPage from "@/pages/gmadmin/WorkshopPage";
 import PluginsPage from "@/pages/gmadmin/PluginsPage";
 import PluginFramePage from "@/pages/gmadmin/PluginFramePage";
 import ServersPage from "@/pages/gmadmin/ServersPage";
+import NewServerPage from "@/pages/hosting/NewServerPage";
+import NodeServerPage from "@/pages/hosting/NodeServerPage";
+import AdminsPage from "@/pages/gmadmin/AdminsPage";
+import ContentPage from "@/pages/gmadmin/ContentPage";
+import HostingPage from "@/pages/hosting/HostingPage";
+import AccountPage from "@/pages/hosting/AccountPage";
+import NodesPage from "@/pages/hosting/NodesPage";
+import NodePage from "@/pages/hosting/NodePage";
+import GamesPage from "@/pages/hosting/GamesPage";
 
 
 type RouteType = {
@@ -43,6 +52,34 @@ const allRoutes: RouteType[] = [
         path: '/servers',
         title: 'Servers',
         Page: <ServersPage />
+    },
+    {
+        path: '/servers/new',
+        title: 'New server',
+        Page: <NewServerPage />
+    },
+    {
+        path: '/nodes',
+        title: 'Nodes',
+        permission: 'all_permissions',
+        Page: <NodesPage />
+    },
+    {
+        path: '/hosting',
+        title: 'Hosting',
+        permission: 'all_permissions',
+        Page: <HostingPage />
+    },
+    {
+        path: '/account',
+        title: 'Account',
+        Page: <AccountPage />
+    },
+    {
+        path: '/games',
+        title: 'Game library',
+        permission: 'all_permissions',
+        Page: <GamesPage />
     },
     {
         path: '/players',
@@ -67,7 +104,7 @@ const allRoutes: RouteType[] = [
     {
         path: '/admins',
         title: 'Admins',
-        Page: <Iframe legacyUrl="adminManager" />
+        Page: <AdminsPage />
     },
     {
         path: '/settings',
@@ -110,6 +147,21 @@ const allRoutes: RouteType[] = [
         title: 'Live Console',
         permission: 'console.view',
         Page: <LiveConsolePage />
+    },
+    {
+        path: '/server/plugins',
+        title: 'Plugins',
+        Page: <ContentPage kind="plugins" />
+    },
+    {
+        path: '/server/mods',
+        title: 'Mods',
+        Page: <ContentPage kind="mods" />
+    },
+    {
+        path: '/server/node',
+        title: 'Node settings',
+        Page: <NodeServerPage />
     },
     {
         path: '/server/files',
@@ -202,6 +254,7 @@ export function MainRouterInner() {
 
             {/* Other Routes - they need to set the title manuually */}
             <WouterRoute path="/plugin/:pluginId/:pageId"><PluginFramePage /></WouterRoute>
+            <WouterRoute path="/nodes/:id">{(params) => <NodePage id={Number(params.id)} />}</WouterRoute>
             {import.meta.env.DEV && (
                 <WouterRoute path="/test"><TestingPage /></WouterRoute>
             )}

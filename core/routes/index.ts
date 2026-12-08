@@ -12,7 +12,6 @@ export { default as auth_addMasterSave } from './authentication/addMasterSave.js
 export { default as auth_providerRedirect } from './authentication/providerRedirect';
 export { default as auth_providerCallback } from './authentication/providerCallback';
 export { default as auth_verifyPassword } from './authentication/verifyPassword';
-export { default as auth_hubLogin } from './authentication/hubLogin';
 export { default as auth_changePassword } from './authentication/changePassword';
 export { default as auth_self } from './authentication/self';
 export { default as auth_logout } from './authentication/logout';
@@ -98,6 +97,25 @@ export {
     serversAdd as gmadmin_serversAdd,
     serversRemove as gmadmin_serversRemove,
 } from './gmadmin/servers';
+export {
+    nodeServerGet as gmadmin_nodeServerGet,
+    nodeServerUpdate as gmadmin_nodeServerUpdate,
+    nodeServerReinstall as gmadmin_nodeServerReinstall,
+} from './gmadmin/nodeServer';
+export { adminsList as gmadmin_adminsList } from './gmadmin/admins';
+export {
+    contentInfo as gmadmin_contentInfo,
+    contentSearch as gmadmin_contentSearch,
+    contentInstall as gmadmin_contentInstall,
+    contentRemove as gmadmin_contentRemove,
+} from './gmadmin/content';
+export { signupInfo as auth_signupInfo, signupSave as auth_signupSave } from './authentication/signup';
+export {
+    accountGet as gmadmin_accountGet,
+    accountApiKeyAdd as gmadmin_accountApiKeyAdd,
+    accountApiKeyDelete as gmadmin_accountApiKeyDelete,
+    adminHostingSet as gmadmin_adminHostingSet,
+} from './gmadmin/account';
 export {
     filesList as gmadmin_filesList,
     filesRead as gmadmin_filesRead,

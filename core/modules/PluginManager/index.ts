@@ -1,3 +1,4 @@
+import { sfs } from '@modules/Hosting/serverFs';
 import fs from 'node:fs';
 import { mapData, type MapPoint } from '@lib/mapData';
 import path from 'node:path';
@@ -483,7 +484,7 @@ export default class PluginManager {
      */
     public async syncGmodAddons(serverPath: string) {
         const addonsDir = path.join(serverPath, 'garrysmod', 'addons');
-        await fse.ensureDir(addonsDir);
+        await sfs.mkdir(addonsDir);
         const wanted = new Set<string>();
         for (const plugin of this.plugins.values()) {
             if (!plugin.loaded || !plugin.manifest.gmodAddon) continue;
@@ -491,12 +492,11 @@ export default class PluginManager {
             if (!src.startsWith(plugin.dir + path.sep) || !fs.existsSync(src)) continue;
             const destName = `gmadmin_plugin_${plugin.manifest.id}`;
             wanted.add(destName);
-            await fse.remove(path.join(addonsDir, destName));
-            await fse.copy(src, path.join(addonsDir, destName));
+            await sfs.copyInFromLocal(src, path.join(addonsDir, destName));
         }
-        for (const entry of await fse.readdir(addonsDir)) {
-            if (entry.startsWith('gmadmin_plugin_') && !wanted.has(entry)) {
-                await fse.remove(path.join(addonsDir, entry));
+        for (const entry of await sfs.readdir(addonsDir)) {
+            if (entry.name.startsWith('gmadmin_plugin_') && !wanted.has(entry.name)) {
+                await sfs.rm(path.join(addonsDir, entry.name));
             }
         }
     }

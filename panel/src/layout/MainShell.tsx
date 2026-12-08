@@ -21,10 +21,16 @@ import { hotkeyEventListener } from '@/lib/hotkeyEventListener';
 import BreakpointDebugger from './BreakpointDebugger';
 import ActionModal from './ActionModal/ActionModal';
 import { useEffect } from 'react';
+import { useServersList } from '@/pages/gmadmin/ServersPage';
+import { getCurrentServerId } from '@/lib/currentServer';
 import { actionModalUrlParam, useOpenActionModal } from '@/hooks/actionModal';
 
 
 export default function MainShell() {
+    //admins with access to some servers only can have none (a new hosting account): no server parts then
+    const serversSwr = useServersList(10_000);
+    const currentId = getCurrentServerId();
+    const hasServer = !serversSwr.data || serversSwr.data.servers.some((s) => s.id === currentId);
     const expireSession = useExpireAuthData();
     const openAccountModal = useOpenAccountModal();
     const openPlayerModal = useOpenPlayerModal();
@@ -80,11 +86,11 @@ export default function MainShell() {
         <TooltipProvider delayDuration={300} disableHoverableContent={true}>
             <Header />
             <div className="md:px-3 min-h-full pt-[var(--page-pt)] pb-[var(--page-pb)] w-full max-w-[1920px] mx-auto flex flex-row gap-4">
-                <ServerSidebar />
+                <ServerSidebar hasServer={hasServer} />
                 <main className="flex flex-1 min-h-contentvh min-w-[360px]">
                     <MainRouter />
                 </main>
-                {window.txConsts.isWebInterface && <PlayerlistSidebar />}
+                {window.txConsts.isWebInterface && hasServer && <PlayerlistSidebar />}
             </div>
 
             <MainSheets />
@@ -95,7 +101,7 @@ export default function MainShell() {
             <AccountDialog />
             <PlayerModal />
             <ActionModal />
-            <MainSocket />
+            {serversSwr.data && hasServer && <MainSocket />}
             {/* <BreakpointDebugger /> */}
 
             {/* 1080p monitor screen height indicator */}

@@ -8,7 +8,9 @@ import { resolveCFGFilePath } from '@lib/fxserver/fxsConfigHelper';
 import { msToShortishDuration } from '@lib/misc';
 import { SYM_SYSTEM_AUTHOR } from '@lib/symbols';
 import { UpdateConfigKeySet } from '@modules/ConfigStore/utils';
-import { childProcessEventBlackHole, getGameFeatureVars, getSpawnContext, isValidChildProcess, mutableConvarConfigDependencies, setupCustomLocaleFile } from './utils';
+import { serverContext } from '@lib/serverContext';
+import { adjustSpawnContext, startOnNode } from '@modules/Hosting/runner';
+import { type ValidChildProcess, childProcessEventBlackHole, getGameFeatureVars, getSpawnContext, isValidChildProcess, mutableConvarConfigDependencies, setupCustomLocaleFile } from './utils';
 import ProcessManager, { ChildProcessStateInfo } from './ProcessManager';
 import ConsoleLineEnum from '@modules/Logger/FXServerLogger/ConsoleLineEnum';
 import { txEnv, txHostConfig } from '@core/globalData';
@@ -83,6 +85,8 @@ export default class FxRunner {
      * Will only use the quit command and wait for the process to exit.  
      */
     public handleShutdown() {
+        //servers on nodes keep running while gmAdmin restarts or updates
+        if (this.proc?.detach()) return null;
         if (!this.proc?.isAlive || !this.proc.stdin) return null;
         const graceful = txCore.gameAdapters.current.gracefulStop?.();
         if (graceful) {
@@ -172,7 +176,7 @@ export default class FxRunner {
         const newServerMutex = genMutex();
         try {
             txCore.webServer.resetToken();
-            spawnCtx = getSpawnContext(newServerMutex);
+            spawnCtx = adjustSpawnContext(getSpawnContext(newServerMutex));
         } catch (error) {
             const errMsg = `Error setting up spawn variables: ${(error as any).message}`;
             console.error(errMsg);
@@ -253,26 +257,38 @@ export default class FxRunner {
             });
         }
 
-        //Starting server
-        const childProc = spawn(
-            spawnVars.bin,
-            spawnVars.args,
-            {
-                cwd: spawnVars.cwd,
-                env: { ...process.env, ...spawnVars.env },
-                stdio: ['pipe', 'pipe', 'pipe'],
-                detached: true, //own process group, so the whole tree can be killed
-            },
-        );
-        if (!isValidChildProcess(childProc)) {
-            const errMsg = `Failed to run \n${spawnVars.bin}`;
-            console.error(errMsg);
-            return errMsg;
+        //Starting server: on a node through Wings, otherwise as a child process here
+        let childProc: ValidChildProcess;
+        if (serverContext.current()?.runner === 'wings') {
+            try {
+                childProc = await startOnNode(adapter, spawnCtx) as unknown as ValidChildProcess;
+            } catch (error) {
+                const errMsg = `Could not start the server on its node: ${(error as Error).message}`;
+                console.error(errMsg);
+                return errMsg;
+            }
+        } else {
+            const localProc = spawn(
+                spawnVars.bin,
+                spawnVars.args,
+                {
+                    cwd: spawnVars.cwd,
+                    env: { ...process.env, ...spawnVars.env },
+                    stdio: ['pipe', 'pipe', 'pipe'],
+                    detached: true, //own process group, so the whole tree can be killed
+                },
+            );
+            if (!isValidChildProcess(localProc)) {
+                const errMsg = `Failed to run \n${spawnVars.bin}`;
+                console.error(errMsg);
+                return errMsg;
+            }
+            childProc = localProc;
+            //Remember the pid, so a server left behind by a crashed gmAdmin can be stopped on the next boot
+            try {
+                fs.writeFileSync(txEnv.profileSubPath('data', 'server.pid'), String(childProc.pid));
+            } catch (error) { }
         }
-        //Remember the pid, so a server left behind by a crashed gmAdmin can be stopped on the next boot
-        try {
-            fs.writeFileSync(txEnv.profileSubPath('data', 'server.pid'), String(childProc.pid));
-        } catch (error) { }
         this.proc = new ProcessManager(childProc, {
             mutex: newServerMutex,
             netEndpoint: netEndpointDetected,
@@ -449,10 +465,22 @@ export default class FxRunner {
      * Fires a gmAdmin event inside the server (stdin > console command > lua handler).  
      * @returns true if the command was sent successfully, false otherwise.
      */
+    private eventChain: Promise<void> = Promise.resolve();
     public sendEvent(eventType: string, data = {}) {
         if (typeof eventType !== 'string' || !eventType) throw new Error('invalid eventType');
         try {
             const line = txCore.gameAdapters.current.formatEvent(eventType, data);
+            if (line instanceof Promise) {
+                //the event body is written on a node first (in order, so events arrive as they were fired)
+                if (!this.proc?.isAlive) return false;
+                this.eventChain = this.eventChain
+                    .then(() => line)
+                    .then((l) => { if (l) this.sendRawCommand(l, SYM_SYSTEM_AUTHOR); })
+                    .catch((error) => {
+                        console.verbose.error(`Error firing server event ${eventType}: ${(error as Error).message}`);
+                    });
+                return true;
+            }
             if (!line) return false;
             return this.sendRawCommand(line, SYM_SYSTEM_AUTHOR);
         } catch (error) {

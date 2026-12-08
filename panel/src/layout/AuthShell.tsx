@@ -1,5 +1,6 @@
 import { Route, Switch } from "wouter";
 import Login from "../pages/auth/Login";
+import Signup from "../pages/auth/Signup";
 import CfxreCallback from "../pages/auth/CfxreCallback";
 import AddMasterPin from "../pages/auth/AddMasterPin";
 import AddMasterCallback from "../pages/auth/AddMasterCallback";
@@ -37,6 +38,9 @@ export default function AuthShell() {
                     <Switch>
                         <Route path="/login">
                             <Login />
+                        </Route>
+                        <Route path="/signup">
+                            <Signup />
                         </Route>
                         <Route path="/login/callback">
                             <AuthContentWrapper>

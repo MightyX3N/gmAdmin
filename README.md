@@ -1,17 +1,15 @@
 # gmAdmin
 
-A web panel for **Garry's Mod** servers, built on [txAdmin](https://github.com/tabarra/txAdmin).
-It installs the server for you, keeps it running, and gives you a live console, player management, bans, warnings, a Workshop manager and an in-game admin menu. Other games can be added with plugins.
+A web panel for game servers, made for **Garry's Mod** and built on [txAdmin](https://github.com/tabarra/txAdmin).
+It installs servers for you, keeps them running, and gives you a live console, player management, bans, warnings, a Workshop manager and an in-game admin menu.
 
-gmAdmin runs in Docker: one container holds the panel and the game server.
-
-
-## Hosting many servers: gmAdmin Hub
-
-For hosting lots of servers (any game, not only Garry's Mod), for yourself or as a hosting company, there is the **gmAdmin Hub**: a server list, accounts with resource pools (RAM, storage, CPU, ports), nodes running Wings, a library of 261 games from Pelican's eggs, an API and webhooks for shops. Every server gets its own gmAdmin panel. One `docker compose up -d` runs the hub and the game servers on the same machine; more machines can be added later. See [docs/hub.md](docs/hub.md).
+One gmAdmin runs as many servers as you like. Servers run inside gmAdmin's own container, or on **nodes** (machines running Wings, by the Pelican project) where each server has its own container with its own RAM and storage. Nodes run any game from a library of 261 (Pelican's eggs), with Plugins and Mods pages from Modrinth for Minecraft. Turn on **hosting** and other people can have accounts here with their own servers in a pool of resources, with an API and webhooks for shops. See [docs/hosting.md](docs/hosting.md).
 
 ## Features
 
+- **Many servers, any game:** a server picker in the menu, nodes with Wings, a game library with popular games first, node settings (RAM, storage, CPU, reinstall). ([docs/hosting.md](docs/hosting.md))
+- **Admins per server:** every server the same, or only some servers each with its own permissions.
+- **Hosting:** accounts with pools of RAM, storage, CPU and ports, sign up, API keys and webhooks.
 - **Recipes:** set up a server in a few clicks. Recipes can install apps with SteamCMD, mount other games' content (like CS:S), download from GitHub and add Workshop items. ([docs/recipe.md](docs/recipe.md))
 - **Server control:** start, stop and restart, scheduled restarts, automatic restart on crash or freeze, resource usage on the dashboard.
 - **Live console** with command history and search.
@@ -36,14 +34,19 @@ docker compose up -d
 docker compose logs -f
 ```
 
-Open `http://<your-server>:40120`, use the PIN from the log to create the master account (Steam login), then follow the setup wizard. Pick the **Garry's Mod (Sandbox)** or **OpenRP** recipe and gmAdmin installs everything.
+This starts gmAdmin and Wings on the same machine. Open `http://<your-server>:40120` and use the PIN from the log to create the master account (Steam login). Then either:
+- **Servers → Nodes → Use this machine**, then **Add server → On a node** and pick any game, or
+- follow the setup wizard for a Garry's Mod server inside gmAdmin: pick the **Garry's Mod (Sandbox)** or **OpenRP** recipe and gmAdmin installs everything.
 
-Open these ports in your firewall: **40120/tcp** (panel) and **27015/udp + 27015/tcp** (game server).
+Open these ports in your firewall: **40120/tcp** (panel) and the game ports (**27015/udp + 27015/tcp** for one Garry's Mod server, or the range you give the node).
+
+Only want one Garry's Mod server, without Wings? Use `docker-compose.simple.yml` instead.
 
 More: [docs/docker.md](docs/docker.md) and [docs/env-config.md](docs/env-config.md).
 
 ## Docs
 
+- [Servers, nodes and hosting](docs/hosting.md)
 - [Docker](docs/docker.md)
 - [Recipes](docs/recipe.md)
 - [Plugins](docs/plugins.md)

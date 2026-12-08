@@ -1,3 +1,4 @@
+import { sfs } from '@modules/Hosting/serverFs';
 import fs from 'node:fs';
 import type { GameAdapter } from '../types';
 import { serverState } from '@lib/serverContext';
@@ -91,7 +92,7 @@ const eggAdapter: GameAdapter = {
     ],
 
     async validateServerFolder(dataPath) {
-        if (!fs.existsSync(dataPath)) return 'The server folder does not exist.';
+        if (!await sfs.exists(dataPath)) return 'The server folder does not exist.';
         return null;
     },
 
@@ -173,3 +174,8 @@ const eggAdapter: GameAdapter = {
 };
 
 export default eggAdapter;
+
+/** gmAdmin attached to a server that already runs (on a node): it printed its done line before */
+export const markEggBooted = () => {
+    eggState().booted = true;
+};

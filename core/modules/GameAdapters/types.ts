@@ -61,6 +61,12 @@ export type SpawnContext = {
     gameFeatures: Record<string, any>;
 };
 
+/**
+ * Optional for adapters: the start command for a server on a node (Wings runs it in the game's container,
+ * which gives it a terminal). ctx has the container's paths. Null keeps the egg's own start command.
+ */
+export type ContainerCommandFn = (ctx: SpawnContext) => string | null;
+
 export type SpawnVariables = {
     bin: string;
     args: string[];
@@ -121,13 +127,15 @@ export interface GameAdapter {
     /** Anything to do right before the process starts (install companion addon, write files...) */
     beforeSpawn?(ctx: SpawnContext): Promise<void>;
     getSpawnVariables(ctx: SpawnContext): SpawnVariables;
+    /** For servers on nodes, see ContainerCommandFn */
+    getContainerCommand?: ContainerCommandFn;
 
     /** Cleans raw process output before it goes to the console/log */
     transformOutput?(chunk: string): string;
     /** Builds the line written to stdin to run a console command */
     formatCommand(cmdName: string, cmdArgs: (string | number | object)[]): string;
     /** Builds the line that fires a gmAdmin event inside the server, or null if not supported */
-    formatEvent(eventType: string, data: object): string | null;
+    formatEvent(eventType: string, data: object): string | null | Promise<string | null>;
     /** Console command that stops the server cleanly */
     readonly quitCommand: string;
     /** If set, how to ask the game to stop (and save) before gmAdmin terminates it:

@@ -3,6 +3,7 @@ import {
     DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAtomValue } from "jotai";
+import { useEffect } from "react";
 import { serverNameAtom } from "@/hooks/status";
 import { getCurrentServerId, switchServer } from "@/lib/currentServer";
 import { navigate } from "wouter/use-browser-location";
@@ -18,6 +19,13 @@ export default function ServerSwitcher() {
     const servers = swr.data?.servers ?? [];
     const currentInfo = servers.find((s) => s.id === current);
 
+    //this admin has no access to the server this tab was on: go to one they have, or to the server list
+    useEffect(() => {
+        if (!swr.data || currentInfo) return;
+        if (servers.length) switchServer(servers[0].id, window.location.pathname);
+        else if (!window.location.pathname.startsWith('/servers')) navigate('/servers');
+    }, [swr.data, currentInfo]);
+
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -27,7 +35,7 @@ export default function ServerSwitcher() {
                 >
                     <div className="grow min-w-0">
                         <div className="text-xs text-muted-foreground">Server</div>
-                        <div className="font-semibold truncate">{currentInfo?.name ?? serverName}</div>
+                        <div className="font-semibold truncate">{currentInfo?.name ?? (swr.data && !servers.length ? 'No servers yet' : serverName)}</div>
                     </div>
                     <ChevronsUpDownIcon className="size-4 shrink-0 text-muted-foreground" />
                 </button>

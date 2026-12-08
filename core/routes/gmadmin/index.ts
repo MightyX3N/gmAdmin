@@ -1,4 +1,5 @@
 const modulename = 'WebServer:gmAdmin';
+import { sfs } from '@modules/Hosting/serverFs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -163,21 +164,21 @@ export const addonsAction = async (ctx: AuthedCtx) => {
         const enabledPath = path.join(garrysmod, 'addons', name);
         const disabledPath = path.join(garrysmod, 'addons_disabled', name);
         if (action === 'disable') {
-            if (!fs.existsSync(enabledPath)) throw new Error('Addon not found.');
-            await fse.move(enabledPath, disabledPath, { overwrite: true });
+            if (!await sfs.exists(enabledPath)) throw new Error('Addon not found.');
+            await sfs.move(enabledPath, disabledPath);
             ctx.admin.logAction(`Disabled addon ${name}`);
         } else if (action === 'enable') {
-            if (!fs.existsSync(disabledPath)) throw new Error('Addon not found.');
-            await fse.move(disabledPath, enabledPath, { overwrite: true });
+            if (!await sfs.exists(disabledPath)) throw new Error('Addon not found.');
+            await sfs.move(disabledPath, enabledPath);
             ctx.admin.logAction(`Enabled addon ${name}`);
         } else if (action === 'delete') {
-            const target = fs.existsSync(enabledPath) ? enabledPath : disabledPath;
-            if (!fs.existsSync(target)) throw new Error('Addon not found.');
+            const target = await sfs.exists(enabledPath) ? enabledPath : disabledPath;
+            if (!await sfs.exists(target)) throw new Error('Addon not found.');
             const wsItem = txCore.workshop.items.find((i) => i.fileName === name);
             if (wsItem) {
                 await txCore.workshop.removeItem(wsItem.id);
             } else {
-                await fse.remove(target);
+                await sfs.rm(target);
             }
             ctx.admin.logAction(`Deleted addon ${name}`);
         } else {

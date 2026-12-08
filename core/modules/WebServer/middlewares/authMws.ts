@@ -4,6 +4,26 @@ import { checkRequestAuth } from "../authLogic";
 import { ApiAuthErrorResp, ApiToastResp, GenericApiErrorResp } from "@shared/genericApiTypes";
 import { InitializedCtx } from '../ctxTypes';
 import { txHostConfig } from '@core/globalData';
+import { serverContext } from '@lib/serverContext';
+import type { AuthedAdmin } from '../authLogic';
+
+/**
+ * Routes that are not about one server, so admins with access to some servers only can always use them
+ * (the list of servers, their own account, managing admins, the system log)
+ */
+const SERVERLESS_PATHS = [
+    /^\/auth\//,
+    /^\/gmadmin\/servers(\/add)?$/,
+    /^\/gmadmin\/account(\/|$)/,
+    /^\/gmadmin\/admins(\/hosting)?$/,
+    /^\/(legacy\/)?adminManager(\/|$)/,
+    /^\/systemLog\//,
+];
+const lacksServerAccess = (admin: AuthedAdmin, path: string) => {
+    if (admin.canAccessServer(serverContext.current()?.id)) return false;
+    return !SERVERLESS_PATHS.some((re) => re.test(path));
+};
+const NO_ACCESS_MSG = 'You don\'t have access to this server.';
 const console = consoleFactory(modulename);
 
 const webLogoutPage = `<style>
@@ -128,6 +148,14 @@ export const webAuthMw = async (ctx: InitializedCtx, next: Function) => {
         }
         return ctx.send(webLogoutPage);
     }
+    if (lacksServerAccess(authResult.admin, ctx.path)) {
+        ctx.status = 403;
+        return ctx.send(`<p style="font-family:sans-serif;padding:2em">${NO_ACCESS_MSG}</p>`);
+    }
+
+    if (lacksServerAccess(authResult.admin, ctx.path)) {
+        return sendTypedResp({ type: 'error', msg: NO_ACCESS_MSG, error: NO_ACCESS_MSG, noServerAccess: true } as any);
+    }
 
     //Adding the admin to the context
     ctx.admin = authResult.admin;
@@ -177,6 +205,10 @@ export const apiAuthMw = async (ctx: InitializedCtx, next: Function) => {
                 error: msg
             });
         }
+    }
+
+    if (lacksServerAccess(authResult.admin, ctx.path)) {
+        return sendTypedResp({ type: 'error', msg: NO_ACCESS_MSG, error: NO_ACCESS_MSG, noServerAccess: true } as any);
     }
 
     //Adding the admin to the context
