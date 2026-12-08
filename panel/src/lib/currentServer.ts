@@ -10,7 +10,7 @@ const validId = (v: unknown): v is string => typeof v === 'string' && /^[a-z0-9]
 
 const pickInitial = () => {
     try {
-        const fromUrl = new URLSearchParams(window.location.search).get('server');
+        const fromUrl = new URLSearchParams(globalThis.location?.search ?? '').get('server');
         if (validId(fromUrl)) return fromUrl;
     } catch { }
     try {
@@ -30,7 +30,7 @@ const remember = (id: string) => {
     try { sessionStorage.setItem(KEY, id); } catch { }
     try { localStorage.setItem(KEY, id); } catch { }
     //for links opened directly (downloads) that can't carry the header
-    document.cookie = `gmadmin_server=${encodeURIComponent(id)}; path=/; SameSite=Lax`;
+    if (typeof document !== 'undefined') document.cookie = `gmadmin_server=${encodeURIComponent(id)}; path=/; SameSite=Lax`;
 };
 remember(currentId);
 

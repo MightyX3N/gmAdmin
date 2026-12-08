@@ -1,12 +1,14 @@
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite';
+//loaded when the database is opened (test runners can't resolve node:sqlite in modules that only import this file)
+const loadSqlite = () => process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
 import fs from 'node:fs';
 import path from 'node:path';
 
 /**
  * The hub keeps everything in one SQLite file (node:sqlite, no native modules).
  */
-export type Db = DatabaseSync;
-let db: DatabaseSync;
+export type Db = DatabaseSyncType;
+let db: DatabaseSyncType;
 
 const migrations: string[] = [
     //1: everything
@@ -164,7 +166,7 @@ const migrations: string[] = [
 
 export const openDb = (dataDir: string) => {
     fs.mkdirSync(dataDir, { recursive: true });
-    db = new DatabaseSync(path.join(dataDir, 'hosting.sqlite'));
+    db = new (loadSqlite().DatabaseSync)(path.join(dataDir, 'hosting.sqlite'));
     db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     db.exec('CREATE TABLE IF NOT EXISTS migrations (version INTEGER PRIMARY KEY)');
     const current = (db.prepare('SELECT MAX(version) AS v FROM migrations').get() as any)?.v ?? 0;
