@@ -10,6 +10,9 @@ import { txToast } from "@/components/TxToaster";
 import { api, formatMb, useApi, type PoolInfo } from "@/pages/hosting/api";
 import { ConfirmButton, Empty, Field, PageTitle, SizeInput, copyText } from "@/pages/hosting/bits";
 import { cn } from "@/lib/utils";
+import { StackTable } from "@/components/gm/bits";
+import { useOpenPromptDialog } from "@/hooks/dialogs";
+import { Cr } from "@/pages/billing/bits";
 
 type Perm = { id: string, label: string, global: boolean, dangerous: boolean, group: 'players' | 'panel' };
 type AdminRow = {
@@ -21,6 +24,7 @@ type AdminRow = {
     permissions: string[];
     servers: Record<string, string[]> | null;
     pool: (PoolInfo & { canCreate: boolean }) | null;
+    billing: { userId: number, credits: number, subs: { name: string, period: string, unpaid: boolean, graceLeft: number | null }[] } | null;
 };
 type Limits = { memory?: number | null, disk?: number | null, cpu?: number | null, ports?: number | null };
 type AdminsResp = {
@@ -270,12 +274,35 @@ const accessText = (a: AdminRow, servers: AdminsResp['servers']) => {
     return names.join(', ');
 };
 
-export default function AdminsPage() {
+/** What an account is: the host (everything), the owner of servers, or an admin on some servers */
+const roleOf = (a: AdminRow) => a.master || a.permissions.includes('all_permissions')
+    ? 'Host'
+    : a.pool && a.pool.used.servers > 0 ? 'Server owner' : 'Server admin';
+
+export default function AdminsPage({ embedded }: { embedded?: boolean }) {
     const swr = useApi<AdminsResp>('/gmadmin/admins');
     const [dialog, setDialog] = useState<{ open: boolean, editing: AdminRow | null, key: number }>({ open: false, editing: null, key: 0 });
     const [password, setPassword] = useState<string | null>(null);
     const data = swr.data;
     const sorted = useMemo(() => [...(data?.admins ?? [])].sort((a, b) => Number(b.master) - Number(a.master) || a.name.localeCompare(b.name)), [data]);
+    const openPrompt = useOpenPromptDialog();
+    const giveCredits = (a: AdminRow) => openPrompt({
+        title: `Give credits to ${a.name}`,
+        message: 'A minus number takes credits away. Given credits are kept apart from paid ones.',
+        placeholder: '500',
+        submitLabel: 'Give',
+        onSubmit: async (v) => {
+            const amount = Number(String(v).replace(/[\s,]/g, ''));
+            if (!Number.isInteger(amount) || !amount) return txToast.error({ title: 'Error', msg: 'Give a whole number of credits.' });
+            try {
+                await api('POST', `/hosting/accounts/${a.billing!.userId}/credits`, { amount });
+                txToast.success(`${amount > 0 ? 'Gave' : 'Took'} ${Math.abs(amount)} credits.`);
+                swr.mutate();
+            } catch (error) {
+                txToast.error({ title: 'Error', msg: (error as Error).message });
+            }
+        },
+    });
 
     if (swr.error) {
         return <div className="w-full px-2 md:px-0">
@@ -286,8 +313,63 @@ export default function AdminsPage() {
     if (!data) return <div className="p-8 flex justify-center"><Loader2Icon className="animate-spin" /></div>;
 
     return (
-        <div className="w-full px-2 md:px-0 space-y-4" data-testid="admins-page">
-            <PageTitle title="Admins" icon={<UsersIcon />}>
+        <div className="w-full min-w-0 flex flex-col gap-4" data-testid="admins-page">
+            {embedded ? (
+                <section className="rounded-xl border bg-card p-4 flex flex-col gap-3 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="m-0 text-base font-semibold flex-1">Accounts</h2>
+                        <Button className="bg-amber-500 hover:bg-amber-400 text-amber-950" onClick={() => setDialog({ open: true, editing: null, key: Date.now() })} data-testid="add-admin">
+                            <PlusIcon className="mr-2 h-4 w-4" />Add account
+                        </Button>
+                    </div>
+                    <StackTable>
+                        <table className="w-full text-sm">
+                            <thead><tr className="text-left text-muted-foreground">
+                                {['Name', 'Role', 'Servers', 'Plan', 'Credits', ''].map((h, i) => <th key={i} className="font-medium p-2 border-b whitespace-nowrap">{h}</th>)}
+                            </tr></thead>
+                            <tbody>
+                                {sorted.map((a) => {
+                                    const role = roleOf(a);
+                                    return (
+                                        <tr key={a.name} className="border-b last:border-b-0" data-admin={a.name}>
+                                            <td className="p-2.5 font-semibold">{a.name}{a.isSelf && <Badge variant="secondary" className="ml-2">You</Badge>}</td>
+                                            <td className="p-2.5">
+                                                <span className={role === 'Host'
+                                                    ? 'inline-flex text-xs font-semibold px-2.5 py-[3px] rounded-full bg-amber-950 text-amber-300'
+                                                    : 'inline-flex text-xs font-semibold px-2.5 py-[3px] rounded-full bg-secondary text-foreground'}>{role}</span>
+                                            </td>
+                                            <td className="p-2.5">{role === 'Host' ? 'All' : a.pool?.used.servers ?? 0}</td>
+                                            <td className="p-2.5">{a.billing?.subs.length
+                                                ? a.billing.subs.map((b, i) => <div key={i} className="whitespace-nowrap">{b.name} · {b.period}</div>)
+                                                : a.pool && role !== 'Host'
+                                                    ? <span className="text-muted-foreground whitespace-nowrap">Pool: {formatMb(a.pool.used.memory)} / {formatMb(a.pool.limits.memory)} RAM</span>
+                                                    : role === 'Server admin' ? accessText(a, data.servers) : '—'}</td>
+                                            <td className="p-2.5 whitespace-nowrap">{a.billing ? <>
+                                                <Cr n={a.billing.credits} />
+                                                {a.billing.subs.filter((b) => b.unpaid).map((b, i) => <span key={i} className="text-amber-300 text-xs"> · {b.graceLeft !== null ? `grace, ${b.graceLeft} day${b.graceLeft === 1 ? '' : 's'} left` : 'not paid'}</span>)}
+                                            </> : '—'}</td>
+                                            <td className="p-2.5">
+                                                <div className="flex gap-1.5 justify-end">
+                                                    {a.billing && <Button size="sm" variant="outline" onClick={() => giveCredits(a)} aria-label={`Give credits to ${a.name}`}>Give credits</Button>}
+                                                    <Button size="sm" variant="outline" disabled={a.isSelf || (a.master && !data.canEditMaster)}
+                                                        title={a.isSelf ? 'Change your own account from the menu at the top right' : undefined}
+                                                        onClick={() => setDialog({ open: true, editing: a, key: Date.now() })} aria-label={`Edit ${a.name}`}>Edit</Button>
+                                                    {!a.master && !a.isSelf && (
+                                                        <ConfirmButton label="Delete" size="sm" title={`Delete ${a.name}?`}
+                                                            message="They can't log in anymore, and lose their in-game admin menu."
+                                                            onConfirm={async () => { if (await adminAction('delete', { name: a.name })) swr.mutate(); }} />
+                                                    )}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </StackTable>
+                </section>
+            ) : <>
+            <PageTitle title="Admins">
                 <Button size="sm" onClick={() => setDialog({ open: true, editing: null, key: Date.now() })} data-testid="add-admin">
                     <PlusIcon className="mr-2 h-4 w-4" />Add admin
                 </Button>
@@ -326,6 +408,7 @@ export default function AdminsPage() {
                     </div>
                 ))}
             </Card>
+            </>}
             {dialog.open && (
                 <AdminDialog
                     key={dialog.key}

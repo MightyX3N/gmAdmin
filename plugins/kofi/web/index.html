@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ko-fi</title>
+<style>
+    /* the panel's own colours (copied from it below), so the page looks like the rest of gmAdmin in light and dark */
+    :root { --background: 240 6% 10%; --foreground: 0 0% 98%; --card: 240 4% 16%; --border: 240 4% 26%; --input: 240 4% 26%;
+        --muted-foreground: 240 5% 65%; --primary: 221 83% 53%; --primary-foreground: 0 0% 100%; --secondary: 240 4% 20%; --destructive: 0 84% 60%; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: transparent; color: hsl(var(--foreground)); font-family: "Inter Variable", Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.45; }
+    main { display: flex; flex-direction: column; gap: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+    label { display: flex; flex-direction: column; gap: 6px; font-weight: 500; }
+    .hint { font-size: 12px; color: hsl(var(--muted-foreground)); font-weight: 400; }
+    input, select { font: inherit; color: inherit; min-height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid hsl(var(--input)); background: hsl(var(--background)); width: 100%; min-width: 0; }
+    input[type=checkbox] { width: 18px; height: 18px; min-height: 0; padding: 0; accent-color: hsl(var(--primary)); }
+    .row { display: flex; gap: 8px; align-items: center; }
+    button { font: inherit; min-height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid hsl(var(--border)); background: transparent; color: inherit; cursor: pointer; font-weight: 600; white-space: nowrap; }
+    button:hover { background: hsl(var(--secondary)); }
+    button.p { background: hsl(var(--primary)); border-color: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+    button:disabled { opacity: .5; cursor: default; }
+    h3 { margin: 4px 0 0; font-size: 14px; }
+    .order { display: flex; flex-direction: column; gap: 8px; }
+    .step { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid hsl(var(--border)); border-radius: 10px; flex-wrap: wrap; }
+    .step .n { width: 18px; font-size: 12px; color: hsl(var(--muted-foreground)); }
+    .step .t { flex: 1; min-width: 200px; }
+    .table { width: 100%; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; font-size: 12px; color: hsl(var(--muted-foreground)); font-weight: 500; padding: 8px; border-bottom: 1px solid hsl(var(--border)); }
+    td { padding: 8px; border-bottom: 1px solid hsl(var(--border)); vertical-align: middle; }
+    .edit { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px; align-items: end; }
+    .msg { font-size: 13px; }
+    .msg.err { color: hsl(var(--destructive)); }
+    .msg.ok { color: #86efac; }
+    .last { padding: 10px 12px; border: 1px solid hsl(var(--border)); border-radius: 10px; }
+    code { font-family: "JetBrains Mono Variable", ui-monospace, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+    <div class="grid">
+        <label>Webhook address to paste on Ko-fi
+            <span class="row"><input id="webhook" readonly aria-label="Webhook address"><button type="button" id="copy">Copy</button></span>
+            <span class="hint">Ko-fi → More → API → Webhooks.</span>
+        </label>
+        <label>Verification token
+            <input id="token" type="password" autocomplete="off" placeholder="">
+            <span class="hint">From the same Ko-fi page.</span>
+        </label>
+        <label>Your Ko-fi page
+            <input id="page" placeholder="https://ko-fi.com/yourname">
+            <span class="hint">Accounts get a button to it on their Credits &amp; billing page.</span>
+        </label>
+    </div>
+
+    <h3>Find the account, in this order</h3>
+    <div class="order" id="order"></div>
+
+    <h3>What each payment gives</h3>
+    <div class="table"><table>
+        <thead><tr><th>Ko-fi</th><th>Gives</th><th></th></tr></thead>
+        <tbody id="gives"></tbody>
+    </table></div>
+    <div class="edit" id="editRow" hidden>
+        <label>Kind<select id="eKind"><option value="tier">Membership tier</option><option value="shop">Shop item</option></select></label>
+        <label><span id="eKeyLabel">Tier name (as on Ko-fi)</span><input id="eKey"></label>
+        <label>Gives<select id="eWhat"><option value="credits">Credits</option><option value="plan">A plan</option><option value="rate">Credits at the rate</option></select></label>
+        <label id="eCreditsL">Credits<input id="eCredits" type="number" min="1" step="1"></label>
+        <label id="ePlanL" hidden>Plan<select id="ePlan"></select></label>
+        <span class="row"><button type="button" class="p" id="eOk">Done</button><button type="button" id="eCancel">Cancel</button><button type="button" id="eDel">Remove</button></span>
+    </div>
+    <span class="row"><button type="button" id="add">Add a tier or shop item</button></span>
+    <span class="hint">Tiers and shop items show up here by themselves after their first payment. Until set, they (and donations) give credits at the rate above.</span>
+
+    <span class="row" style="flex-wrap:wrap">
+        <button type="button" class="p" id="save">Save</button>
+        <button type="button" id="check">Check last test payment</button>
+        <span class="msg" id="msg" role="status"></span>
+    </span>
+    <div class="last" id="last" hidden></div>
+</main>
+<script>
+    //the panel's colours (light or dark), from the page this is shown in
+    try {
+        const cs = getComputedStyle(window.parent.document.body);
+        for (const v of ['--background', '--foreground', '--card', '--border', '--input', '--muted-foreground', '--primary', '--primary-foreground', '--secondary', '--destructive']) {
+            const val = cs.getPropertyValue(v).trim();
+            if (val) document.documentElement.style.setProperty(v, val);
+        }
+    } catch { }
+
+    const api = (p, body) => fetch(window.gmAdmin.apiBase + p, {
+        method: body ? 'POST' : 'GET',
+        headers: { 'Content-Type': 'application/json', 'X-TxAdmin-CsrfToken': window.gmAdmin.csrfToken },
+        body: body ? JSON.stringify(body) : undefined,
+    }).then((r) => r.json());
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    const STEPS = {
+        email: ['Email', "Ko-fi's email matches an account's email."],
+        discord: ['Discord', "Ko-fi's discord_userid matches an account's linked Discord."],
+        code: ['Code in the message', 'The supporter wrote their account code, e.g. GM-7K2Q, in the Ko-fi message.'],
+    };
+    let state = { order: [], gives: [], plans: [], credits: { name: 'credits' } };
+    let editing = -1;
+    const msg = (t, kind) => { $('msg').textContent = t; $('msg').className = 'msg ' + (kind || ''); };
+
+    const drawOrder = () => {
+        $('order').innerHTML = state.order.map((o, i) => `<div class="step"><span class="n">${i + 1}.</span>
+            <input type="checkbox" data-i="${i}" ${o.on ? 'checked' : ''} aria-label="Use ${esc(STEPS[o.by][0])}">
+            <span class="t"><b>${esc(STEPS[o.by][0])}</b><br><span class="hint">${esc(STEPS[o.by][1])}</span></span>
+            <button type="button" data-up="${i}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" data-down="${i}" aria-label="Move down" ${i === state.order.length - 1 ? 'disabled' : ''}>↓</button></div>`).join('');
+    };
+    const givesText = (g) => {
+        const name = state.credits.name;
+        if (g.planId) return `Plan ${esc(state.plans.find((p) => p.id === g.planId)?.name ?? '(removed)')}${g.kind === 'tier' ? ', while the membership runs' : ''}`;
+        if (g.credits) return `${g.credits.toLocaleString('en-US')} ${esc(name)}${g.kind === 'tier' ? ' each month' : ''}`;
+        return `${esc(name)} at the rate`;
+    };
+    const drawGives = () => {
+        const rows = state.gives.map((g, i) => `<tr><td>${esc(g.name)} <span class="hint">(${g.kind === 'tier' ? 'tier' : 'shop item'})</span></td><td>${givesText(g)}</td><td style="text-align:right"><button type="button" data-edit="${i}">Edit</button></td></tr>`);
+        rows.push(`<tr><td>Donation</td><td>${esc(state.credits.name)} at the rate</td><td></td></tr>`);
+        $('gives').innerHTML = rows.join('');
+    };
+    const showEdit = (i) => {
+        editing = i;
+        const g = i >= 0 ? state.gives[i] : { kind: 'tier', key: '', name: '' };
+        $('editRow').hidden = false;
+        $('eKind').value = g.kind;
+        $('eKey').value = g.key;
+        $('eWhat').value = g.planId ? 'plan' : g.credits ? 'credits' : 'rate';
+        $('eCredits').value = g.credits ?? '';
+        $('ePlan').innerHTML = state.plans.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+        if (g.planId) $('ePlan').value = g.planId;
+        $('eDel').hidden = i < 0;
+        syncEdit();
+        $('eKey').focus();
+    };
+    const syncEdit = () => {
+        $('eKeyLabel').textContent = $('eKind').value === 'tier' ? 'Tier name (as on Ko-fi)' : 'Shop item code (direct link code)';
+        $('eCreditsL').hidden = $('eWhat').value !== 'credits';
+        $('ePlanL').hidden = $('eWhat').value !== 'plan';
+    };
+    $('eKind').onchange = syncEdit;
+    $('eWhat').onchange = syncEdit;
+    $('eCancel').onclick = () => { $('editRow').hidden = true; };
+    $('eDel').onclick = () => { state.gives.splice(editing, 1); $('editRow').hidden = true; drawGives(); };
+    $('eOk').onclick = () => {
+        const key = $('eKey').value.trim();
+        if (!key) return msg('Give the tier name or shop item code.', 'err');
+        const what = $('eWhat').value;
+        const credits = Number($('eCredits').value);
+        if (what === 'credits' && !(Number.isInteger(credits) && credits > 0)) return msg('Give a whole number of credits.', 'err');
+        const prev = editing >= 0 ? state.gives[editing] : null;
+        const g = { kind: $('eKind').value, key, name: prev && prev.key === key ? prev.name : key,
+            credits: what === 'credits' ? credits : undefined, planId: what === 'plan' ? Number($('ePlan').value) : undefined };
+        if (editing >= 0) state.gives[editing] = g; else state.gives.push(g);
+        $('editRow').hidden = true;
+        msg('');
+        drawGives();
+    };
+    $('add').onclick = () => showEdit(-1);
+    document.addEventListener('click', (e) => {
+        const t = e.target.closest('button,input');
+        if (!t) return;
+        if (t.dataset.up) { const i = +t.dataset.up; [state.order[i - 1], state.order[i]] = [state.order[i], state.order[i - 1]]; drawOrder(); }
+        if (t.dataset.down) { const i = +t.dataset.down; [state.order[i + 1], state.order[i]] = [state.order[i], state.order[i + 1]]; drawOrder(); }
+        if (t.dataset.i !== undefined && t.type === 'checkbox') state.order[+t.dataset.i].on = t.checked;
+        if (t.dataset.edit) showEdit(+t.dataset.edit);
+    });
+    $('copy').onclick = async () => {
+        try { await navigator.clipboard.writeText($('webhook').value); msg('Copied.', 'ok'); } catch { $('webhook').select(); }
+    };
+    $('save').onclick = async () => {
+        $('save').disabled = true;
+        const res = await api('settings', { token: $('token').value, page: $('page').value, order: state.order, gives: state.gives }).catch((e) => ({ error: e.message }));
+        $('save').disabled = false;
+        if (res.error) return msg(res.error, 'err');
+        $('token').value = '';
+        msg('Saved.', 'ok');
+        load();
+    };
+    $('check').onclick = async () => {
+        const { last } = await api('last');
+        $('last').hidden = false;
+        $('last').innerHTML = last
+            ? `<b>${esc(last.label)} · ${esc(last.paid)}</b> from ${esc(last.from || 'Anonymous')}${last.email ? ` (${esc(last.email)})` : ''}, ${new Date(last.at).toLocaleString()}<br>${esc(last.result)}${last.test ? '<br><span class="hint">This looks like Ko-fi\'s test payment (Jo Example): it has no account here, so it goes to Unmatched payments.</span>' : ''}`
+            : 'No payment from Ko-fi has come in yet. On Ko-fi\'s webhooks page, paste the address, save, and send a test.';
+    };
+    const load = async () => {
+        const s = await api('settings');
+        if (s.error) return msg(s.error, 'err');
+        state = s;
+        $('webhook').value = s.webhook;
+        $('page').value = s.page || '';
+        $('token').placeholder = s.tokenSet ? 'Set (type to change)' : 'Paste the token';
+        drawOrder();
+        drawGives();
+    };
+    load();
+</script>
+</body>
+</html>

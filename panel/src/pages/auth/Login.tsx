@@ -1,60 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { Button } from "@/components/ui/button";
-import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Loader2, LogInIcon } from "lucide-react";
-import { ApiOauthRedirectResp, ApiVerifyPasswordReq, ApiVerifyPasswordResp } from '@shared/authApiTypes';
+import { useEffect, useState } from 'react';
+import { Loader2Icon } from 'lucide-react';
+import { useLocation } from 'wouter';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { useAuth } from '@/hooks/auth';
-import './steamLoginButton.css';
-import { useLocation } from "wouter";
 import { fetchWithTimeout } from '@/hooks/fetch';
-import { processFetchError } from './errors';
-import { ServerGlowIcon } from '@/components/serverIcon';
 import { LocalStorageKey } from '@/lib/localStorage';
-
-
-function HeaderNoServer() {
-    return (
-        <div className="text-center">
-            <div className="text-xl xs:text-2xl text-primary/85 font-semibold line-clamp-1">
-                {/* Server Unconfigured */}
-                {/* Unconfigured Server */}
-                {/* Server Not Configured */}
-                {/* Server Not Yet Configured */}
-                Welcome to gmAdmin!
-            </div>
-            <div className="text-sm xs:text-base font-normal tracking-wide text-muted-foreground">
-                {/* please login to set it up */}
-                {/* login to configure it */}
-                please login to continue
-            </div>
-        </div>
-    )
-}
-
-function HeaderServerInfo() {
-    const server = window.txConsts.server;
-    if (!server || !server.name || (!server.game && !server.icon)) {
-        return <HeaderNoServer />;
-    }
-    return (<>
-        <ServerGlowIcon
-            iconFilename={server.icon}
-            serverName={server.name}
-            gameName={server.game}
-        />
-        <div className="grow xs:h-full flex flex-col xs:justify-between">
-            <div className="text-xl xs:text-2xl font-semibold line-clamp-1">
-                {server.name}
-            </div>
-            <div className="text-sm xs:text-base text-muted-foreground">
-                Login to continue
-            </div>
-        </div>
-    </>)
-}
-
+import type { ApiOauthRedirectResp, ApiVerifyPasswordReq, ApiVerifyPasswordResp } from '@shared/authApiTypes';
+import { processFetchError } from './errors';
 
 export enum LogoutReasonHash {
     NONE = '',
@@ -65,189 +19,175 @@ export enum LogoutReasonHash {
     SHUTDOWN = '#shutdown',
 }
 
-export default function Login() {
+type SetupInfo = { needed: boolean, open: boolean, msLeft: number, steam: boolean, discord?: boolean };
+
+const fieldCls = 'flex flex-col gap-1.5';
+
+/** First visit: the owner account, made with a name and a password (no PIN), in the first 15 minutes */
+function Setup({ info }: { info: SetupInfo }) {
     const { setAuthData } = useAuth();
-    const usernameRef = useRef<HTMLInputElement>(null);
-    const passwordRef = useRef<HTMLInputElement>(null);
-    const [errorMessage, setErrorMessage] = useState<string | undefined>();
-    const [isFetching, setIsFetching] = useState(false);
-    const setLocation = useLocation()[1];
-    //with hosting and sign up on, people can make their own account
-    const [signupAllowed, setSignupAllowed] = useState(false);
-    useEffect(() => {
-        fetch('/auth/signup').then((r) => r.json()).then((d) => setSignupAllowed(!!d?.allowed)).catch(() => { });
-    }, []);
+    const [username, setUsername] = useState('');
+    const [password, setPassword] = useState('');
+    const [again, setAgain] = useState('');
+    const [error, setError] = useState('');
+    const [busy, setBusy] = useState(false);
+    const minutes = Math.max(1, Math.ceil(info.msLeft / 60_000));
 
-    const onError = (error: any) => {
-        const { errorTitle, errorMessage } = processFetchError(error);
-        setErrorMessage(`${errorTitle}:\n${errorMessage}`);
-    }
-
-    const onErrorResponse = (error: string) => {
-        if (error === 'no_admins_setup') {
-            setErrorMessage('No admins set up.\nRedirecting...');
-            setLocation('/addMaster/pin');
-        } else {
-            setErrorMessage(error);
-        }
-    }
-
-    const handleLogin = async () => {
+    const submit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setError('');
+        if (password !== again) return setError('The two passwords aren\'t the same.');
+        setBusy(true);
         try {
-            setIsFetching(true);
-            const data = await fetchWithTimeout<ApiVerifyPasswordResp, ApiVerifyPasswordReq>(
-                `/auth/password?uiVersion=${encodeURIComponent(window.txConsts.txaVersion)}`,
-                {
-                    method: 'POST',
-                    body: {
-                        username: usernameRef.current?.value ?? '',
-                        password: passwordRef.current?.value ?? '',
-                    },
-                }
-            );
-            if ('error' in data) {
-                if (data.error === 'refreshToUpdate') {
-                    window.location.href = `/login${LogoutReasonHash.UPDATED}`;
-                    window.location.reload();
-                } else {
-                    onErrorResponse(data.error);
-                }
-            } else {
+            const data = await fetchWithTimeout<any>('/auth/setup', { method: 'POST', body: { username, password } });
+            if (data?.error) setError(data.error === 'master_already_set' ? 'The owner account was already made. Log in instead.' : data.error);
+            else {
                 setAuthData(data);
+                window.location.href = '/welcome';
             }
         } catch (error) {
-            onError(error);
+            const { errorTitle, errorMessage } = processFetchError(error);
+            setError(`${errorTitle}: ${errorMessage}`);
         } finally {
-            setIsFetching(false);
+            setBusy(false);
         }
-    }
+    };
 
-    const handleRedirect = async () => {
+    if (!info.open) {
+        return <div className="flex flex-col gap-3">
+            <h1 className="m-0 text-[22px] font-bold">Make the owner account</h1>
+            <p className="m-0 text-sm">The 15 minutes after gmAdmin started for the first time are over, so the owner account can't be made now.</p>
+            <p className="m-0 text-sm text-muted-foreground">Restart gmAdmin (for Docker: <span className="font-mono">docker restart gmadmin</span>) and open this page again within 15 minutes.</p>
+        </div>;
+    }
+    return (
+        <form className="flex flex-col gap-3.5" onSubmit={submit}>
+            <h1 className="m-0 text-[22px] font-bold">Make the owner account</h1>
+            <p className="m-0 text-sm text-muted-foreground">This is a new gmAdmin. The account you make now is the host: it can do everything.</p>
+            <div className={fieldCls}><Label htmlFor="setup-name">Name</Label><Input id="setup-name" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required /></div>
+            <div className={fieldCls}><Label htmlFor="setup-pass">Password</Label><Input id="setup-pass" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></div>
+            <div className={fieldCls}><Label htmlFor="setup-again">Password again</Label><Input id="setup-again" type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} required /></div>
+            {error && <p className="m-0 text-sm text-destructive-inline whitespace-pre-wrap">{error}</p>}
+            <Button type="submit" className="w-full" disabled={busy}>{busy ? <Loader2Icon className="size-4 animate-spin" /> : 'Make account'}</Button>
+            <p className="m-0 text-xs text-muted-foreground">Only possible in the first 15 minutes after gmAdmin starts for the first time ({minutes} min left). After that, restart gmAdmin to get another 15 minutes.</p>
+        </form>
+    );
+}
+
+/**
+ * Log in with a name and password; Steam too when the host turned it on.
+ * A new gmAdmin without any account shows the owner account setup here instead.
+ */
+export default function Login() {
+    const { setAuthData } = useAuth();
+    const setLocation = useLocation()[1];
+    const [info, setInfo] = useState<SetupInfo | null>(null);
+    const [username, setUsername] = useState('');
+    const [password, setPassword] = useState('');
+    const [error, setError] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [signupAllowed, setSignupAllowed] = useState(false);
+
+    useEffect(() => {
+        fetch('/auth/setup').then((r) => r.json()).then(setInfo).catch(() => setInfo({ needed: false, open: false, msLeft: 0, steam: false, discord: false }));
+        fetch('/auth/signup').then((r) => r.json()).then((d) => setSignupAllowed(!!d?.allowed)).catch(() => { });
+        //dev: prefilled name and password
         try {
-            setIsFetching(true);
-            const data = await fetchWithTimeout<ApiOauthRedirectResp>(
-                `/auth/cfxre/redirect?origin=${encodeURIComponent(window.location.origin)}`
+            const raw = localStorage.getItem(LocalStorageKey.AuthCredsAutofill);
+            if (raw) {
+                const [u, p] = JSON.parse(raw);
+                setUsername(u ?? '');
+                setPassword(p ?? '');
+            }
+        } catch { }
+    }, []);
+
+    const fail = (e: unknown) => {
+        const { errorTitle, errorMessage } = processFetchError(e);
+        setError(`${errorTitle}: ${errorMessage}`);
+    };
+    const onErrorResponse = (code: string) => {
+        if (code === 'no_admins_setup') {
+            fetch('/auth/setup').then((r) => r.json()).then(setInfo).catch(() => { });
+        } else if (code === 'refreshToUpdate') {
+            window.location.href = `/login${LogoutReasonHash.UPDATED}`;
+            window.location.reload();
+        } else {
+            setError(code);
+        }
+    };
+
+    const login = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setError('');
+        setBusy(true);
+        try {
+            const data = await fetchWithTimeout<ApiVerifyPasswordResp, ApiVerifyPasswordReq>(
+                `/auth/password?uiVersion=${encodeURIComponent(window.txConsts.txaVersion)}`,
+                { method: 'POST', body: { username, password } },
             );
+            if ('error' in data) onErrorResponse(data.error);
+            else setAuthData(data);
+        } catch (error) {
+            fail(error);
+        } finally {
+            setBusy(false);
+        }
+    };
+    const steam = async () => {
+        setError('');
+        setBusy(true);
+        try {
+            const data = await fetchWithTimeout<ApiOauthRedirectResp>(`/auth/cfxre/redirect?origin=${encodeURIComponent(window.location.origin)}`);
             if ('error' in data) {
                 onErrorResponse(data.error);
-                setIsFetching(false);
+                setBusy(false);
             } else {
-                console.log('Redirecting to', data.authUrl);
                 window.location.href = data.authUrl;
             }
         } catch (error) {
-            onError(error);
-            setIsFetching(false);
+            fail(error);
+            setBusy(false);
         }
-    }
+    };
 
-    //Prefill username/password if dev pass enabled
-    useEffect(() => {
+    const discord = async () => {
+        setError('');
+        setBusy(true);
         try {
-            const rawLocalStorageStr = localStorage.getItem(LocalStorageKey.AuthCredsAutofill);
-            if (rawLocalStorageStr) {
-                const [user, pass] = JSON.parse(rawLocalStorageStr);
-                usernameRef.current!.value = user ?? '';
-                passwordRef.current!.value = pass ?? '';
-            }
+            const data = await fetchWithTimeout<{ authUrl?: string, error?: string }>(`/auth/discord/redirect?origin=${encodeURIComponent(window.location.origin)}`);
+            if (data.authUrl) window.location.href = data.authUrl;
+            else { setError(data.error ?? 'Could not log in with Discord.'); setBusy(false); }
         } catch (error) {
-            console.error('Username/Pass autofill failed', error);
+            fail(error);
+            setBusy(false);
         }
-    }, []);
+    };
 
-    //Gets the message from the hash and clears it
-    useEffect(() => {
-        const hash = window.location.hash;
-        if (!hash) return;
-        if (hash === LogoutReasonHash.LOGOUT) {
-            setErrorMessage('Logged Out.');
-        } else if (hash === LogoutReasonHash.EXPIRED) {
-            setErrorMessage('Session Expired.');
-        } else if (hash === LogoutReasonHash.UPDATED) {
-            setErrorMessage('gmAdmin updated!\nPlease login again.');
-        } else if (hash === LogoutReasonHash.MASTER_ALREADY_SET) {
-            setErrorMessage('Master account already configured.');
-        } else if (hash === LogoutReasonHash.SHUTDOWN) {
-            setErrorMessage('The gmAdmin server shut down.\nPlease start it again to be able to login.');
-        }
-        window.location.hash = '';
-    }, []);
+    const hash = window.location.hash;
+    const notice = hash === LogoutReasonHash.EXPIRED ? 'Your session expired. Log in again.'
+        : hash === LogoutReasonHash.UPDATED ? 'gmAdmin was updated. Log in again.'
+            : hash === LogoutReasonHash.SHUTDOWN ? 'gmAdmin was shut down.'
+                : hash === LogoutReasonHash.LOGOUT ? 'You logged out.' : '';
 
+    if (!info) return <div className="flex justify-center py-10"><Loader2Icon className="size-6 animate-spin text-muted-foreground" /></div>;
+    if (info.needed) return <Setup info={info} />;
     return (
-        <form
-            onSubmit={(e) => { e.preventDefault(); handleLogin();}}
-            className='w-full rounded-[inherit]'
-        >
-            <CardHeader className="rounded-t-[inherit]">
-                <CardTitle className="h-14 xs:h-16 flex flex-row justify-center items-center gap-4">
-                    <HeaderServerInfo />
-                </CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col pt-4 gap-4 border-t rounded-b-[inherit] bg-card">
-                {/* Error message */}
-                {errorMessage && <div className="text-center text-sm whitespace-pre-wrap text-destructive-inline">
-                    {errorMessage}
-                </div>}
-
-                {/* Form */}
-                <div className="flex flex-col xs:grid grid-cols-8 gap-2 xs:gap-4 items-baseline">
-                    <Label className="col-span-2" htmlFor="frm-login">
-                        Username
-                    </Label>
-                    <Input
-                        id="frm-login"
-                        ref={usernameRef}
-                        type="text"
-                        placeholder="username"
-                        autoCapitalize='off'
-                        autoComplete='off'
-                        className="col-span-6"
-                        required
-                    />
-                </div>
-                <div className="flex flex-col xs:grid grid-cols-8 gap-2 xs:gap-4 items-baseline">
-                    <Label className="col-span-2" htmlFor="frm-password">
-                        Password
-                    </Label>
-                    <Input
-                        id="frm-password"
-                        ref={passwordRef}
-                        type="password"
-                        placeholder='password'
-                        autoCapitalize='off'
-                        autoComplete='off'
-                        className="col-span-6"
-                        required
-                    />
-                </div>
-
-                {/* Buttons */}
-                <Button variant='outline' disabled={isFetching}>
-                    {isFetching ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    ) : (
-                        <LogInIcon className="inline mr-2 h-4 w-4" />
-                    )} Login
-                </Button>
-                <Button
-                    className="steambtn"
-                    variant='outline'
-                    disabled={isFetching}
-                    onClick={handleRedirect}
-                >
-                    {isFetching ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    ) : (
-                        <LogInIcon className="inline mr-2 h-4 w-4" />
-                    )} Sign in through Steam
-                </Button>
-                {signupAllowed && (
-                    <button type="button" className="text-sm text-muted-foreground hover:text-foreground hover:underline"
-                        onClick={() => setLocation('/signup')} data-testid="goto-signup">
-                        No account yet? Create one
-                    </button>
-                )}
-            </CardContent>
+        <form className="flex flex-col gap-3.5" onSubmit={login}>
+            <h1 className="m-0 text-[22px] font-bold">Log in</h1>
+            {notice && <p className="m-0 text-sm text-muted-foreground">{notice}</p>}
+            <div className={fieldCls}><Label htmlFor="frm-login">Name</Label><Input id="frm-login" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus /></div>
+            <div className={fieldCls}><Label htmlFor="frm-password">Password</Label><Input id="frm-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></div>
+            {error && <p className="m-0 text-sm text-destructive-inline whitespace-pre-wrap">{error}</p>}
+            <Button type="submit" className="w-full" disabled={busy}>{busy ? <Loader2Icon className="size-4 animate-spin" /> : 'Log in'}</Button>
+            {(info.steam || info.discord) && <div className="text-xs text-muted-foreground text-center">or</div>}
+            {info.steam && <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={steam}>Log in with Steam</Button>}
+            {info.discord && <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={discord}>Log in with Discord</Button>}
+            {signupAllowed && (
+                <p className="m-0 text-sm text-center text-muted-foreground">
+                    No account? <a href="/signup" onClick={(e) => { e.preventDefault(); setLocation('/signup'); }} className="text-foreground underline">Sign up</a>
+                </p>
+            )}
         </form>
     );
 }

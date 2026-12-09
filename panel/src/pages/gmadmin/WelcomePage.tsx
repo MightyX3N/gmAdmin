@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
-import { BookOpenIcon, CheckCircle2Icon, GamepadIcon, Loader2Icon, PauseCircleIcon, SparklesIcon, UserIcon, UsersIcon } from "lucide-react";
+import { CheckCircle2Icon, Loader2Icon, UserIcon, UsersIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -8,7 +8,8 @@ import { Switch } from "@/components/ui/switch";
 import { txToast } from "@/components/TxToaster";
 import { cn } from "@/lib/utils";
 import { api, formatMb, useApi } from "@/pages/hosting/api";
-import { Field, PageTitle, SizeInput } from "@/pages/hosting/bits";
+import { Field, SizeInput } from "@/pages/hosting/bits";
+import { PageHeading } from "@/components/gm/bits";
 import type { LocalNodeState, NodeInfo } from "@/pages/hosting/NodesPage";
 
 /** 'game': pick from the library, 'recipe:<id>': a game set up a certain way */
@@ -45,9 +46,7 @@ export default function WelcomePage() {
     const nodesSwr = useApi<NodeInfo[]>('/hosting/nodes', { refreshInterval: 3000 });
     const local = localSwr.data;
     const localNode = nodesSwr.data?.find((n) => n.local);
-    const recipes = useApi<RecipeInfo[]>('/gmadmin/recipes').data ?? [];
 
-    const [choice, setChoice] = useState<Choice>('game');
     const [who, setWho] = useState<Who>('me');
     const [signup, setSignup] = useState(false);
     const [pool, setPool] = useState<{ memory: number | null, disk: number | null, ports: string }>({ memory: 4096, disk: 20480, ports: '2' });
@@ -56,7 +55,7 @@ export default function WelcomePage() {
     useEffect(() => { if (localNode && !address) setAddress(localNode.publicIp); }, [localNode?.publicIp]);
     const noDocker = local?.available === true && local.dockerSocket === false;
 
-    const finish = async () => {
+    const finish = async (choice: 'game' | 'nothing') => {
         setBusy(true);
         try {
             if (localNode && address.trim() && address.trim() !== localNode.publicIp) {
@@ -70,9 +69,7 @@ export default function WelcomePage() {
                 }
                 : { hostingEnabled: false });
             await api('POST', '/gmadmin/welcome', { choice });
-            if (choice.startsWith('recipe:')) setLocation(`/servers/new?recipe=${encodeURIComponent(choice.slice(7))}`);
-            else if (choice === 'game') setLocation('/servers/new');
-            else setLocation('/servers');
+            setLocation(choice === 'game' ? '/servers/new' : '/');
         } catch (error) {
             txToast.error({ title: 'Could not save', msg: (error as Error).message });
         } finally {
@@ -81,11 +78,11 @@ export default function WelcomePage() {
     };
 
     return (
-        <div className="w-full px-2 md:px-0 space-y-6 mb-10" data-testid="welcome-page">
-            <PageTitle title="Welcome to gmAdmin" icon={<SparklesIcon />} />
+        <div className="w-full min-w-0 flex flex-col gap-5 mb-10" data-testid="welcome-page">
+            <PageHeading title="Welcome to gmAdmin" sub="Two things, then you're in." />
 
             <section className="grid gap-3">
-                <h2 className="text-lg font-semibold">This machine</h2>
+                <h2 className="text-base font-semibold m-0">This machine</h2>
                 {noDocker ? (
                     <Card className="p-4 text-sm grid gap-2" data-testid="welcome-no-docker">
                         <div>gmAdmin runs every game server in its own Docker container, and it can't reach Docker here.</div>
@@ -118,24 +115,7 @@ export default function WelcomePage() {
             </section>
 
             <section className="grid gap-3">
-                <h2 className="text-lg font-semibold">What do you want to run first?</h2>
-                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                    {recipes.map((r) => (
-                        <OptionCard key={r.id} selected={choice === `recipe:${r.id}`} onClick={() => setChoice(`recipe:${r.id}`)} icon={<BookOpenIcon className="size-5" />} title={r.name} testId={`choice-recipe-${r.id}`}>
-                            {r.description}
-                        </OptionCard>
-                    ))}
-                    <OptionCard selected={choice === 'game'} onClick={() => setChoice('game')} icon={<GamepadIcon className="size-5" />} title="Another game" testId="choice-game">
-                        Any of the 261 games in the library (Minecraft, Rust, Valheim...).
-                    </OptionCard>
-                    <OptionCard selected={choice === 'nothing'} onClick={() => setChoice('nothing')} icon={<PauseCircleIcon className="size-5" />} title="Nothing yet" testId="choice-nothing">
-                        Look around first. Servers → Add server makes one whenever you want.
-                    </OptionCard>
-                </div>
-            </section>
-
-            <section className="grid gap-3">
-                <h2 className="text-lg font-semibold">Who makes servers here?</h2>
+                <h2 className="text-base font-semibold m-0">Who makes servers here?</h2>
                 <div className="grid gap-3 md:grid-cols-2">
                     <OptionCard selected={who === 'me'} onClick={() => setWho('me')} icon={<UserIcon className="size-5" />} title="Just me (and admins I add)" testId="who-me">
                         Admins can get all servers or only some, each with their own permissions.
@@ -148,7 +128,7 @@ export default function WelcomePage() {
                     <Card className="p-4 grid gap-4" data-testid="welcome-hosting">
                         <label className="flex items-center gap-3 text-sm">
                             <Switch checked={signup} onCheckedChange={setSignup} aria-label="Anyone can sign up" />
-                            Anyone can sign up (otherwise you add accounts on the Admins page)
+                            Anyone can sign up (otherwise you add accounts in Host area → Accounts)
                         </label>
                         <div className="grid gap-4 sm:grid-cols-3">
                             <Field label="RAM per account"><SizeInput value={pool.memory} allowEmpty placeholder="No limit" onChange={(v) => setPool({ ...pool, memory: v })} /></Field>
@@ -157,15 +137,16 @@ export default function WelcomePage() {
                                 <Input inputMode="numeric" placeholder="No limit" value={pool.ports} onChange={(e) => setPool({ ...pool, ports: e.target.value.replace(/\D/g, '') })} />
                             </Field>
                         </div>
-                        <p className="text-xs text-muted-foreground">All of this can be changed later on the Hosting page.</p>
+                        <p className="text-xs text-muted-foreground">All of this can be changed later in Host area → Accounts &amp; hosting.</p>
                     </Card>
                 )}
             </section>
 
-            <div className="flex justify-end">
-                <Button size="lg" onClick={finish} disabled={busy || (choice !== 'nothing' && !localNode)} data-testid="welcome-continue">
-                    {busy && <Loader2Icon className="mr-2 size-4 animate-spin" />}Continue
+            <div className="flex justify-end gap-2 flex-wrap">
+                <Button onClick={() => finish('game')} disabled={busy || !localNode} data-testid="welcome-continue">
+                    {busy && <Loader2Icon className="mr-2 size-4 animate-spin" />}Add my first server
                 </Button>
+                <Button variant="outline" onClick={() => finish('nothing')} disabled={busy} data-testid="welcome-home">Go to Home</Button>
             </div>
         </div>
     );

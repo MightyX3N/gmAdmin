@@ -10,16 +10,27 @@ import { syncGmPort } from '@modules/Hosting/hostedServers';
 import { hostingEnabled, hostingUserFor, poolPublic } from '@modules/Hosting/accounts';
 import { getGame } from '@modules/Hosting/games';
 import { measuredUsage } from '@modules/Hosting/usage';
+import { getPlan, getSub, isLockedServer, subLimits, subUsage } from '@modules/Hosting/billing';
 const console = consoleFactory(modulename);
 
 /**
  * Changing what a server gets from its node: admins with all permissions, and (with hosting on) its owner, within their pool
  */
-const managerOf = (ctx: AuthedCtx, hosted: { owner_id: number }) => {
+const managerOf = (ctx: AuthedCtx, hosted: { owner_id: number, subscription_id?: number | null }) => {
     if (ctx.admin.isFullAdmin) return { user: hostingUserFor(ctx.admin.name, true), isAdmin: true };
     if (!hostingEnabled()) return null;
+    //a locked plan: no settings for the owner
+    if (isLockedServer(hosted)) return null;
     const me = hostingUserFor(ctx.admin.name, false);
     return hosted.owner_id === me.id ? { user: me, isAdmin: false } : null;
+};
+/** What the owner can give the server: its plan's resources, or the account's pool */
+const poolFor = (user: Parameters<typeof poolPublic>[0], hosted: { id: number, subscription_id?: number | null }) => {
+    const sub = hosted.subscription_id ? getSub(hosted.subscription_id) : undefined;
+    if (!sub) return poolPublic(user);
+    const lim = subLimits(sub);
+    const used = subUsage(sub.id);
+    return { canCreate: true, limits: { memory: lim.memory, disk: lim.disk, cpu: lim.cpu, ports: null }, used: { ...used, ports: 0 }, plan: getPlan(sub.plan_id)?.name ?? null };
 };
 
 /** The node server behind the server this request is for, if it runs on a node */
@@ -36,14 +47,21 @@ export const nodeServerGet = async (ctx: AuthedCtx) => {
     const hosted = currentHosted();
     if (!hosted) return ctx.send({ server: null });
     const game = getGame(hosted.game_id);
+    const server = serverPublic(hosted.id);
+    //variables gmAdmin fills from its own settings at start show what the server will really get
+    const hooks = txCore.gameAdapters.current.eggStartup;
+    if (server && hooks?.eggVariables) {
+        const fromSettings = hooks.eggVariables(txCore.gameAdapters.currentSettings);
+        server.variables = server.variables.map((v: any) => v.env in fromSettings ? { ...v, value: fromSettings[v.env] } : v);
+    }
     return ctx.send({
-        server: serverPublic(hosted.id),
+        server,
         minimums: game ? gameMinimums(game) : null,
         measured: game ? measuredUsage(game.id) : null,
         images: game ? JSON.parse(game.docker_images) as Record<string, string> : {},
         pool: (() => {
             const m = managerOf(ctx, hosted);
-            return m && !m.isAdmin ? poolPublic(m.user) : null;
+            return m && !m.isAdmin ? poolFor(m.user, hosted) : null;
         })(),
         canManage: !!managerOf(ctx, hosted),
         isFullAdmin: ctx.admin.isFullAdmin,
@@ -83,6 +101,11 @@ export const nodeServerUpdate = async (ctx: AuthedCtx) => {
             environment: b.environment,
             image: b.image,
         }, { user: manager.user, isAdmin: manager.isAdmin, ip: ctx.ip });
+        //variables that are gmAdmin's settings too (map, gamemode...): the settings follow, since they fill them at start
+        const fromEgg = b.environment && typeof b.environment === 'object' ? txCore.gameAdapters.current.eggStartup?.settingsFromEgg?.(b.environment) : undefined;
+        if (fromEgg && Object.keys(fromEgg).length) {
+            txCore.configStore.saveConfigs({ server: { gameSettings: { ...txConfig.server.gameSettings, ...fromEgg } } } as any, ctx.admin.name);
+        }
         //the panel shows the same name
         const fresh = getServer(hosted.id)!;
         if (fresh.name !== txConfig.general.serverName) {

@@ -109,10 +109,9 @@ export function GenericErrorBoundaryCard(props: GenericErrorBoundaryCardProps) {
                 <Button
                     asChild
                     variant="outline"
-                    className="bg-discord hover:bg-discord-active animate-pulse hover:animate-none"
                 >
-                    <a href="http://discord.gg/txAdmin" target="_blank" rel="noopener noreferrer">
-                        Support Discord
+                    <a href="https://github.com/MightyX3N/gmAdmin/issues" target="_blank" rel="noopener noreferrer">
+                        Report the problem
                     </a>
                 </Button>
             </CardFooter>

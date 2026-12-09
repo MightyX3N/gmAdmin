@@ -92,14 +92,15 @@ export function AuthContextSwitch() {
                 } else {
                     window.history.replaceState(null, '', '/');
                 }
-            } else if (isAuthRoute(window.location.pathname)) {
+            } else if (isAuthRoute(window.location.pathname) && window.location.pathname !== '/login/discord') {
+                //(Discord's way back finishes linking Discord to the account that is logged in)
                 window.history.replaceState(null, '', '/');
             }
         } else {
             //Unless the user is already in the auth pages, redirect to the login page
-            if (!window.txConsts.hasMasterAccount && !window.location.pathname.startsWith('/addMaster')) {
-                console.log('No master account detected. Redirecting to addMaster page.');
-                window.history.replaceState(null, '', '/addMaster/pin');
+            if (!window.txConsts.hasMasterAccount && window.location.pathname !== '/login') {
+                console.log('No owner account yet: the login page makes it.');
+                window.history.replaceState(null, '', '/login');
             } else if (!isAuthRoute(window.location.pathname)) {
                 console.log('User is not authenticated. Redirecting to login page.');
                 redirectToLogin();

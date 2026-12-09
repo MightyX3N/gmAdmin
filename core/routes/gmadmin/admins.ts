@@ -4,6 +4,7 @@ import { serverContext } from '@lib/serverContext';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { GLOBAL_ONLY_PERMS } from '@modules/AdminStore';
 import { defaultLimits, findHostingUser, hostingEnabled, poolPublic } from '@modules/Hosting/accounts';
+import { balanceOf, creditSettings, getPlan, PERIOD_LABEL, subsOf } from '@modules/Hosting/billing';
 const console = consoleFactory(modulename);
 
 //Shown with a warning in the panel
@@ -34,6 +35,19 @@ export const adminsList = async (ctx: AuthedCtx) => {
         pool: (() => {
             const u = hosting ? findHostingUser(a.name) : undefined;
             return u ? poolPublic(u) : null;
+        })(),
+        //credits and plans (hosting)
+        billing: (() => {
+            const u = hosting ? findHostingUser(a.name) : undefined;
+            if (!u) return null;
+            const settings = creditSettings();
+            const subs = subsOf(u.id).map((s) => {
+                const plan = getPlan(s.plan_id);
+                const period = s.period === 'free' ? 'free' : s.period === 'host' ? 'from the host' : s.period === 'external' ? 'paid elsewhere' : PERIOD_LABEL[s.period];
+                const graceLeft = s.status === 'unpaid' && s.unpaid_since ? Math.max(0, Math.ceil((s.unpaid_since + settings.graceDays * 86_400_000 - Date.now()) / 86_400_000)) : null;
+                return { name: plan?.name ?? '?', period, unpaid: s.status === 'unpaid', graceLeft };
+            });
+            return { userId: u.id, credits: balanceOf(u.id).total, subs };
         })(),
     }));
     const permissions = Object.entries(txCore.adminStore.getPermissionsList() as Record<string, string>).map(([id, label]) => ({

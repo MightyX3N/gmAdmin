@@ -126,7 +126,7 @@ function LastRow({ playersCount, hasReachedEnd, isFetching, loadError, retryFetc
     } else {
         content = <span>
             You've found the end of the rainbow, but there's no pot of gold here. <br />
-            <i>(this is a bug, please report it in <TxAnchor href="https://discord.gg/txAdmin" target="_blank" rel="noopener noreferrer">discord.gg/txAdmin</TxAnchor>)</i>
+            <i>(this is a bug, please report it in <TxAnchor href="https://github.com/MightyX3N/gmAdmin/issues" target="_blank" rel="noopener noreferrer">github.com/MightyX3N/gmAdmin/issues</TxAnchor>)</i>
         </span>
     }
 

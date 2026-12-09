@@ -43,6 +43,11 @@ if [ "$(id -u)" = "0" ]; then
             done
         ) &
     fi
+    # gmAdmin's agent on this machine (apps, NAS, playit): its token is root's; gmAdmin gets its own copy
+    if [ -f /etc/gmadmin/agent.token ]; then
+        install -m 600 -o "$PUID" -g "$PGID" /etc/gmadmin/agent.token /data/.agent-token
+        export GMADMIN_AGENT_TOKEN_FILE=/data/.agent-token
+    fi
     export HOME=/home/node
     exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups "$@"
 fi

@@ -15,6 +15,8 @@ export type ValidSessionType = {
     tmpOauthLoginStateKern?: string; //uuid v4
     tmpOauthLoginCallbackUri?: string; //the URI provided to the IDMS as a callback
     tmpAddMasterUserInfo?: UserInfoType;
+    /** a Discord login or link that is waiting for Discord's answer */
+    tmpDiscordState?: { state: string, redirectUri: string, linkFor?: string };
 }
 export type SessToolsType = {
     get: () => DeepReadonly<ValidSessionType> | undefined;

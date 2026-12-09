@@ -55,6 +55,21 @@ if (result.errors.length) {
     console.error(`Core bundle failed with ${result.errors.length} errors.`);
     process.exit(1);
 }
+//the command line inside the container (the machine's `gmadmin` command runs it)
+const cliResult = esbuild.buildSync({
+    entryPoints: ['./core/cli.ts'],
+    bundle: true,
+    outfile: './dist/core/cli.js',
+    platform: 'node',
+    target: 'node22',
+    format: 'cjs',
+    minifyWhitespace: true,
+    charset: 'utf8',
+    banner: { js: banner },
+    legalComments: 'none',
+    logLevel: 'warning',
+});
+if (cliResult.errors.length) process.exit(1);
 
 //Static files
 const copy = (src: string, dest = src) => {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation } from "wouter";
-import { ArrowLeftIcon, BookOpenIcon, GamepadIcon, Loader2Icon, PlusIcon, SearchIcon } from "lucide-react";
+import { Link, useLocation, useSearch } from "wouter";
+import { ArrowLeftIcon, BookOpenIcon, ChevronLeftIcon, GamepadIcon, Loader2Icon, PlusIcon, SearchIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -8,9 +8,13 @@ import { cn } from "@/lib/utils";
 import { act, formatMb, minText, startSize, useApi, type Game, type PoolInfo, type Server, type User } from "./api";
 const capFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 import { Empty, Field, SizeInput, PageTitle, PoolBars } from "./bits";
+import { PageHeading, Section, Segmented } from "@/components/gm/bits";
+import AppStorePicker from "@/pages/apps/AppStorePicker";
 import { switchServer } from "@/lib/currentServer";
 import { LocalNodeDialog, type LocalNodeState } from "./NodesPage";
 import type { RecipeInfo } from "@/pages/gmadmin/WelcomePage";
+import PlanPicker, { choiceCost, choiceLimits, choiceName, choiceNodes, type PlanChoice, type PlansOffer } from "@/pages/billing/PlanPicker";
+import { num, PERIODS, type Period } from "@/pages/billing/bits";
 
 /**
  * No node yet: this machine (Wings inside gmAdmin), or why it can't be one
@@ -51,7 +55,7 @@ export function VariableFields({ variables, values, onChange, editableOnly }: {
     const shown = variables.filter((v) => v.userViewable || !editableOnly);
     if (!shown.length) return null;
     return (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
             {shown.map((v) => {
                 const editable = v.userEditable || !editableOnly;
                 const inRule = v.rules.find((r) => r.startsWith('in:'));
@@ -98,34 +102,20 @@ const POPULAR = [
 type PickableGame = Game & { fromLibrary?: string };
 
 function GameCard({ g, onPick }: { g: PickableGame, onPick: (g: PickableGame) => void }) {
-    const badge = gameBadge(g.name);
     return (
-        <button onClick={() => onPick(g)} className="text-left" data-game={g.name}>
-            <Card className="p-4 h-full hover:border-accent transition-colors flex flex-col gap-1.5">
-                <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold">{g.name}</span>
-                    <span className="text-xs text-muted-foreground shrink-0">{g.category}</span>
-                </div>
-                {badge && <span className="self-start rounded-sm bg-accent/15 text-accent text-xs font-medium px-1.5 py-0.5" title={badge.title}>{badge.text}</span>}
-                <p className="text-sm text-muted-foreground line-clamp-2">{g.description || 'No description.'}</p>
-                <div className="text-xs text-muted-foreground mt-auto pt-1">
-                    RAM: {minText(g.minimums.memory, g.measured?.memory)} · Storage: {minText(g.minimums.disk, g.measured?.disk)}
-                </div>
-            </Card>
+        <button type="button" onClick={() => onPick(g)} className="text-left rounded-xl border bg-card p-4 flex gap-2.5 items-center min-w-0 hover:border-accent transition-colors" data-game={g.name} title={g.description}>
+            <GamepadIcon className="size-5 shrink-0" />
+            <span className="min-w-0"><b className="text-sm block [overflow-wrap:anywhere]">{g.name}</b><span className="text-xs text-muted-foreground">{g.category}</span></span>
         </button>
     );
 }
 
 function RecipeCard({ r, onPick }: { r: RecipeInfo, onPick: (r: RecipeInfo) => void }) {
     return (
-        <button type="button" onClick={() => onPick(r)} className="text-left" data-recipe={r.id}>
-            <Card className="p-4 h-full hover:border-accent transition-colors flex flex-col gap-1.5">
-                <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold flex items-center gap-2"><BookOpenIcon className="size-4 text-muted-foreground" />{r.name}</span>
-                    <span className="text-xs text-muted-foreground shrink-0">{r.game.name}</span>
-                </div>
-                <p className="text-sm text-muted-foreground line-clamp-2">{r.description}</p>
-            </Card>
+        <button type="button" onClick={() => onPick(r)} className="text-left rounded-xl border bg-card p-4 flex flex-col gap-1.5 min-w-0 hover:border-accent transition-colors" data-recipe={r.id}>
+            <b>{r.name}</b>
+            <span className="text-xs text-muted-foreground">{r.game.name}</span>
+            <span className="text-sm text-muted-foreground line-clamp-2">{r.description}</span>
         </button>
     );
 }
@@ -134,55 +124,31 @@ function GamePicker({ games, onPick, recipes, onPickRecipe }: {
     games: PickableGame[], onPick: (g: PickableGame) => void, recipes: RecipeInfo[], onPickRecipe: (r: RecipeInfo) => void,
 }) {
     const [search, setSearch] = useState('');
-    const [category, setCategory] = useState('');
-    const categories = useMemo(() => [...new Set(games.map((g) => g.category))].sort(), [games]);
-    const popular = POPULAR.map((re) => games.find((g) => re.test(g.name.trim()))).filter((g): g is PickableGame => !!g);
-    const filtered = games.filter((g) => {
-        if (category && g.category !== category) return false;
-        const t = search.trim().toLowerCase();
-        return !t || g.name.toLowerCase().includes(t) || g.description.toLowerCase().includes(t);
-    });
-    return (
-        <div className="grid gap-4">
-            <div className="flex flex-wrap items-center gap-2">
-                <div className="relative grow basis-64 max-w-xl">
-                    <SearchIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-                    <Input autoFocus className="pl-8" placeholder="Search games" value={search} onChange={(e) => setSearch(e.target.value)} />
+    const t = search.trim().toLowerCase();
+    //the well-known ones first
+    const rank = (g: PickableGame) => { const i = POPULAR.findIndex((re) => re.test(g.name.trim())); return i === -1 ? POPULAR.length : i; };
+    const sorted = useMemo(() => [...games].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)), [games]);
+    const filtered = sorted.filter((g) => !t || g.name.toLowerCase().includes(t) || g.category.toLowerCase().includes(t) || g.description.toLowerCase().includes(t));
+    const shownRecipes = recipes.filter((r) => !t || r.name.toLowerCase().includes(t) || r.game.name.toLowerCase().includes(t));
+    return <>
+        <Input aria-label="Search games" placeholder="Search games" className="max-w-[420px]" value={search} onChange={(e) => setSearch(e.target.value)} />
+        {shownRecipes.length > 0 && (
+            <Section title="Ready-made">
+                <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))]" data-testid="recipes">
+                    {shownRecipes.map((r) => <RecipeCard key={r.id} r={r} onPick={onPickRecipe} />)}
                 </div>
-                {categories.length > 1 && ['', ...categories].map((c) => (
-                    <Button key={c || 'all'} size="sm" variant={category === c ? 'default' : 'outline'} onClick={() => setCategory(c)}>
-                        {c || 'All'}
-                    </Button>
-                ))}
-            </div>
-            {!search.trim() && !category && recipes.length > 0 && (
-                <div className="grid gap-2" data-testid="recipes">
-                    <div className="text-sm font-medium">Ready-made</div>
-                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                        {recipes.map((r) => <RecipeCard key={r.id} r={r} onPick={onPickRecipe} />)}
-                    </div>
-                </div>
-            )}
-            {!search.trim() && !category && popular.length > 0 && (
-                <div className="grid gap-2" data-testid="popular-games">
-                    <div className="text-sm font-medium">Popular</div>
-                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                        {popular.map((g) => <GameCard key={`p-${g.uuid}`} g={g} onPick={onPick} />)}
-                    </div>
-                    <div className="text-sm font-medium mt-2">All games</div>
-                </div>
-            )}
+            </Section>
+        )}
+        <Section title="Games">
             {!filtered.length ? (
-                <Card><Empty icon={<GamepadIcon />} title={games.length ? 'No games match your search' : 'No games available yet'}>
-                    {!games.length && 'The host hasn\'t added any games.'}
-                </Empty></Card>
+                <div className="text-sm text-muted-foreground">{games.length ? 'No games match your search.' : 'The host hasn\'t added any games.'}</div>
             ) : (
-                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,200px),1fr))]">
                     {filtered.map((g) => <GameCard key={g.uuid} g={g} onPick={onPick} />)}
                 </div>
             )}
-        </div>
-    );
+        </Section>
+    </>;
 }
 
 type NodeOption = { id: number, name: string, local: boolean, acceptsNew: boolean };
@@ -198,12 +164,15 @@ type AccountResp = {
     canCreate?: boolean;
     games?: Game[];
     pool?: PoolInfo & { canCreate: boolean };
+    plansInUse?: boolean;
 };
 
 export default function NewServerPage() {
     //full admins pick from the whole library and the node; accounts (hosting) from the enabled games, in their pool
     const accountSwr = useApi<AccountResp>('/gmadmin/account');
     const isFull = !!accountSwr.data?.isFullAdmin;
+    const [, setLocation] = useLocation();
+    const search = useSearch();
     const gamesSwr = useApi<Game[]>(isFull ? '/hosting/games' : null);
     const nodesSwr = useApi<NodeOption[]>(isFull ? '/hosting/nodes' : null);
     //full admins also see the whole library: a game not added yet is added when picked
@@ -219,7 +188,19 @@ export default function NewServerPage() {
         } as unknown as PickableGame));
         return [...added, ...extra];
     }, [isFull, gamesSwr.data, accountSwr.data, libSwr.data]);
-    const pool = !isFull ? accountSwr.data?.pool : undefined;
+    //plans: accounts pick one (and can make servers for someone who shares that with them)
+    const [ownerId, setOwnerId] = useState<number | null>(null);
+    const usePlans = !isFull && !!accountSwr.data?.plansInUse;
+    const offerSwr = useApi<PlansOffer>(usePlans ? `/gmadmin/plans${ownerId ? `?owner=${ownerId}` : ''}` : null, { keepPreviousData: true });
+    const offer = offerSwr.data;
+    const [period, setPeriod] = useState<Period>('month');
+    const [choice, setChoice] = useState<PlanChoice | null>(null);
+    useEffect(() => {
+        if (!offer) return;
+        const offered = PERIODS.filter((p) => offer.plans.some((pl) => pl.prices[p] !== undefined));
+        if (offered.length && !offered.includes(period)) setPeriod(offered.includes('month') ? 'month' : offered[0]);
+    }, [offer]);
+    const pool = !isFull && !usePlans ? accountSwr.data?.pool : undefined;
     const [game, setGame] = useState<Game | null>(null);
     const [name, setName] = useState('');
     const [memory, setMemory] = useState<number | null>(0);
@@ -277,129 +258,137 @@ export default function NewServerPage() {
         }
     }, [wantRecipe, recipes, games]);
     const gameRecipes = game ? recipes.filter((r) => r.game.uuid === game.uuid) : [];
+    //a plan gives the server its RAM and CPU; storage is shared out between the servers the plan has room for
+    const limits = offer ? choiceLimits(offer, choice) : null;
+    useEffect(() => {
+        if (!limits || !game) return;
+        if (limits.memory !== null) setMemory(limits.memory);
+        if (limits.disk !== null) setDisk(limits.servers && limits.servers > 1 ? Math.floor(limits.disk / limits.servers) : limits.disk);
+        setCpu(String(limits.cpu ?? 0));
+        if (offer && nodeId && !choiceNodes(offer, choice).some((n) => n.id === nodeId)) setNodeId('');
+    }, [choice && JSON.stringify(choice), game?.id]);
+    const cost = offer ? choiceCost(offer, choice, period) : 0;
+    const short = !!offer && cost > offer.credits.total;
 
     const create = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!game) return;
         setBusy(true);
+        const planPart = !usePlans || !choice ? {}
+            : choice.kind === 'sub' ? { subscriptionId: choice.id }
+                : choice.kind === 'free' ? { planId: offer?.free?.planId, period: 'free' }
+                    : { planId: choice.planId, period };
         const out = await act<{ id: string }>('POST', '/gmadmin/servers/add', {
             where: 'node', name, gameId: game.id, memory, disk, cpu: Number(cpu) || 0, image,
             environment: env, nodeId: nodeId || undefined, startOnCompletion: startAfter, recipe: recipe?.id,
+            ownerId: ownerId ?? undefined, ...planPart,
         }, 'Server created, it is installing now.');
         setBusy(false);
         //open the new server: its console shows the install
         if (out?.id) switchServer(out.id, '/server/console');
     };
 
-    return (
-        <div className="w-full px-2 md:px-0 mb-10">
-            <PageTitle title="New server on a node" icon={<PlusIcon />} parentName="Servers" parentLink="/servers" />
-            {accountSwr.isLoading || gamesSwr.isLoading || nodesSwr.isLoading ? (
-                <div className="flex justify-center py-16 text-muted-foreground"><Loader2Icon className="size-6 animate-spin" /></div>
-            ) : !isFull && !accountSwr.data?.canCreate ? (
-                <Card className="p-6 text-sm">Your account can't make servers here. Ask the host.</Card>
+    const fmt = (mb: number | null) => mb ? (mb >= 1024 ? `${+(mb / 1024).toFixed(1)} GB` : `${mb} MB`) : 'no limit';
+    const nodeName = nodeId ? nodes.find((n) => n.id === nodeId)?.name : null;
+
+    if (accountSwr.isLoading || gamesSwr.isLoading || nodesSwr.isLoading) {
+        return <div className="flex justify-center py-16 text-muted-foreground"><Loader2Icon className="size-6 animate-spin" /></div>;
+    }
+    if (!game) {
+        const tab = new URLSearchParams(search).get('tab') === 'apps' ? 'apps' : 'games';
+        return <>
+            <PageHeading title="Add server" sub="Pick a game or an app. Then pick a plan." />
+            <Segmented label="Add" value={tab} onChange={(t) => setLocation(t === 'apps' ? '/servers/new?tab=apps' : '/servers/new')}
+                options={[{ id: 'games', label: 'Games' }, { id: 'apps', label: 'Apps' }]} />
+            {tab === 'apps' ? <AppStorePicker /> : !isFull && !accountSwr.data?.canCreate ? (
+                <div className="rounded-xl border bg-card p-6 text-sm">Your account can't make servers here. Ask the host.</div>
             ) : isFull && !nodes.length ? (
                 <NoNodeCard onAdded={() => nodesSwr.mutate()} />
-            ) : !game ? (
-                <div className="grid gap-4">
-                    {pool && <PoolBars pool={pool} />}
-                    <GamePicker games={games} onPick={(g) => pick(g)} recipes={recipes} onPickRecipe={pickRecipe} />
+            ) : <>
+                {pool && <PoolBars pool={pool} />}
+                <GamePicker games={games} onPick={(g) => pick(g)} recipes={recipes} onPickRecipe={pickRecipe} />
+            </>}
+        </>;
+    }
+    return (
+        <form onSubmit={create} className="flex flex-col gap-5 min-w-0">
+            <button type="button" onClick={() => setGame(null)} className="self-start text-sm text-muted-foreground inline-flex gap-1.5 items-center hover:text-foreground">
+                <ChevronLeftIcon className="size-4" />Add server
+            </button>
+            <PageHeading title={recipe?.name ?? game.name} sub={usePlans ? `${game.name} · pick a plan` : recipe ? `${game.name} · ${recipe.description}` : game.description} />
+            {usePlans && (!offer ? <div className="flex justify-center py-6"><Loader2Icon className="size-5 animate-spin text-muted-foreground" /></div>
+                : <PlanPicker offer={offer} gameId={game.id} period={period} setPeriod={setPeriod} choice={choice} setChoice={setChoice} />)}
+            <Section title="Server">
+                <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
+                    <Field label="Name">
+                        <Input aria-label="Name" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} required />
+                    </Field>
+                    {usePlans && offer && offer.owners.length > 1 && <Field label="Whose plans">
+                        <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={ownerId ?? ''} onChange={(e) => { setOwnerId(e.target.value ? Number(e.target.value) : null); setChoice(null); }}>
+                            {offer.owners.map((o, i) => <option key={o.id} value={i === 0 ? '' : o.id}>{i === 0 ? 'Mine' : `${o.username}'s (shared with you)`}</option>)}
+                        </select>
+                    </Field>}
+                    {usePlans && offer && choiceNodes(offer, choice).length > 0 && <Field label="Node">
+                        <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={nodeId} onChange={(e) => setNodeId(e.target.value ? Number(e.target.value) : '')}>
+                            <option value="">Picked for you</option>
+                            {choiceNodes(offer, choice).map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
+                        </select>
+                    </Field>}
+                    {isFull && <Field label="Node">
+                        <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={nodeId} onChange={(e) => setNodeId(e.target.value ? Number(e.target.value) : '')}>
+                            <option value="">Picked for you</option>
+                            {nodes.map((n) => <option key={n.id} value={n.id}>{n.local ? 'This machine' : n.name}</option>)}
+                        </select>
+                    </Field>}
+                    {Object.keys(game.images).length > 1 && (
+                        <Field label="Version / image">
+                            <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={image} onChange={(e) => setImage(e.target.value)}>
+                                {Object.entries(game.images).map(([label, img]) => <option key={img} value={img}>{label}</option>)}
+                            </select>
+                        </Field>
+                    )}
                 </div>
-            ) : (
-                <form onSubmit={create} className="grid gap-5">
-                    <Card className="p-4 flex flex-wrap items-center gap-3">
-                        <GamepadIcon className="size-5 text-muted-foreground" />
-                        <div className="grow min-w-0">
-                            <div className="font-semibold">{game.name}</div>
-                            <div className="text-sm text-muted-foreground line-clamp-1">{game.description}</div>
-                        </div>
-                        <Button type="button" variant="outline" size="sm" onClick={() => setGame(null)}>Change game</Button>
-                    </Card>
-
-                    {gameRecipes.length > 0 && (
-                        <Card className="p-5 grid gap-2">
-                            <Field label="Recipe" hint={recipe ? recipe.description : 'The game as it comes. A recipe sets it up a certain way (gamemode, content, files).'}>
-                                <select
-                                    className="h-10 rounded-md border border-input bg-background px-3 text-sm"
-                                    value={recipe?.id ?? ''}
-                                    data-testid="recipe-select"
-                                    onChange={(e) => {
-                                        const r = gameRecipes.find((x) => x.id === e.target.value) ?? null;
-                                        setRecipe(r);
-                                        setEnv(envFor(game, r));
-                                    }}
-                                >
-                                    <option value="">None</option>
-                                    {gameRecipes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                                </select>
-                            </Field>
-                        </Card>
-                    )}
-
-                    <Card className="p-5 grid gap-5">
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <Field label="Server name">
-                                <Input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} required />
-                            </Field>
-                            {isFull && <Field label="Node" hint="The machine it runs on. Automatic picks the one with the most room.">
-                                <select
-                                    className="h-10 rounded-md border border-input bg-background px-3 text-sm"
-                                    value={nodeId}
-                                    onChange={(e) => setNodeId(e.target.value ? Number(e.target.value) : '')}
-                                >
-                                    <option value="">Automatic</option>
-                                    {nodes.map((n) => <option key={n.id} value={n.id}>{n.name}{n.local ? ' (this machine)' : ''}</option>)}
-                                </select>
-                            </Field>}
-                        </div>
-                        <div className="grid gap-4 sm:grid-cols-3">
-                            <Field label="RAM" hint={<>{capFirst(minText(game.minimums.memory, game.measured?.memory))}.</>}>
-                                <SizeInput value={memory} onChange={setMemory} />
-                            </Field>
-                            <Field label="Storage" hint={<>{capFirst(minText(game.minimums.disk, game.measured?.disk))}.</>}>
-                                <SizeInput value={disk} onChange={setDisk} />
-                            </Field>
-                            <Field label="CPU limit (%)" hint="100% = 1 core, 0 = no limit.">
-                                <Input inputMode="numeric" value={cpu} onChange={(e) => setCpu(e.target.value.replace(/\D/g, ''))} />
-                            </Field>
-                        </div>
-                        {Object.keys(game.images).length > 1 && (
-                            <Field label="Version / image">
-                                <select
-                                    className="h-10 rounded-md border border-input bg-background px-3 text-sm"
-                                    value={image}
-                                    onChange={(e) => setImage(e.target.value)}
-                                >
-                                    {Object.entries(game.images).map(([label, img]) => <option key={img} value={img}>{label}</option>)}
-                                </select>
-                            </Field>
-                        )}
-                        <label className="flex items-center gap-2 text-sm">
-                            <input type="checkbox" checked={startAfter} onChange={(e) => setStartAfter(e.target.checked)} />
-                            Start it when the install finished
-                        </label>
-                    </Card>
-
-                    {game.variables.some((v) => v.userViewable) && (
-                        <Card className="p-5 grid gap-4">
-                            <h2 className="font-semibold">Game settings</h2>
-                            <VariableFields
-                                variables={game.variables}
-                                values={env}
-                                editableOnly={false}
-                                onChange={(k, v) => setEnv((prev) => ({ ...prev, [k]: v }))}
-                            />
-                        </Card>
-                    )}
-
-                    <div className={cn("flex justify-end gap-2")}>
-                        <Button type="button" variant="outline" onClick={() => setGame(null)}>Back</Button>
-                        <Button type="submit" disabled={busy}>
-                            {busy && <Loader2Icon className="size-4 mr-2 animate-spin" />} Create server
-                        </Button>
-                    </div>
-                </form>
+                <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={startAfter} onChange={(e) => setStartAfter(e.target.checked)} />
+                    Start it when the install finished
+                </label>
+            </Section>
+            {(!usePlans || (limits && (limits.servers === null || limits.servers > 1))) && <Section title="Resources">
+                {usePlans && limits && <p className="text-xs text-muted-foreground m-0">The plan has {fmt(limits.memory)} RAM and {fmt(limits.disk)} storage for this server. RAM only counts while a server runs.</p>}
+                <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
+                    <Field label="RAM" hint={<>{capFirst(minText(game.minimums.memory, game.measured?.memory))}.</>}>
+                        <SizeInput value={memory} onChange={setMemory} />
+                    </Field>
+                    <Field label="Storage" hint={<>{capFirst(minText(game.minimums.disk, game.measured?.disk))}.</>}>
+                        <SizeInput value={disk} onChange={setDisk} />
+                    </Field>
+                    <Field label="CPU limit (%)" hint="100% = 1 core, 0 = no limit.">
+                        <Input inputMode="numeric" value={cpu} onChange={(e) => setCpu(e.target.value.replace(/\D/g, ''))} />
+                    </Field>
+                </div>
+            </Section>}
+            {game.variables.some((v) => v.userViewable) && (
+                <Section title="Game">
+                    <VariableFields variables={game.variables} values={env} editableOnly={!isFull} onChange={(k, v) => setEnv((prev) => ({ ...prev, [k]: v }))} />
+                </Section>
             )}
-        </div>
+            <div className="rounded-xl border bg-card p-4 flex gap-4 items-center flex-wrap">
+                {usePlans && offer ? (
+                    <div className="flex-1 min-w-[220px] text-sm">
+                        {choice ? <>
+                            <b>{choiceName(offer, choice)}</b> · {choice.kind === 'new' ? `${num(cost)} ${offer.name} now` : choice.kind === 'free' ? 'Free' : 'Already paid'}.
+                            {' '}{ownerId ? `${offer.owner.username} has` : 'You have'} {num(offer.credits.total)} {offer.name}{choice.kind === 'new' ? <>; <span>{num(Math.max(0, offer.credits.total - cost))}</span> left after</> : null}.
+                        </> : 'Pick a plan above.'}
+                    </div>
+                ) : (
+                    <div className="flex-1 min-w-[220px] text-sm">
+                        <b>{name || game.name}</b> · {game.name}{nodeName ? ` on ${nodeName}` : ''} · {fmt(memory)} RAM · {fmt(disk)} storage
+                    </div>
+                )}
+                {usePlans && short
+                    ? <Link href="/account/billing" className="inline-flex items-center h-10 px-4 rounded-md text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white">Get more credits</Link>
+                    : <Button type="submit" disabled={busy || (usePlans && !choice)}>{busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}Make server</Button>}
+            </div>
+        </form>
     );
 }

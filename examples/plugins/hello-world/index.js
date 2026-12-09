@@ -35,12 +35,10 @@ exports.register = (api) => {
         api.log(`Got a message from the server: ${JSON.stringify(data)}`);
     });
 
-    // Extra recipe step: `action: hello-world_greet`
+    //recipe step `action: hello_world_greet`: writes a greeting file into the server's folder
     api.registerRecipeTask('greet', {
-        validate: (options) => typeof options.name === 'string',
-        run: async (options, basePath, deployerCtx) => {
-            deployerCtx.$log?.(`  Hello, ${options.name}!`);
-        },
+        validate: (options) => typeof options.name === 'string' && /^[\w .-]{1,64}$/.test(options.name),
+        script: (options) => `echo "Hello, ${options.name}!" > /mnt/server/hello.txt`,
     });
 
     api.log('Hello World plugin loaded.');

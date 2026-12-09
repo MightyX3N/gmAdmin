@@ -85,6 +85,9 @@ class LimitedArray<T> extends Array<T> {
 /**
  * Module responsible for monitoring the FXServer health and status, restarting it if necessary.
  */
+//this many stops in a row, each before the game finished starting, and gmAdmin stops starting it again
+const QUICK_STOP_LIMIT = 3;
+
 export default class FxMonitor {
     public readonly timers: NodeJS.Timer[] = [];
 
@@ -94,6 +97,13 @@ export default class FxMonitor {
     private lastHealthCheckError: VerboseErrorData | null = null; //to print warning
     private isAwaitingRestart = false; //to prevent spamming while the server restarts (5s)
     private tsServerBooted: number | null = null;
+
+    //the game stopped before it finished starting, this many times in a row
+    private quickStops = 0;
+    //gmAdmin doesn't start the server again by itself until someone does (eula: the game waits for its EULA)
+    private hold: { reason: 'eula' | 'crashloop', message: string } | null = null;
+    //the next start is gmAdmin's own restart after a stop (it keeps counting the quick stops)
+    private ownRestartPending = false;
 
     //to prevent DDoS crash false positive
     private readonly swLastStatusUpdate = new Stopwatch(false);
@@ -152,6 +162,36 @@ export default class FxMonitor {
 
 
     /**
+     * The game waits for something only a person can do (eg. accept its EULA): it isn't started again by itself
+     */
+    public holdRestarts(reason: 'eula', message: string) {
+        this.hold = { reason, message };
+        txCore.webServer.webSocket.pushRefresh('status');
+    }
+
+    /** Someone starts the server: the hold and the count of quick stops start over */
+    public clearHold() {
+        this.hold = null;
+        this.quickStops = 0;
+        txCore.webServer.webSocket.pushRefresh('status');
+    }
+
+    /** The server is being started: by a person (or a schedule) the hold and the count start over */
+    public noteSpawn() {
+        if (this.ownRestartPending) {
+            this.ownRestartPending = false;
+            return;
+        }
+        if (this.hold || this.quickStops) this.clearHold();
+    }
+
+    /** Why gmAdmin isn't starting the server by itself (null: it would) */
+    public get holdInfo() {
+        return this.hold ? { ...this.hold } : null;
+    }
+
+
+    /**
      * Processes the status and then deals with the results.
      * MARK: UPDATE STATUS
      */
@@ -200,6 +240,26 @@ export default class FxMonitor {
         if (result.action === 'RESTART') {
             if (txCore.fxRunner.isIdle) return; //should never happen
 
+            //the game stopped by itself: count the times it did so before it finished starting
+            if (result.cause === 'close') {
+                this.quickStops = this.tsServerBooted ? 0 : this.quickStops + 1;
+                if (!this.hold && this.quickStops >= QUICK_STOP_LIMIT) {
+                    this.hold = {
+                        reason: 'crashloop',
+                        message: `The server stopped ${this.quickStops} times in a row before it finished starting, so gmAdmin stopped starting it again. The console above shows why. Start it again once that is fixed.`,
+                    };
+                }
+                //something needs a person (the EULA, or it keeps crashing): don't start it again
+                if (this.hold) {
+                    txCore.logger.fxserver.logInformational(`[gmAdmin] ${this.hold.message}`);
+                    txCore.logger.admin.writeSystem('MONITOR', this.hold.message);
+                    this.resetState();
+                    txCore.fxRunner.killServer(this.hold.message, SYM_SYSTEM_AUTHOR).catch(() => { });
+                    txCore.webServer.webSocket.pushRefresh('status');
+                    return;
+                }
+            }
+
             //Logging
             const timesSuffix = result.times ? ` ${result.times}.` : '.';
             const logMessage = `Restarting server: ${result.reason}` + timesSuffix;
@@ -219,6 +279,7 @@ export default class FxMonitor {
             //Restarting the server
             this.resetState(); //will set the status to OFFLINE
             this.isAwaitingRestart = true;
+            this.ownRestartPending = true;
             txCore.fxRunner.restartServer(
                 txCore.translator.t('restarter.server_unhealthy_kick_reason'),
                 SYM_SYSTEM_AUTHOR,
@@ -331,7 +392,13 @@ export default class FxMonitor {
                 //Check if heartbeats started but no healthchecks yet
                 if (heartBeat.state !== MonitorState.PENDING) {
                     healthCheckIssue.addInfo(`Resources started ${secs(heartBeat.secsSinceFirst)} ago but the server query is still unresponsive.`);
-                    if (heartBeat.secsSinceFirst > HC_CONFIG.bootInitAfterHbLimit) {
+                    //a game without boot events (Garry's Mod) sends heartbeats from the moment its Lua loads, well before
+                    //it answers queries (Steam login, map, Workshop): it gets its own boot time limit
+                    const adapter = txCore.gameAdapters.current;
+                    const afterHbLimit = adapter.capabilities.bootEvents
+                        ? HC_CONFIG.bootInitAfterHbLimit
+                        : (Number(txCore.gameAdapters.currentSettings.bootTimeout) || adapter.bootTimeoutSeconds || HC_CONFIG.bootInitAfterHbLimit);
+                    if (heartBeat.secsSinceFirst > afterHbLimit) {
                         return {
                             action: 'RESTART',
                             times: timeTags.withProc,

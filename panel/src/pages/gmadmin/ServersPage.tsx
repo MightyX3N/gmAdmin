@@ -22,9 +22,25 @@ export type ServerSummary = {
     node: string | null;
     address: string | null;
     resources: { memory: number, disk: number, cpu: number } | null;
+    maxPlayers?: number | null;
+    /** gmAdmin isn't starting it by itself until someone acts */
+    hold?: { reason: 'eula' | 'crashloop', message: string } | null;
+    owner?: string | null;
+    /** this admin may start/stop it */
+    canControl?: boolean;
+    /** the plan it's paid with (hosting) */
+    plan?: { name: string, locked: boolean, free: boolean, unpaid: boolean } | null;
+};
+/** An app (Docker Compose, run by gmAdmin's agent): listed with the servers, with its own pages at /app/:appId */
+export type AppSummary = ServerSummary & {
+    kind: 'app';
+    appId: string;
+    kindName: string;
+    appState: string;
 };
 export type ServersResp = {
     servers: ServerSummary[];
+    apps?: AppSummary[];
     current: string;
     canManage: boolean;
     /** can make servers on nodes (full admins, and accounts when hosting is on) */

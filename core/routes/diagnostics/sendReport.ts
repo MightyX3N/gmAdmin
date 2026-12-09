@@ -1,18 +1,14 @@
 const modulename = 'WebServer:SendDiagnosticsReport';
-import got from '@lib/got';
 import { txEnv, txHostConfig } from '@core/globalData';
-import { GenericApiErrorResp } from '@shared/genericApiTypes';
 import * as diagnosticsFuncs from '@lib/diagnostics';
 import { redactApiKeys, redactStartupSecrets } from '@lib/misc';
 import { type ServerDataContentType, type ServerDataConfigsType, getServerDataContent, getServerDataConfigs } from '@lib/fxserver/serverData';
-import MemCache from '@lib/MemCache';
 import consoleFactory, { getLogBuffer } from '@lib/console';
 import { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import scanMonitorFiles from '@lib/fxserver/scanMonitorFiles';
 const console = consoleFactory(modulename);
 
 //Consts & Helpers
-const reportIdCache = new MemCache<string>(60);
 const maskedKeywords = ['key', 'license', 'pass', 'private', 'secret', 'token', 'webhook'];
 const maskString = (input: string) => input.replace(/\w/gi, 'x');
 const maskIps = (input: string) => input.replace(/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/gi, 'x.x.x.x');
@@ -27,27 +23,10 @@ type ServerLogType = {
 }
 
 /**
- * Prepares and sends the diagnostics report to txAPI
+ * Prepares the diagnostics report, for the admin to download
  */
 export default async function SendDiagnosticsReport(ctx: AuthedCtx) {
-    //gmAdmin: there is no support server to send diagnostics reports to
-    return ctx.send({ error: 'Sending diagnostics reports is not available in gmAdmin. Copy the Diagnostics page instead.' });
-
-    type SuccessResp = {
-        reportId: string;
-    };
-    const sendTypedResp = (data: SuccessResp | GenericApiErrorResp) => ctx.send(data);
-
-    //FIXME: re-enable
-    return sendTypedResp({ error: 'The diagnostics report feature is temporarily disabled. Please check back later.' });
-
-    //Rate limit (and cache) report submissions
-    const cachedReportId = reportIdCache.get();
-    if (cachedReportId) {
-        return sendTypedResp({
-            error: `You can send at most one report per minute. Your last report ID was ${cachedReportId}.`
-        });
-    }
+    //gmAdmin: the report is downloaded by the admin (to attach to a GitHub issue), never sent anywhere
 
     //Diagnostics
     let diagnostics;
@@ -68,6 +47,9 @@ export default async function SendDiagnosticsReport(ctx: AuthedCtx) {
     const storedConfigs = txCore.configStore.getStoredConfig() as any;
     if (storedConfigs?.discordBot?.token) {
         storedConfigs.discordBot.token = '[REDACTED]';
+    }
+    for (const key of ['steamApiKey', 'gslt']) {
+        if (storedConfigs?.server?.gameSettings?.[key]) storedConfigs.server.gameSettings[key] = '[REDACTED]';
     }
     if (storedConfigs?.server?.startupArgs) {
         storedConfigs.server.startupArgs = redactStartupSecrets(storedConfigs.server.startupArgs);
@@ -145,33 +127,5 @@ export default async function SendDiagnosticsReport(ctx: AuthedCtx) {
         monitorContent,
     };
 
-    // //Preparing request
-    const requestOptions = {
-        url: `https://txapi.cfx-services.net/public/submit`,
-        // url: `http://127.0.0.1:8121/public/submit`,
-        retry: { limit: 1 },
-        json: reportData,
-    };
-
-    //Making HTTP Request
-    try {
-        type ResponseType = { reportId: string } | { error: string, message?: string };
-        const apiResp = await got.post(requestOptions).json() as ResponseType;
-        if ('reportId' in apiResp) {
-            reportIdCache.set(apiResp.reportId);
-            console.warn(`Diagnostics data report ID ${apiResp.reportId} sent by ${ctx.admin.name}`);
-            return sendTypedResp({ reportId: apiResp.reportId });
-        } else {
-            console.verbose.dir(apiResp);
-            return sendTypedResp({ error: `Report failed: ${apiResp.message ?? apiResp.error}` });
-        }
-    } catch (error) {
-        try {
-            const apiErrorResp = JSON.parse((error as any)?.response?.body);
-            const reason = apiErrorResp.message ?? apiErrorResp.error ?? (error as Error).message;
-            return sendTypedResp({ error: `Report failed: ${reason}` });
-        } catch (error2) {
-            return sendTypedResp({ error: `Report failed: ${(error as Error).message}` });
-        }
-    }
-};
+    return ctx.send({ report: reportData });
+}

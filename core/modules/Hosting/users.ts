@@ -4,6 +4,7 @@ import { validatePassword } from './auth';
 import consts from '@shared/consts';
 import { UserError, getPool, type UserRow } from './servers';
 import { emitEvent } from './webhooks';
+import { balanceOf, getPlan } from './billing';
 
 const parseLimit = (v: unknown, name: string): number | null => {
     if (v === null || v === undefined || v === '') return null;
@@ -22,6 +23,9 @@ export const userPublic = (u: UserRow) => ({
     externalId: u.external_id,
     createdAt: u.created_at,
     pool: getPool(u),
+    credits: balanceOf(u.id),
+    plans: all<{ id: number, plan_id: number, period: string, status: string, unpaid_since: number | null }>('SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id', u.id)
+        .map((s) => ({ id: s.id, planId: s.plan_id, plan: getPlan(s.plan_id)?.name ?? '?', period: s.period, status: s.status, unpaidSince: s.unpaid_since })),
 });
 
 export type UserInput = {

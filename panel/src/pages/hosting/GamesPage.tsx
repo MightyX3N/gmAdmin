@@ -1,3 +1,5 @@
+import { LibraryTabs } from "@/pages/apps/HostAppsPage";
+import { navigate } from 'wouter/use-browser-location';
 import { useMemo, useRef, useState } from "react";
 import { GamepadIcon, LibraryIcon, Loader2Icon, PencilIcon, SearchIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { txToast } from "@/components/TxToaster";
@@ -168,7 +170,8 @@ export default function GamesPage() {
                 <Button onClick={() => setLibOpen(true)}><LibraryIcon className="size-4 mr-1" /> Add from library</Button>
                 <input ref={fileRef} type="file" accept=".json,.yaml,.yml" hidden onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ''; }} />
             </PageTitle>
-            <p className="text-sm text-muted-foreground -mt-3 mb-5 max-w-3xl">
+            <div className="mb-4"><LibraryTabs value="games" /></div>
+            <p className="text-sm text-muted-foreground mb-4 max-w-3xl">
                 The games customers can create servers of. Games are Pterodactyl/Pelican eggs, so any egg works. Set the minimum resources each game needs.
             </p>
             {!!gamesSwr.data?.length && (
@@ -197,7 +200,7 @@ export default function GamesPage() {
                             <tbody>
                                 {list.map((g) => (
                                     <tr key={g.id} className="border-b last:border-b-0 hover:bg-secondary/30">
-                                        <td className="p-3"><div className="font-medium">{g.name}</div><div className="text-xs text-muted-foreground">{g.category}</div></td>
+                                        <td className="p-3"><a href={`/host/library/${g.id}`} onClick={(e) => { e.preventDefault(); navigate(`/host/library/${g.id}`); }} className="font-medium hover:underline">{g.name}</a><div className="text-xs text-muted-foreground">{g.category}</div></td>
                                         <td className="p-3 hidden md:table-cell text-muted-foreground">
                                             {g.minimums.memory || g.minimums.disk
                                                 ? <>{g.minimums.memory ? `${formatMb(g.minimums.memory)} RAM` : 'RAM not known'} · {g.minimums.disk ? formatMb(g.minimums.disk) : 'storage not known'}{g.minimums.cpu ? ` · ${g.minimums.cpu}% CPU` : ''}</>
@@ -211,6 +214,7 @@ export default function GamesPage() {
                                             }} />
                                         </td>
                                         <td className="p-3 text-right whitespace-nowrap">
+                                            <Button size="sm" variant="outline" className="mr-1" onClick={() => navigate(`/host/library/${g.id}`)}>Players &amp; plugins</Button>
                                             <Button size="icon" variant="ghost" aria-label={`Edit ${g.name}`} onClick={() => setEditing(g)}><PencilIcon className="size-4" /></Button>
                                             <ConfirmButton
                                                 label="Remove game" size="icon" variant="ghost-destructive" ariaLabel={`Remove ${g.name}`}

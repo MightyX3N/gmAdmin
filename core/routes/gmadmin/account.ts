@@ -5,6 +5,8 @@ import { all, run } from '@modules/Hosting/db';
 import { createApiKey } from '@modules/Hosting/auth';
 import { listGames } from '@modules/Hosting/games';
 import { gamePublic } from '@modules/Hosting/routes/client';
+import { balanceOf, creditSettings, plansInUse } from '@modules/Hosting/billing';
+import { emailOf, emailReady } from '@modules/Hosting/email';
 import { findHostingUser, hostingEnabled, hostingUserFor, poolPublic, signupAllowed } from '@modules/Hosting/accounts';
 import { getUser, updateUser } from '@modules/Hosting/users';
 import { UserError } from '@modules/Hosting/servers';
@@ -24,6 +26,12 @@ export const accountGet = async (ctx: AuthedCtx) => {
         isFullAdmin: isFull,
         pool: poolPublic(user),
         canCreate: isFull || (enabled && !!user.can_create),
+        email: emailOf(user),
+        emailChecked: !!(user as any).email_checked,
+        emailReady: emailReady(),
+        credits: balanceOf(user.id).total,
+        creditsName: creditSettings().name,
+        plansInUse: plansInUse(),
         games: listGames(!isFull).map((g) => gamePublic(g)),
         apiKeys: enabled
             ? all<any>(`SELECT id, identifier, description, last_used_at AS lastUsedAt, created_at AS createdAt

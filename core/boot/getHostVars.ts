@@ -86,7 +86,7 @@ export const getHostVars = () => {
                 'This is likely a mistake in how you declared this env var.',
                 ['Key', fullKey],
                 ['Value', String(value)],
-                'For more information: https://aka.cfx.re/txadmin-env-config',
+                'For more information: https://github.com/MightyX3N/gmAdmin/blob/main/docs/env-config.md',
             ]);
         }
         const res = keySchema.safeParse(value);
@@ -95,7 +95,7 @@ export const getHostVars = () => {
                 'Invalid value for a TXHOST environment variable.',
                 ['Key', fullKey],
                 ['Value', String(value)],
-                'For more information: https://aka.cfx.re/txadmin-env-config',
+                'For more information: https://github.com/MightyX3N/gmAdmin/blob/main/docs/env-config.md',
             ], fromZodError(res.error, { prefix: null }));
         }
         txHostEnv[partialKey] = res.data;

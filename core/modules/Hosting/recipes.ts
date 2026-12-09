@@ -7,6 +7,7 @@ import consoleFactory from '@lib/console';
 import { hostingConfig } from './config';
 import { serverContext } from '@lib/serverContext';
 import { getLibrary, type GameRow } from './games';
+import { all, getSetting, one } from './db';
 const console = consoleFactory('Recipes');
 
 /**
@@ -39,27 +40,54 @@ export type Recipe = {
     tasks: RecipeTask[];
     workshop: string[];
 };
-export type RecipeIndexEntry = { id: string, name: string, description: string, url: string, game?: string };
+export type RecipeIndexEntry = { id: string, name: string, description: string, url: string, game?: string, base?: RecipeIndexEntry };
 
 const REMOTE_INDEX = 'https://raw.githubusercontent.com/MightyX3N/gmAdmin/main/recipes/index.json';
 const recipesDir = () => path.join(txEnv.txaPath, 'recipes');
 
 /** The recipes gmAdmin knows: the ones it ships, then newer ones published in the gmAdmin repo */
 export const listRecipeIndex = async (): Promise<RecipeIndexEntry[]> => {
-    let list: RecipeIndexEntry[] = [];
+    //the host's own first: one with the id of gmAdmin's recipe is the host's changed copy of it
+    const list: RecipeIndexEntry[] = [];
     try {
-        list = JSON.parse(fs.readFileSync(path.join(recipesDir(), 'index.json'), 'utf8'));
+        for (const r of all<{ id: string, yaml: string }>('SELECT id, yaml FROM recipes ORDER BY created_at')) {
+            let name = r.id, description = '';
+            try {
+                const d = yaml.load(r.yaml) as any;
+                name = String(d?.name ?? r.id);
+                description = String(d?.description ?? '');
+            } catch { }
+            list.push({ id: r.id, name, description, url: `host:${r.id}` });
+        }
+    } catch { }
+    const hostCount = list.length;
+    const builtin: RecipeIndexEntry[] = [];
+    try {
+        builtin.push(...JSON.parse(fs.readFileSync(path.join(recipesDir(), 'index.json'), 'utf8')));
     } catch { }
     try {
         const remote = await got(REMOTE_INDEX, { timeout: { request: 3000 } }).json<any[]>();
         for (const entry of Array.isArray(remote) ? remote : []) {
             if (!entry?.id || typeof entry.url !== 'string' || entry.url.startsWith('builtin:')) continue;
-            if (!/^https:\/\//.test(entry.url) || list.some((l) => l.id === entry.id)) continue;
-            list.push(entry);
+            if (!/^https:\/\//.test(entry.url)) continue;
+            builtin.push(entry);
         }
     } catch { }
-    return list;
+    for (const entry of builtin) {
+        const own = list.findIndex((l) => l.id === entry.id);
+        if (own === -1) list.push(entry);
+        else if (own < hostCount) list.splice(own, 1, { ...list[own], base: entry });
+    }
+    //gmAdmin's recipes in their usual order, changed or not, then the host's
+    const isBase = (e: RecipeIndexEntry) => builtin.some((b) => b.id === e.id);
+    return [...list.filter(isBase).sort((a, b) => builtin.findIndex((x) => x.id === a.id) - builtin.findIndex((x) => x.id === b.id)), ...list.filter((e) => !isBase(e))];
 };
+
+/** Recipes the host turned off (gmAdmin's own and the host's): not offered when adding a server */
+export const recipesOff = (): string[] => {
+    try { return JSON.parse(getSetting('recipes_off', '[]')); } catch { return []; }
+};
+export const forgetRecipe = (id: string) => recipeCache.delete(id);
 
 const recipeCache = new Map<string, Recipe>();
 export const loadRecipe = async (id: string): Promise<Recipe> => {
@@ -67,17 +95,26 @@ export const loadRecipe = async (id: string): Promise<Recipe> => {
     if (cached) return cached;
     const entry = (await listRecipeIndex()).find((e) => e.id === id);
     if (!entry) throw new Error(`There is no recipe "${id}".`);
+    const recipe = parseRecipe(id, await recipeText(entry));
+    recipeCache.set(id, recipe);
+    return recipe;
+};
+
+/** A recipe's YAML as written */
+export const recipeText = async (entry: RecipeIndexEntry): Promise<string> => {
     let raw: string;
-    if (entry.url.startsWith('builtin:')) {
+    if (entry.url.startsWith('host:')) {
+        const row = one<{ yaml: string }>('SELECT yaml FROM recipes WHERE id = ?', entry.url.slice(5));
+        if (!row) throw new Error(`There is no recipe "${entry.id}".`);
+        raw = row.yaml;
+    } else if (entry.url.startsWith('builtin:')) {
         const file = entry.url.slice('builtin:'.length);
         if (!/^[\w.-]+$/.test(file)) throw new Error('Invalid recipe file.');
         raw = fs.readFileSync(path.join(recipesDir(), file), 'utf8');
     } else {
         raw = await got(entry.url, { timeout: { request: 10000 } }).text();
     }
-    const recipe = parseRecipe(id, raw);
-    recipeCache.set(id, recipe);
-    return recipe;
+    return raw;
 };
 
 /** The library game a recipe is for */
@@ -297,12 +334,24 @@ const extraCa = () => {
     }
 };
 
-export const buildInstallScript = (gameScript: string, entrypoint: string, recipe: { tasks: RecipeTask[], name: string } | null, vars: Record<string, string>) => {
+export const buildInstallScript = (
+    gameScript: string,
+    entrypoint: string,
+    recipe: { tasks: RecipeTask[], name: string } | null,
+    vars: Record<string, string>,
+    opts: { chownTo?: string } = {},
+) => {
     const ca = extraCa();
-    if (!recipe?.tasks.length && !ca) return gameScript;
+    const chownTo = opts.chownTo && /^\d+:\d+$/.test(opts.chownTo) ? opts.chownTo : undefined;
+    if (!recipe?.tasks.length && !ca && !chownTo) return gameScript;
     const shell = /^[\w/.-]+$/.test(entrypoint) ? entrypoint : 'bash';
     const game = heredoc(gameScript.replace(/\r\n/g, '\n'));
     const lines = ['#!/bin/sh'];
+    if (chownTo) {
+        //eggs often end with chown -R root:root, which leaves the files unreadable for gmAdmin (and for the game
+        //until Wings fixes them at start): whatever happens, they go to the user the game runs as, like Wings itself does
+        lines.push(`trap 'chown -R ${chownTo} /mnt/server' EXIT`);
+    }
     if (ca) {
         const c = heredoc(ca);
         lines.push(

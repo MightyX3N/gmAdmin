@@ -5,13 +5,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { openExternalLink } from '@/lib/navigation';
-import { KeyRoundIcon, LogOutIcon, Menu, Monitor, MoonIcon, PersonStanding, SunIcon } from "lucide-react";
+import { KeyRoundIcon, LifeBuoyIcon, LogOutIcon, Menu, Monitor, MoonIcon, PersonStanding, SunIcon } from "lucide-react";
 import DesktopNavbar from "./DesktopNavbar";
 import Avatar from "@/components/Avatar";
 import { useAuth } from "@/hooks/auth";
 import { useGlobalMenuSheet, usePlayerlistSheet, useServerSheet } from "@/hooks/sheets";
 import { useTheme } from "@/hooks/theme";
-import { FaDiscord } from "react-icons/fa";
 import { useAtomValue } from "jotai";
 import { serverNameAtom } from "@/hooks/status";
 import { playerCountAtom } from "@/hooks/playerlist";
@@ -118,8 +117,8 @@ function AuthedHeaderFragment() {
     const openAccountModal = () => {
         setAccountModalOpen(true);
     }
-    const gotoSupportDiscord = () => {
-        openExternalLink('https://discord.gg/uAmsGa2');
+    const gotoSupport = () => {
+        openExternalLink('https://github.com/MightyX3N/gmAdmin/issues');
     }
     const doLogout = () => logout();
 
@@ -143,16 +142,17 @@ function AuthedHeaderFragment() {
                 {/* TODO: remove this when remaking the ingame menu */}
                 {window.txConsts.isWebInterface && (
                     <DropdownMenuItem className="cursor-pointer" onClick={switchTheme}>
-                        {theme === 'light' ? <SunIcon className="mr-2 h-4 w-4" /> : <MoonIcon className="mr-2 h-4 w-4" />}
-                        {theme === 'light' ? 'Light Mode' : 'Dark Mode'}
+                        {/* what clicking does: switch to the other one */}
+                        {theme === 'light' ? <MoonIcon className="mr-2 h-4 w-4" /> : <SunIcon className="mr-2 h-4 w-4" />}
+                        {theme === 'light' ? 'Dark mode' : 'Light mode'}
                     </DropdownMenuItem>
                 )}
                 <DropdownMenuItem className="cursor-pointer" onClick={openAccountModal}>
                     <KeyRoundIcon className="mr-2 h-4 w-4" />
                     Your Account
                 </DropdownMenuItem>
-                <DropdownMenuItem className="cursor-pointer" onClick={gotoSupportDiscord}>
-                    <FaDiscord size="14" className="mr-2" />
+                <DropdownMenuItem className="cursor-pointer" onClick={gotoSupport}>
+                    <LifeBuoyIcon className="mr-2 h-4 w-4" />
                     Support
                 </DropdownMenuItem>
 

@@ -23,7 +23,7 @@ import { formatBytes, useGmGet, useGmPost } from "../api";
 import FileEditor from "./FileEditor";
 import UnauthorizedPage from "@/pages/UnauthorizedPage";
 import {
-    baseName, downloadUrl, isArchive, joinPath, parentPath, readDroppedItems, useUploader,
+    baseName, downloadUrl, isArchive, joinPath, parentPath, readDroppedItems, useFilesTarget, useUploader, withQuery,
     type DroppedFile, type FileEntry, type ListResp,
 } from "./filesApi";
 
@@ -78,7 +78,8 @@ function FolderPickerDialog({ open, title, actionLabel, startPath, onPick, onClo
 }) {
     const [current, setCurrent] = useState(startPath);
     useEffect(() => { if (open) setCurrent(startPath) }, [open, startPath]);
-    const listSwr = useGmGet<ListResp>(open ? `/gmadmin/files/list?path=${encodeURIComponent(current)}` : null);
+    const target = useFilesTarget();
+    const listSwr = useGmGet<ListResp>(open ? `${target.api}/list?${withQuery(target, `path=${encodeURIComponent(current)}`)}` : null);
     const folders = (listSwr.data?.entries ?? [])
         .filter((e) => e.type === 'dir')
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -148,9 +149,10 @@ export default function FilesPage() {
     const editPath = params.get('edit');
 
     const { hasPerm } = useAdminPerms();
-    const canWrite = hasPerm('server.files.write');
-    const canView = canWrite || hasPerm('server.files.view');
-    const listSwr = useGmGet<ListResp>(canView ? `/gmadmin/files/list?path=${encodeURIComponent(currentPath)}` : null);
+    const target = useFilesTarget();
+    const canWrite = target.perms ? target.perms.write : hasPerm('server.files.write');
+    const canView = target.perms ? target.perms.view : canWrite || hasPerm('server.files.view');
+    const listSwr = useGmGet<ListResp>(canView ? `${target.api}/list?${withQuery(target, `path=${encodeURIComponent(currentPath)}`)}` : null);
     const post = useGmPost();
     const upload = useUploader();
     const openConfirmDialog = useOpenConfirmDialog();
@@ -174,8 +176,8 @@ export default function FilesPage() {
         setFilter('');
     }, [currentPath]);
 
-    const goTo = (p: string) => navigate(p ? `/server/files?path=${encodeURIComponent(p)}` : '/server/files');
-    const openEditor = (p: string) => navigate(`/server/files?path=${encodeURIComponent(parentPath(p))}&edit=${encodeURIComponent(p)}`);
+    const goTo = (p: string) => navigate(p ? `${target.route}?path=${encodeURIComponent(p)}` : target.route);
+    const openEditor = (p: string) => navigate(`${target.route}?path=${encodeURIComponent(parentPath(p))}&edit=${encodeURIComponent(p)}`);
 
     const entries = useMemo(() => {
         const list = listSwr.data?.entries ?? [];
@@ -202,7 +204,7 @@ export default function FilesPage() {
     const refresh = () => listSwr.mutate();
     const runAction = async (action: string, body: any, successMsg?: string) => {
         setBusy(true);
-        const resp = await post(`/gmadmin/files/${action}`, body, successMsg);
+        const resp = await post(`${target.api}/${action}${target.query ? `?${target.query}` : ''}`, body, successMsg);
         setBusy(false);
         refresh();
         return resp;
@@ -275,7 +277,7 @@ export default function FilesPage() {
     };
     const download = (paths: string[]) => {
         const a = document.createElement('a');
-        a.href = downloadUrl(paths);
+        a.href = downloadUrl(target, paths);
         a.download = '';
         document.body.appendChild(a);
         a.click();

@@ -14,6 +14,8 @@ import got from '@lib/got';
 import { throttle } from 'throttle-debounce';
 import { TimeCounter } from '../statsUtils';
 import { FxMonitorHealth } from '@shared/enums';
+import { serverContext } from '@lib/serverContext';
+import { hostedMemoryMb } from '@modules/Hosting/runner';
 const console = consoleFactory(modulename);
 
 
@@ -27,6 +29,12 @@ const LOG_DATA_FILE_NAME = 'stats_svRuntime.json';
  * Most of those will be displayed on the Dashboard.
  */
 export default class SvRuntimeMetrics {
+    /** The game's memory: of its process tree here, or as its node measures it */
+    private async serverMemory(pid?: number) {
+        if (serverContext.current()?.runner === 'wings') return hostedMemoryMb();
+        return fetchFxsMemory(pid);
+    }
+
     private readonly logFilePath = `${txEnv.profilePath}/data/${LOG_DATA_FILE_NAME}`;
     private statsLog: SvRtLogType = [];
     private lastFxsMemory: number | undefined;
@@ -178,7 +186,7 @@ export default class SvRuntimeMetrics {
 
         //gmAdmin: games without FXServer's /perf endpoint only get the memory usage
         if (!txCore.gameAdapters.current.capabilities.bootEvents) {
-            this.lastFxsMemory = await fetchFxsMemory(txCore.fxRunner.child.pid).catch(() => undefined);
+            this.lastFxsMemory = await this.serverMemory(txCore.fxRunner.child.pid).catch(() => undefined);
             //The second memory tile shows gmAdmin's own heap
             const heap = (await import('node:v8')).getHeapStatistics();
             this.lastNodeMemory = {
@@ -192,7 +200,7 @@ export default class SvRuntimeMetrics {
         const stopwatch = new TimeCounter();
         const [fetchRawPerfDataRes, fetchFxsMemoryRes] = await Promise.allSettled([
             fetchRawPerfData(netEndpoint),
-            fetchFxsMemory(txCore.fxRunner.child.pid),
+            this.serverMemory(txCore.fxRunner.child.pid),
         ]);
         const collectionTime = stopwatch.stop();
 

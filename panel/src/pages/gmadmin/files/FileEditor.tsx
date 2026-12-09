@@ -8,7 +8,7 @@ import { useTheme } from "@/hooks/theme";
 import { useOpenConfirmDialog } from "@/hooks/dialogs";
 import { txToast } from "@/components/TxToaster";
 import { formatBytes } from "../api";
-import { baseName, downloadUrl, parentPath, useUploader } from "./filesApi";
+import { baseName, downloadUrl, parentPath, useFilesTarget, useUploader, withQuery } from "./filesApi";
 
 type ReadResp = {
     content?: string;
@@ -48,6 +48,7 @@ export default function FileEditor({ filePath, canWrite, onClose }: {
 }) {
     const fetcher = useAuthedFetcher();
     const upload = useUploader();
+    const target = useFilesTarget();
     const { theme } = useTheme();
     const openConfirmDialog = useOpenConfirmDialog();
     const [file, setFile] = useState<ReadResp | null>(null);
@@ -65,7 +66,7 @@ export default function FileEditor({ filePath, canWrite, onClose }: {
         let cancelled = false;
         setFile(null);
         setLoadError(null);
-        fetcher<ReadResp>(`/gmadmin/files/read?path=${encodeURIComponent(filePath)}`).then((resp) => {
+        fetcher<ReadResp>(`${target.api}/read?${withQuery(target, `path=${encodeURIComponent(filePath)}`)}`).then((resp) => {
             if (cancelled) return;
             if (resp.error) return setLoadError(resp.error);
             setFile(resp);
@@ -145,7 +146,7 @@ export default function FileEditor({ filePath, canWrite, onClose }: {
     ], [langExt]);
 
     return (
-        <div className="flex flex-col h-contentvh w-full bg-card border md:rounded-xl overflow-hidden">
+        <div className="flex flex-col h-[calc(var(--content-vh)-7rem)] min-h-[480px] w-full bg-card border md:rounded-xl overflow-hidden">
             <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b">
                 <Button size="sm" variant="ghost" onClick={close}>
                     <ArrowLeftIcon className="size-4 mr-1" /> Back
@@ -157,7 +158,7 @@ export default function FileEditor({ filePath, canWrite, onClose }: {
                     <div className="text-xs text-muted-foreground font-mono truncate">/{parentPath(filePath)}</div>
                 </div>
                 <Button size="sm" variant="outline" asChild>
-                    <a href={downloadUrl([filePath])} download>
+                    <a href={downloadUrl(target, [filePath])} download>
                         <DownloadIcon className="size-4 mr-1" /> Download
                     </a>
                 </Button>

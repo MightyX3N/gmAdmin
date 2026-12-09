@@ -1,0 +1,42 @@
+/* gmAdmin's website: the same look as the panel (dark, Inter) */
+body{margin:0;background:#18181b;color:#fafafa;font-family:Inter,system-ui,sans-serif;line-height:1.5}
+a{color:inherit;text-decoration:none}a:hover{color:#fff}
+.page{min-height:100vh;display:flex;flex-direction:column}
+.page>main{flex:1;display:flex;flex-direction:column}
+.card{background:#27272a;border:1px solid #3f3f46;border-radius:12px;padding:16px;min-width:0}
+a.card:hover{border-color:#52525b}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 14px;border-radius:8px;font-size:14px;font-weight:600;border:1px solid #52525b;background:#27272a;color:#fafafa;cursor:pointer;white-space:nowrap;box-sizing:border-box;font-family:inherit}
+.btn-p{background:#2563eb;border-color:#2563eb;color:#fff}.btn-p:hover{background:#1d4ed8}
+.mut{color:#a1a1aa}.sm{font-size:13px}.xs{font-size:12px}
+.link{color:#93c5fd}.link:hover{color:#bfdbfe;text-decoration:underline}
+code{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;background:#18181b;border:1px solid #3f3f46;border-radius:5px;padding:1px 5px}
+.wrap{margin:0 auto;width:100%;box-sizing:border-box;padding-left:clamp(16px,4vw,40px);padding-right:clamp(16px,4vw,40px)}
+.top{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px clamp(16px,4vw,40px);border-bottom:1px solid #3f3f46}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px}
+.brand span{background:#2563eb;color:#fff;border-radius:7px;padding:3px 7px;font-size:15px;line-height:1.3}
+.top nav{display:flex;gap:18px;flex-wrap:wrap}
+.top nav a{color:#d4d4d8}.top nav a:hover,.top nav a[aria-current]{color:#fff}
+.foot{border-top:1px solid #3f3f46;padding:24px clamp(16px,4vw,40px);display:flex;gap:16px;flex-wrap:wrap}
+.term{background:#0c0c0e;border:1px solid #3f3f46;border-radius:12px;padding:14px;font-family:ui-monospace,Menlo,monospace;font-size:13px;line-height:1.7;color:#d4d4d8;overflow-x:auto}
+.term div{white-space:pre}
+.cmd{display:flex;gap:8px;flex-wrap:wrap;max-width:720px}
+.cmd code{flex:1;min-width:0;padding:12px 14px;font-size:13.5px;overflow-x:auto;white-space:nowrap}
+.shot{display:block;width:100%;height:auto;border-radius:12px;border:1px solid #3f3f46}
+
+/* a doc page (Markdown from docs/) */
+.doc{max-width:900px;padding-top:48px;padding-bottom:56px;font-size:15px;color:#e4e4e7;overflow-wrap:break-word}
+.doc h1{font-size:36px;margin:0 0 16px;line-height:1.15;color:#fafafa}
+.doc h2{font-size:22px;margin:36px 0 10px;color:#fafafa}
+.doc h3{font-size:17px;margin:28px 0 8px;color:#fafafa}
+.doc p,.doc ul,.doc ol{margin:0 0 14px}
+.doc ul,.doc ol{padding-left:22px}
+.doc li{margin:4px 0}
+.doc a{color:#93c5fd}.doc a:hover{text-decoration:underline}
+.doc pre{background:#0c0c0e;border:1px solid #3f3f46;border-radius:12px;padding:14px;overflow-x:auto;margin:0 0 16px}
+.doc pre code{background:none;border:0;padding:0;font-size:13px;line-height:1.6}
+.doc table{display:block;overflow-x:auto;border-collapse:collapse;font-size:14px;margin:0 0 16px;max-width:100%}
+.doc th{text-align:left;color:#a1a1aa;font-weight:500;padding:8px;border-bottom:1px solid #3f3f46;white-space:nowrap}
+.doc td{padding:8px;border-bottom:1px solid #34343a;vertical-align:top}
+.doc blockquote{margin:0 0 14px;padding:4px 16px;border-left:3px solid #3f3f46;color:#a1a1aa}
+.doc img{max-width:100%}
+.doc hr{border:0;border-top:1px solid #3f3f46;margin:28px 0}

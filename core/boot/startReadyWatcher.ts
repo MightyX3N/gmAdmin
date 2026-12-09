@@ -115,8 +115,7 @@ const awaitMasterPin = new Promise((resolve, reject) => {
         counter++;
         if (txCore.adminStore && txCore.adminStore.admins !== null) {
             clearInterval(interval);
-            const pin = (txCore.adminStore.admins === false) ? txCore.adminStore.addMasterPin : false;
-            resolve(pin);
+            resolve(txCore.adminStore.admins === false);
         } else if (counter == tickLimit) {
             clearInterval(interval);
             interval = setInterval(check, 2500);
@@ -158,7 +157,7 @@ export const startReadyWatcher = async (cb: () => void) => {
     const [publicIpResp, msgRes, adminPinRes] = await Promise.allSettled([
         getPublicIp(),
         getOSMessage(),
-        awaitMasterPin as Promise<undefined | string | false>,
+        awaitMasterPin as Promise<boolean>,
         awaitHttp,
         awaitDatabase,
     ]);
@@ -180,12 +179,12 @@ export const startReadyWatcher = async (cb: () => void) => {
         ? [txHostConfig.txaUrl]
         : detectedUrls.map((addr) => `http://${addr}:${txHostConfig.txaPort}/`);
 
-    //Admin PIN
-    const adminMasterPin = 'value' in adminPinRes && adminPinRes.value ? adminPinRes.value : false;
-    const adminPinLines = !adminMasterPin ? [] : [
+    //No account yet: it's made in the browser, in the next 15 minutes
+    const needsOwner = 'value' in adminPinRes && adminPinRes.value === true;
+    const adminPinLines = !needsOwner ? [] : [
         '',
-        'Use the PIN below to register:',
-        chalk.inverse(` ${adminMasterPin} `),
+        'Open it and make the owner account',
+        'within 15 minutes.',
     ];
 
     //Printing stuff
@@ -207,10 +206,9 @@ export const startReadyWatcher = async (cb: () => void) => {
     }
 
     //Opening page
-    if (txEnv.isWindows && adminMasterPin && bannerUrls[0]) {
+    if (txEnv.isWindows && needsOwner && bannerUrls[0]) {
         const linkUrl = new URL(bannerUrls[0]);
-        linkUrl.pathname = '/addMaster/pin';
-        linkUrl.hash = adminMasterPin;
+        linkUrl.pathname = '/login';
         open(linkUrl.href);
     }
 

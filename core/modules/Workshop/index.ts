@@ -11,7 +11,7 @@ import { workshopDownload } from '@lib/steamcmd';
 import type { SpawnContext } from '@modules/GameAdapters/types';
 const console = consoleFactory('Workshop');
 
-const GMOD_APPID = 4000;
+export const GMOD_APPID = 4000;
 const ITEM_ID_REGEX = /^\d{6,12}$/;
 
 
@@ -409,9 +409,11 @@ export default class Workshop {
      * Called by the GMod adapter right before the server starts
      */
     public async prepareForSpawn(ctx: SpawnContext) {
-        if (this.data.items.length && this.data.autoUpdate && !this.isBusy) {
+        //new items always download; the others only update when "Update on start" is on
+        const missing = this.data.items.filter((i) => !i.fileName).map((i) => i.id);
+        if ((this.data.autoUpdate ? this.data.items.length : missing.length) && !this.isBusy) {
             try {
-                const res = await this.downloadItems({ onlyOutdated: true });
+                const res = await this.downloadItems(this.data.autoUpdate ? { onlyOutdated: true } : { ids: missing });
                 if (res.updated) console.ok(`Updated ${res.updated} Workshop item(s) before starting.`);
                 if (res.failed) console.warn(`${res.failed} Workshop item(s) failed to update, check the Workshop page.`);
             } catch (error) {

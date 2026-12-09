@@ -7,6 +7,7 @@ import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { hostedOf } from '@modules/Hosting/hostedServers';
 import { getGame } from '@modules/Hosting/games';
 import { sfs } from '@modules/Hosting/serverFs';
+import { one } from '@modules/Hosting/db';
 const console = consoleFactory(modulename);
 
 /**
@@ -98,9 +99,102 @@ const listInstalled = async (kind: Kind) => {
     for (const e of await sfs.readdir(dir)) {
         if (!e.isFile() || !/\.jar$/i.test(e.name)) continue;
         const m = meta[`${kind.folder}/${e.name}`];
-        out.push({ file: e.name, title: m?.title ?? null, version: m?.version ?? null, projectId: m?.projectId ?? null });
+        out.push({ file: e.name, title: m?.title ?? null, version: m?.version ?? null, projectId: m?.projectId ?? null, required: !!(m as any)?.requiredId });
     }
     return out.sort((a, b) => (a.title ?? a.file).localeCompare(b.title ?? b.file));
+};
+
+/**
+ * Plugins/mods the host made mandatory for a game (Library > the game): every server of it gets them when it starts,
+ * if its version is one they are listed for, and its owner can't remove them
+ */
+export type Mandatory = { id: string, title: string, from: 'modrinth' | 'link', ref: string, kind: 'plugins' | 'mods', versions: string };
+
+/** "1.20.4 – 1.21.4", "1.21.x", "1.20.1, 1.20.4" or empty (any version) */
+export const versionFits = (spec: string, version: string | null) => {
+    const s = spec.trim();
+    if (!s) return true;
+    if (!version) return false;
+    const num = (v: string) => v.split('.').map((n) => Number(n) || 0);
+    const cmp = (a: string, b: string) => {
+        const x = num(a), y = num(b);
+        for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+        return 0;
+    };
+    return s.split(',').map((p) => p.trim()).filter(Boolean).some((part) => {
+        const range = part.split(/\s*[–-]\s*/);
+        if (range.length === 2 && range[0] && range[1]) return cmp(version, range[0]) >= 0 && cmp(version, range[1]) <= 0;
+        if (part.endsWith('.x')) return version === part.slice(0, -2) || version.startsWith(part.slice(0, -1));
+        return cmp(version, part) === 0;
+    });
+};
+
+export const mandatoryForServer = () => {
+    const srv = serverContext.current();
+    const hosted = srv ? hostedOf(srv.id) : undefined;
+    if (!hosted) return [];
+    const row = one<{ mandatory: string | null }>('SELECT mandatory FROM games WHERE id = ?', hosted.game_id);
+    try { return (JSON.parse(row?.mandatory || '[]') as Mandatory[]).filter((m) => m && m.ref); } catch { return []; }
+};
+
+/**
+ * Puts the mandatory plugins/mods that fit this server's version in its folder (before it starts).
+ * Modrinth ones are the newest release for the version and server software; links are downloaded once.
+ */
+export const applyMandatory = async () => {
+    const list = mandatoryForServer();
+    if (!list.length || !txConfig.server.dataPath) return;
+    const kinds = kindsForServer();
+    const version = await detectMcVersion();
+    const meta = await readMeta();
+    let changed = false;
+    for (const m of list) {
+        const kind = kinds.find((k) => k.id === m.kind) ?? kinds[0];
+        if (!kind || !versionFits(m.versions, version)) continue;
+        try {
+            let filename: string, buf: Buffer, label: string, versionId = '', versionNumber = '';
+            if (m.from === 'modrinth') {
+                const q = new URLSearchParams({ loaders: JSON.stringify(kind.loaders) });
+                if (version) q.set('game_versions', JSON.stringify([version]));
+                const versions = await modrinth(`/project/${m.ref}/version?${q}`) as any[];
+                const v = versions.find((x) => x.version_type === 'release') ?? versions[0];
+                if (!v) continue;
+                const file = (v.files as any[]).find((f) => f.primary) ?? v.files[0];
+                if (!file || /[\/\\]/.test(file.filename)) continue;
+                filename = file.filename;
+                //already the right file
+                if (meta[`${kind.folder}/${filename}`]?.versionId === v.id) continue;
+                const resp = await fetch(file.url, { headers: { 'User-Agent': `MightyX3N/gmAdmin/${txEnv.txaVersion}` }, signal: AbortSignal.timeout(120_000) });
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                buf = Buffer.from(await resp.arrayBuffer());
+                label = m.title; versionId = v.id; versionNumber = v.version_number;
+            } else {
+                const url = new URL(m.ref);
+                filename = decodeURIComponent(url.pathname.split('/').pop() || '');
+                if (!/^[^\/\\]+\.jar$/i.test(filename)) continue;
+                if (meta[`${kind.folder}/${filename}`]) continue;
+                const resp = await fetch(url, { headers: { 'User-Agent': `MightyX3N/gmAdmin/${txEnv.txaVersion}` }, signal: AbortSignal.timeout(120_000) });
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                buf = Buffer.from(await resp.arrayBuffer());
+                label = m.title; versionNumber = 'link';
+            }
+            if (buf.length > MAX_FILE) continue;
+            //an older file of the same one goes
+            for (const [key, e] of Object.entries(meta)) {
+                if ((e as any).requiredId === m.id && key !== `${kind.folder}/${filename}`) {
+                    await sfs.rm(path.join(txConfig.server.dataPath!, key)).catch(() => { });
+                    delete meta[key];
+                }
+            }
+            await sfs.writeFile(path.join(txConfig.server.dataPath!, kind.folder, filename), buf);
+            meta[`${kind.folder}/${filename}`] = { projectId: m.from === 'modrinth' ? m.ref : '', versionId, title: label, version: versionNumber, requiredId: m.id } as any;
+            changed = true;
+            txCore.logger.fxserver.logInformational(`[gmAdmin] Required by the host: ${label} ${versionNumber}`);
+        } catch (error) {
+            txCore.logger.fxserver.logInformational(`[gmAdmin] Could not get ${m.title}, required by the host: ${(error as Error).message}`);
+        }
+    }
+    if (changed) await writeMeta(meta);
 };
 
 const kindOf = (ctx: AuthedCtx, id: unknown) => {
@@ -121,10 +215,13 @@ export const contentInfo = async (ctx: AuthedCtx) => {
     if (ctx.admin.hasPermission(PERM)) {
         for (const k of kinds) installed[k.id] = await listInstalled(k).catch(() => []);
     }
+    //what the host requires, and why a server on a version it isn't listed for doesn't get it
+    const required = mandatoryForServer().map((m) => ({ title: m.title, versions: m.versions, fits: versionFits(m.versions, mcVersion) }));
     return ctx.send({
         kinds: kinds.map((k) => ({ id: k.id, label: k.label, folder: k.folder, loaders: k.loaders })),
         mcVersion,
         installed,
+        required,
         canManage: ctx.admin.hasPermission(PERM),
     });
 };
@@ -223,6 +320,9 @@ export const contentRemove = async (ctx: AuthedCtx) => {
         const kind = kindOf(ctx, b.kind);
         const file = String(b.file ?? '');
         if (!/^[^\/\\]+\.jar$/i.test(file) || file.startsWith('.')) throw new Error('Invalid file.');
+        if ((await readMeta())[`${kind.folder}/${file}`] && ((await readMeta())[`${kind.folder}/${file}`] as any).requiredId) {
+            throw new Error('The host requires this one on every server of this game: it can\'t be removed.');
+        }
         await sfs.rm(path.join(txConfig.server.dataPath!, kind.folder, file));
         const meta = await readMeta();
         const title = meta[`${kind.folder}/${file}`]?.title ?? file;

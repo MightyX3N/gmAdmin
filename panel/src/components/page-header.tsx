@@ -1,4 +1,4 @@
-import { CalendarIcon, ChevronRightIcon, SaveIcon, UserIcon } from "lucide-react";
+import { CalendarIcon, ChevronRightIcon, ChevronLeftIcon, SaveIcon, UserIcon } from "lucide-react";
 import { ConfigChangelogEntry } from "@shared/otherTypes";
 import { useMemo, useState } from "react";
 import { dateToLocaleDateString, dateToLocaleTimeString, isDateToday, tsToLocaleDateTimeString } from "@/lib/dateTime";
@@ -128,24 +128,16 @@ type PageHeaderProps = {
     children?: React.ReactNode;
 }
 export function PageHeader(props: PageHeaderProps) {
-    const titleNodes = useMemo(() => {
-        if (props.parentName && props.parentLink) {
-            return (<>
-                <Link href={props.parentLink} className='hover:text-secondary-foreground hover:underline'>{props.parentName}</Link>
-                <ChevronRightIcon className='opacity-75' />
-                <li className="text-secondary-foreground">{props.title}</li>
-            </>)
-        } else {
-            return <li className="text-secondary-foreground">{props.title}</li>;
-        }
-    }, [props]);
+    //the look of every page title: an optional link back to the page above, the title, its buttons on the right
     return (
-        <header className='border-b mb-4'>
-            <div className='xbg-blue-700 max-xs:pb-2 xs:min-h-16 flex max-xs:flex-col gap-2 xs:gap-4 max-xs:items-start justify-between items-center px-4 py-2'>
-                <ol className='xbg-green-500 flex flex-wrap items-center gap-1 sm:gap-2.5 text-2xl text-muted-foreground leading-none'>
-                    <span className='opacity-75'>{props.icon}</span>
-                    {titleNodes}
-                </ol>
+        <header className='flex flex-col gap-2 mb-1'>
+            {props.parentName && props.parentLink ? (
+                <Link href={props.parentLink} className='text-sm text-muted-foreground inline-flex items-center gap-1.5 w-fit hover:text-foreground'>
+                    <ChevronLeftIcon className='size-[15px]' />{props.parentName}
+                </Link>
+            ) : null}
+            <div className='flex items-end gap-3 flex-wrap justify-between'>
+                <h1 className='m-0 text-[26px] font-bold leading-tight flex-1 min-w-[200px]'>{props.title}</h1>
                 {props.children}
             </div>
         </header>

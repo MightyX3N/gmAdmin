@@ -1,7 +1,9 @@
 import { sfs } from '@modules/Hosting/serverFs';
 import fs from 'node:fs';
 import type { GameAdapter } from '../types';
-import { serverState } from '@lib/serverContext';
+import { serverContext, serverState } from '@lib/serverContext';
+import { one } from '@modules/Hosting/db';
+import { applyMandatory } from '@routes/gmadmin/content';
 
 /**
  * Any game from a Pterodactyl/Pelican egg, for servers created on a node.
@@ -14,7 +16,27 @@ const eggState = () => serverState('egg', () => ({
     booted: false,
     doneMatchers: [] as ((line: string) => boolean)[],
     lineBuffer: '',
+    //the egg's features (Pelican's: eula, java_version, gsl_token...)
+    features: [] as string[],
+    eulaHeld: false,
 }));
+
+/** The features the current server's egg lists */
+const currentFeatures = (): string[] => {
+    const id = serverContext.current()?.id;
+    if (!id) return [];
+    try {
+        const row = one<{ features: string }>('SELECT g.features FROM servers s JOIN games g ON g.id = s.game_id WHERE s.gm_server_id = ?', id);
+        const list = JSON.parse(row?.features || '[]');
+        return Array.isArray(list) ? list.map(String) : [];
+    } catch {
+        return [];
+    }
+};
+
+//what Minecraft prints when its EULA isn't accepted (the same lines Pelican's panel watches for its "eula" feature)
+const EULA_LINES = ['you need to agree to the eula in order to run the server', 'go to eula.txt for more info'];
+export const EULA_MESSAGE = 'The game needs its EULA accepted before it can run. gmAdmin isn\'t starting it again until it is: accept it on the Console page.';
 
 const parseDone = (raw: unknown): ((line: string) => boolean)[] => {
     let list: string[] = [];
@@ -43,7 +65,7 @@ const currentStop = () => String(txCore.gameAdapters.currentSettings.stopCommand
 
 const eggAdapter: GameAdapter = {
     id: 'egg',
-    name: 'Game from an egg',
+    name: 'Game',
     description: 'Any game server from a Pterodactyl/Pelican egg (on a node)',
     capabilities: {
         playerlist: false,
@@ -66,6 +88,7 @@ const eggAdapter: GameAdapter = {
             default: '',
             description: 'The command that starts the game. {{VARIABLE}} is replaced with the environment variable of that name.',
             requiresRestart: true,
+            fromNode: true,
         },
         {
             key: 'stopCommand',
@@ -73,6 +96,7 @@ const eggAdapter: GameAdapter = {
             type: 'string',
             default: '^C',
             description: 'Typed in the console to stop the game. ^C (or ^SIGTERM) sends a signal instead.',
+            fromNode: true,
         },
         {
             key: 'doneLines',
@@ -80,6 +104,7 @@ const eggAdapter: GameAdapter = {
             type: 'string',
             default: '',
             description: 'Text (or a JSON list of texts, "regex:..." for a pattern) that means the game finished starting. Empty: started right away.',
+            fromNode: true,
         },
         {
             key: 'port',
@@ -88,6 +113,7 @@ const eggAdapter: GameAdapter = {
             default: 25565,
             min: 1,
             max: 65535,
+            fromNode: true,
         },
     ],
 
@@ -104,10 +130,19 @@ const eggAdapter: GameAdapter = {
         };
     },
 
+    //the plugins/mods the host requires for this game, put in place before it starts
+    async beforeSpawn() {
+        await applyMandatory().catch((error) => {
+            txCore.logger.fxserver.logInformational(`[gmAdmin] Required plugins: ${(error as Error).message}`);
+        });
+    },
+
     getSpawnVariables(ctx) {
         const st = eggState();
         st.booted = false;
         st.lineBuffer = '';
+        st.eulaHeld = false;
+        st.features = currentFeatures();
         st.doneMatchers = parseDone(ctx.settings.doneLines);
         if (!st.doneMatchers.length) st.booted = true;
         //{{VAR}} becomes ${VAR}, like the egg images' own entrypoints do
@@ -127,6 +162,13 @@ const eggAdapter: GameAdapter = {
 
     transformOutput(chunk) {
         const st = eggState();
+        if (st.features.includes('eula') && !st.eulaHeld) {
+            const lower = (st.lineBuffer + chunk).toLowerCase();
+            if (EULA_LINES.some((l) => lower.includes(l))) {
+                st.eulaHeld = true;
+                txCore.fxMonitor.holdRestarts('eula', EULA_MESSAGE);
+            }
+        }
         if (!st.booted) {
             st.lineBuffer = (st.lineBuffer + chunk).slice(-8192);
             const lines = st.lineBuffer.split(/\r?\n/);

@@ -76,7 +76,7 @@ export const getProcessesData = async () => {
             });
         }
     } catch (error) {
-        if ((error as any).code = 'ENOENT') {
+        if ((error as any).code === 'ENOENT') {
             console.error('Failed to get processes tree usage data.');
             if (txEnv.isWindows) {
                 console.error('This is probably because the `wmic` command is not available in your system.');

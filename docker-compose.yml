@@ -19,6 +19,8 @@ services:
       - /var/lib/pelican/:/var/lib/pelican/
       - /var/log/pelican/:/var/log/pelican/
       - /tmp/pelican/:/tmp/pelican/
+      # gmAdmin's agent on this machine (apps, NAS shares, playit.gg): how gmAdmin proves who it is to it
+      - /etc/gmadmin/:/etc/gmadmin/:ro
     environment:
       - TZ=Europe/Copenhagen
       - PUID=1000           # user/group gmAdmin and the game servers run as

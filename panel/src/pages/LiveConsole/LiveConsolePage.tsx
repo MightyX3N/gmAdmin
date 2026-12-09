@@ -1,3 +1,4 @@
+import ServerHoldCard from './ServerHoldCard';
 /* eslint-disable no-control-regex */
 import { Terminal } from '@xterm/xterm';
 import { CanvasAddon } from '@xterm/addon-canvas';
@@ -382,11 +383,12 @@ export default function LiveConsolePage() {
 
 
     return (
-        <div className="text-primary flex flex-col h-contentvh w-full bg-card border md:rounded-xl overflow-clip">
+        <div className="text-primary flex flex-col h-[calc(var(--content-vh)-7rem)] min-h-[480px] w-full bg-card border md:rounded-xl overflow-clip">
             <LiveConsoleHeader
                 options={savedOptions}
                 setOptions={updateTerminalOptions}
             />
+            <div className="px-2 pt-2 empty:hidden"><ServerHoldCard /></div>
 
             <div className="flex flex-col relative grow overflow-hidden">
                 {/* Connecting overlay */}

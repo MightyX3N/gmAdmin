@@ -4,6 +4,7 @@ import consoleFactory from '@lib/console';
 import { ApiOauthRedirectResp } from '@shared/authApiTypes';
 import { z } from 'zod';
 import { getOauthRedirectUrl } from './oauthMethods';
+import { steamLoginEnabled } from './loginMethods';
 const console = consoleFactory(modulename);
 
 const querySchema = z.object({
@@ -28,6 +29,10 @@ export default async function AuthProviderRedirect(ctx: InitializedCtx) {
         return ctx.send<ApiOauthRedirectResp>({
             error: `no_admins_setup`,
         });
+    }
+
+    if (!steamLoginEnabled()) {
+        return ctx.send<ApiOauthRedirectResp>({ error: 'Logging in with Steam is turned off on this gmAdmin.' });
     }
 
     return ctx.send<ApiOauthRedirectResp>({

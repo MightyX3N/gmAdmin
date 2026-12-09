@@ -1,6 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { ArrowUpRight } from "lucide-react";
 import { ProcessTree } from "@/pages/Diagnostics/process-tree";
 import { numberToLocaleString } from "@/lib/utils";
 import { DiagnosticsInfoTree } from "./info-tree";
@@ -43,34 +42,19 @@ export default function DiagnosticsPage() {
     }
     return (
         <div className="w-full space-y-4">
-            {/* Diagnostics Report Card */}
-            {/* FIXME:NEXT:UPDATE: reenable this */}
-            {/* <Card className="bg-info-hint border-info">
-                <CardHeader className="bg-transparent pb-2">
-                    <CardTitle>Diagnostics Report</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            <Card>
+                <CardContent className="pt-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <p className="text-sm text-muted-foreground">
-                            To receive support, it is recommended that you send the diagnostics data directly to the
-                            Support Team. <br />
-                            After that, share the report ID with the support team in <TxAnchor
-                                href="https://discord.gg/uAmsGa2"
-                                className="font-semibold tracking-wide text-primary"
-                            >
-                                discord.gg/txAdmin
-                            </TxAnchor>.
+                            Need help with a problem? Download a report of this page, the logs and the settings (passwords and keys hidden)
+                            and attach it to an issue on <TxAnchor href="https://github.com/MightyX3N/gmAdmin/issues">github.com/MightyX3N/gmAdmin/issues</TxAnchor>.
                         </p>
-                        <Button
-                            className="whitespace-nowrap"
-                            onClick={() => setReportDialogOpen(true)}
-                        >
-                            Review Details & Send Data
-                            <ArrowUpRight className="ml-2 h-4 w-4" />
+                        <Button className="whitespace-nowrap" onClick={() => setReportDialogOpen(true)}>
+                            Diagnostics report
                         </Button>
                     </div>
                 </CardContent>
-            </Card> */}
+            </Card>
 
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                 <div className="space-y-4">

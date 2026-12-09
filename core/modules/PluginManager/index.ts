@@ -8,10 +8,17 @@ import StreamZip from 'node-stream-zip';
 import { z } from 'zod';
 import got from '@lib/got';
 import { txEnv } from '@core/globalData';
+import { serverContext } from '@lib/serverContext';
+import { one } from '@modules/Hosting/db';
 import consoleFactory from '@lib/console';
 import { SYM_SYSTEM_AUTHOR } from '@lib/symbols';
 import type { GameAdapter } from '@modules/GameAdapters/types';
 import type { InitializedCtx, AuthedCtx } from '@modules/WebServer/ctxTypes';
+import { clearPayInfo, paymentsApi } from '@modules/Hosting/payments';
+import { hostingConfig } from '@modules/Hosting/config';
+
+export type PluginHookRequest = { body: any, rawBody: string, query: Record<string, any>, headers: Record<string, any>, ip: string };
+const hostingPublicUrl = () => hostingConfig.publicUrl().replace(/\/+$/, '');
 const console = consoleFactory('Plugins');
 
 const VERIFIED_LIST_URL = 'https://raw.githubusercontent.com/MightyX3N/gmAdmin/main/plugins/verified.json';
@@ -32,9 +39,15 @@ export const pluginManifestSchema = z.object({
         title: z.string().min(1).max(32),
         path: z.string().min(1),
         permission: z.string().optional(),
+        /** Where the page shows: a server's side menu (default), or a section of Host area > Credits & payments */
+        place: z.enum(['server', 'credits']).optional(),
     })).optional(),
+    /** Runs once for all of gmAdmin (not a copy per server): payment extensions, things about accounts */
+    global: z.boolean().optional(),
     /** Folder with a GMod addon, copied into garrysmod/addons while the plugin is enabled */
     gmodAddon: z.string().optional(),
+    /** Only for servers of these games (a game's name in the library, like "Garrys Mod", or a game adapter id, like "gmod"). Empty: every server */
+    games: z.array(z.string().min(1).max(64)).max(50).optional(),
 });
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
 
@@ -63,10 +76,14 @@ type LoadedPlugin = {
     dir: string;
     enabled: boolean;
     loaded: boolean;
+    /** false: not for this server's game (manifest.games), so it isn't running here */
+    forThisServer: boolean;
     error?: string;
     source?: string;
     verified: boolean;
     routes: PluginRoute[];
+    /** Public addresses (no login) of a global extension: /plugins/<id>/hook/<subpath> */
+    hooks: PluginRoute[];
     serverEventHandlers: ((data: any) => void)[];
     shutdownHandlers: (() => void)[];
 };
@@ -77,13 +94,29 @@ type StateFile = {
 };
 
 
+/** The game of the server this code runs for: its library name (servers on nodes) and its game adapter */
+const currentGame = () => {
+    const names: string[] = [];
+    try { names.push(String(txCore.gameAdapters.current.id)); } catch { }
+    try {
+        const srv = serverContext.current();
+        if (srv) {
+            const row = one<{ name: string }>('SELECT g.name FROM servers s JOIN games g ON g.id = s.game_id WHERE s.gm_server_id = ?', srv.id);
+            if (row) names.push(row.name);
+        }
+    } catch { }
+    return names.map((n) => n.toLowerCase());
+};
+
 /**
- * gmAdmin plugins: extra game adapters, panel pages, API routes, recipe tasks and GMod addons.
- * Plugins live in txData/<profile>/plugins/<id>. See docs/plugins.md.
+ * gmAdmin plugins (extensions): extra game adapters, panel pages, API routes, recipe tasks and GMod addons.
+ * They are installed once for all servers, in txData/<profile>/plugins/<id> (the main profile), and each server
+ * runs its own copy of them (with its own data). A plugin can be only for some games (manifest.games).
+ * See docs/plugins.md.
  */
 export default class PluginManager {
-    private readonly pluginsPath = txEnv.profileSubPath('plugins');
-    private readonly statePath = txEnv.profileSubPath('data', 'plugins.json');
+    private readonly pluginsPath = path.join(txEnv.baseProfilePath, 'plugins');
+    private readonly statePath = path.join(txEnv.baseProfilePath, 'data', 'plugins.json');
     private state: StateFile = { enabled: {}, sources: {} };
     private readonly plugins = new Map<string, LoadedPlugin>();
     private verifiedCache: { ts: number, list: VerifiedPluginEntry[] } | null = null;
@@ -102,6 +135,19 @@ export default class PluginManager {
             console.error(`Failed to read plugins.json: ${(error as Error).message}`);
         }
         fse.ensureDirSync(this.pluginsPath);
+        //older versions kept each server's plugins in its own profile: they become everyone's
+        const ownPath = txEnv.profileSubPath('plugins');
+        if (path.resolve(ownPath) !== path.resolve(this.pluginsPath) && fs.existsSync(ownPath)) {
+            for (const entry of fs.readdirSync(ownPath, { withFileTypes: true })) {
+                if (!entry.isDirectory() || fs.existsSync(path.join(this.pluginsPath, entry.name))) continue;
+                try {
+                    fse.moveSync(path.join(ownPath, entry.name), path.join(this.pluginsPath, entry.name));
+                    console.ok(`Plugin ${entry.name} is now installed for all servers.`);
+                } catch (error) {
+                    console.error(`Could not move plugin ${entry.name}: ${(error as Error).message}`);
+                }
+            }
+        }
         for (const entry of fs.readdirSync(this.pluginsPath, { withFileTypes: true })) {
             if (!entry.isDirectory()) continue;
             try {
@@ -114,6 +160,40 @@ export default class PluginManager {
 
     private saveState() {
         fse.outputJsonSync(this.statePath, this.state, { spaces: 2 });
+    }
+    private readState() {
+        try {
+            const raw = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
+            this.state.enabled = raw?.enabled ?? {};
+            this.state.sources = raw?.sources ?? {};
+        } catch { }
+    }
+
+    /**
+     * Another server's copy changed a plugin (installed, updated, turned on or off, removed): this one follows
+     */
+    public applyChange(id: string) {
+        this.readState();
+        const dir = path.join(this.pluginsPath, id);
+        if (!fs.existsSync(dir)) {
+            this.unloadPlugin(id);
+            this.plugins.delete(id);
+            return;
+        }
+        try {
+            const plugin = this.loadPlugin(id);
+            if (!plugin.enabled) this.unloadPlugin(id);
+        } catch (error) {
+            console.error(`Plugin ${id}: ${(error as Error).message}`);
+        }
+    }
+    /** Tells every other server's copy about a change made here */
+    private broadcast(id: string) {
+        const here = serverContext.current()?.id;
+        serverContext.forEach((srv) => {
+            if (srv.id === here) return;
+            srv.modules?.pluginManager?.applyChange(id);
+        });
     }
 
     private readManifest(dir: string) {
@@ -139,14 +219,18 @@ export default class PluginManager {
             dir,
             enabled: this.state.enabled[manifest.id] !== false,
             loaded: false,
+            forThisServer: manifest.global
+                ? serverContext.current() === serverContext.main()
+                : !manifest.games?.length || manifest.games.some((g) => currentGame().includes(g.toLowerCase())),
             source: this.state.sources[manifest.id],
             verified: false,
             routes: [],
+            hooks: [],
             serverEventHandlers: [],
             shutdownHandlers: [],
         };
         this.plugins.set(manifest.id, plugin);
-        if (!plugin.enabled) return plugin;
+        if (!plugin.enabled || !plugin.forThisServer) return plugin;
 
         if (manifest.main) {
             const mainPath = path.resolve(dir, manifest.main);
@@ -178,9 +262,11 @@ export default class PluginManager {
             try { handler(); } catch (error) { }
         }
         plugin.routes = [];
+        plugin.hooks = [];
         plugin.serverEventHandlers = [];
         plugin.shutdownHandlers = [];
         txCore.gameAdapters?.unregisterPlugin(id);
+        if (plugin.manifest.global && serverContext.current() === serverContext.main()) clearPayInfo(id);
         for (const [name, task] of this.recipeTasks) {
             if ((task as any).pluginId === id) this.recipeTasks.delete(name);
         }
@@ -213,6 +299,20 @@ export default class PluginManager {
                 if (!/^[\w\-/]*$/.test(clean)) throw new Error('invalid route path');
                 plugin.routes.push({ method: method.toUpperCase() as any, subpath: clean, handler, permission: opts.permission });
             },
+            /**
+             * A public address (no login), for other services to call: /plugins/<id>/hook/<subpath>.
+             * Only for global extensions. The handler gets { body, rawBody, query, headers, ip } and returns the reply.
+             */
+            registerHook: (method: 'GET' | 'POST', subpath: string, handler: (req: PluginHookRequest) => unknown) => {
+                if (!plugin.manifest.global) throw new Error('registerHook is for global extensions ("global": true in plugin.json)');
+                const clean = subpath.replace(/^\/+/, '');
+                if (!/^[\w\-/]*$/.test(clean)) throw new Error('invalid hook path');
+                plugin.hooks.push({ method: method.toUpperCase() as any, subpath: clean, handler: handler as any });
+            },
+            /** The address of a hook, for pasting into the other service */
+            hookUrl: (subpath: string) => `${hostingPublicUrl()}/plugins/${id}/hook/${subpath.replace(/^\/+/, '')}`,
+            /** Credits, accounts and plans (global extensions only): see docs/plugins.md */
+            payments: plugin.manifest.global ? paymentsApi(id) : undefined,
             /** Extra recipe step, used as `action: <id>_<name>` */
             registerRecipeTask: (name: string, task: { validate: (o: any) => boolean, script: (o: any, vars: Record<string, string>) => string }) => {
                 if (typeof task?.script !== 'function') throw new Error('a recipe task needs script(options, vars), returning the shell to run');
@@ -253,8 +353,11 @@ export default class PluginManager {
 
 
     //MARK: Info
-    public list() {
-        return [...this.plugins.values()].map((p) => ({
+    public list(): any[] {
+        //global extensions run in the main context: their state comes from there
+        const main = serverContext.main();
+        const mainPm = main && main.modules?.pluginManager !== this ? main.modules?.pluginManager as PluginManager | undefined : undefined;
+        return [...this.plugins.values()].map((p) => (p.manifest.global && mainPm?.getPlugin(p.manifest.id)) || p).map((p) => ({
             id: p.manifest.id,
             name: p.manifest.name,
             version: p.manifest.version,
@@ -263,10 +366,13 @@ export default class PluginManager {
             homepage: p.manifest.homepage,
             enabled: p.enabled,
             loaded: p.loaded,
+            forThisServer: p.forThisServer,
+            games: p.manifest.games ?? [],
             error: p.error,
             source: p.source,
             pages: p.manifest.pages ?? [],
             hasGmodAddon: !!p.manifest.gmodAddon,
+            global: !!p.manifest.global,
         }));
     }
 
@@ -328,12 +434,12 @@ export default class PluginManager {
     /**
      * Installs (or updates) a plugin from a zip URL, a GitHub owner/repo, or a verified id
      */
-    public async install(input: { verifiedId?: string, url?: string }) {
+    public async install(input: { verifiedId?: string, url?: string, zip?: Buffer, fileName?: string }) {
         if (this.isBusy) throw new Error('Another plugin install is running.');
         this.isBusy = true;
         const tmpDir = txEnv.profileSubPath('data', 'plugin-tmp');
         try {
-            let zipUrl: string;
+            let zipUrl = '';
             let source: string;
             let expectedId: string | undefined;
             let isVerified = false;
@@ -362,6 +468,9 @@ export default class PluginManager {
                 } else {
                     throw new Error('Use a GitHub owner/repo, a github.com link or an https link to a .zip file.');
                 }
+            } else if (input.zip) {
+                //uploaded in the panel
+                source = `upload:${String(input.fileName ?? 'plugin.zip').replace(/[^\w.-]/g, '_').slice(0, 80)}`;
             } else {
                 throw new Error('Nothing to install.');
             }
@@ -369,7 +478,7 @@ export default class PluginManager {
             //Download & extract
             await fse.emptyDir(tmpDir);
             const zipPath = path.join(tmpDir, 'plugin.zip');
-            const buffer = await got(zipUrl, { timeout: { request: 120_000 }, headers: { 'User-Agent': 'gmAdmin' } }).buffer();
+            const buffer = input.zip ?? await got(zipUrl, { timeout: { request: 120_000 }, headers: { 'User-Agent': 'gmAdmin' } }).buffer();
             if (buffer.length > 100 * 1024 * 1024) throw new Error('Plugin zip is bigger than 100MB.');
             await fse.writeFile(zipPath, buffer);
             const extractDir = path.join(tmpDir, 'extract');
@@ -405,6 +514,7 @@ export default class PluginManager {
             this.saveState();
             const loaded = this.loadPlugin(manifest.id);
             loaded.verified = isVerified;
+            this.broadcast(manifest.id);
             return { id: manifest.id, name: manifest.name, version: manifest.version, error: loaded.error };
         } finally {
             this.isBusy = false;
@@ -423,6 +533,7 @@ export default class PluginManager {
             this.unloadPlugin(id);
             plugin.enabled = false;
         }
+        this.broadcast(id);
     }
 
     public async remove(id: string) {
@@ -434,12 +545,14 @@ export default class PluginManager {
         delete this.state.sources[id];
         this.saveState();
         await fse.remove(plugin.dir);
+        this.broadcast(id);
         //The GMod addon goes away on the next start
     }
 
     public reload(id: string) {
         if (!this.plugins.has(id)) throw new Error('Plugin not found.');
         this.loadPlugin(id);
+        this.broadcast(id);
     }
 
 
@@ -462,6 +575,47 @@ export default class PluginManager {
     /**
      * Koa handler for /plugins/:id/api/(.*)
      */
+    /** A public hook of a global extension (no login) */
+    public async handleHook(ctx: InitializedCtx) {
+        const id = (ctx as any).params.id;
+        const subpath = ((ctx as any).params[0] ?? '').replace(/^\/+/, '');
+        const plugin = this.plugins.get(id);
+        if (!plugin?.loaded || !plugin.manifest.global) {
+            ctx.status = 404;
+            ctx.body = { error: 'Not found.' };
+            return;
+        }
+        const hook = plugin.hooks.find((r) => r.method === ctx.method && r.subpath === subpath);
+        if (!hook) {
+            ctx.status = 404;
+            ctx.body = { error: 'Not found.' };
+            return;
+        }
+        try {
+            const req = ctx.request as any;
+            const result = await (hook.handler as any)({
+                body: req.body ?? {},
+                rawBody: typeof req.rawBody === 'string' ? req.rawBody : '',
+                query: { ...ctx.query },
+                headers: { ...ctx.headers },
+                ip: ctx.ip,
+            } satisfies PluginHookRequest);
+            ctx.status = 200;
+            ctx.body = result ?? { ok: true };
+        } catch (error) {
+            console.error(`Plugin ${id} hook ${subpath} failed: ${(error as Error).message}`);
+            ctx.status = 500;
+            ctx.body = { error: 'The extension failed to handle this.' };
+        }
+    }
+
+    /** Loaded global extensions with pages for a place (like Credits & payments) */
+    public pagesFor(place: 'credits') {
+        return [...this.plugins.values()].filter((p) => p.loaded && p.manifest.global).flatMap((p) => (p.manifest.pages ?? [])
+            .filter((pg) => pg.place === place)
+            .map((pg) => ({ pluginId: p.manifest.id, name: p.manifest.name, description: p.manifest.description ?? '', pageId: pg.id, title: pg.title, url: `/plugins/${p.manifest.id}/page/${pg.path}` })));
+    }
+
     public async handleApiRequest(ctx: AuthedCtx) {
         const id = (ctx as any).params.id;
         const subpath = ((ctx as any).params[0] ?? '').replace(/^\/+/, '');

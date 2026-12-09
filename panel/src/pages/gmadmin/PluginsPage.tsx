@@ -21,6 +21,9 @@ export type InstalledPlugin = {
     homepage?: string;
     enabled: boolean;
     loaded: boolean;
+    /** false: not for the game of the server this tab looks at */
+    forThisServer?: boolean;
+    games?: string[];
     error?: string;
     source?: string;
     pages: { id: string, title: string, path: string, permission?: string }[];
@@ -81,7 +84,7 @@ export default function PluginsPage() {
     return (
         <div className="w-full flex flex-col gap-4 px-2 md:px-0">
             <PageHeader title="Plugins" icon={<PlugIcon />} />
-            <p className="text-sm text-muted-foreground -mt-2">
+            <p className="text-sm text-muted-foreground">
                 Plugins add pages, settings and support for other games. Read <a className="text-accent hover:underline" href="https://github.com/MightyX3N/gmAdmin/blob/main/docs/plugins.md" target="_blank" rel="noopener noreferrer">docs/plugins.md</a> to make your own.
             </p>
 

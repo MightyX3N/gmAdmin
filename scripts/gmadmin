@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# gmAdmin's command line on the machine (install.sh puts it in /usr/local/bin/gmadmin).
+# For when the web page can't be reached, or a quick look over SSH.
+#
+#   gmadmin status · doctor · logs · restart · start · stop
+#   gmadmin update            update gmAdmin (apps and servers keep running); goes back by itself if it doesn't start
+#   gmadmin revert            go back to an earlier version, or to the settings from an earlier time
+#   gmadmin reset-password <name>
+#   gmadmin apps              list apps; apps start|stop|restart|logs <app>
+set -euo pipefail
+
+DIR="${GMADMIN_DIR:-/opt/gmadmin}"
+KEEP="$DIR/versions"          # what each update kept: the image before it, the agent before it, the settings
+AGENT=/usr/local/bin/gmadmin-agent
+PORT="${TXHOST_TXA_PORT:-40120}"
+cd "$DIR" 2>/dev/null || { echo "gmAdmin isn't installed in $DIR." >&2; exit 1; }
+
+ok() { printf '\033[32m✓\033[0m %s\n' "$1"; }
+bad() { printf '\033[31m✗\033[0m %s\n' "$1"; }
+die() { printf '\033[31m✗ %s\033[0m\n' "$1" >&2; exit 1; }
+root() { [ "$(id -u)" = 0 ] || die "Run it with sudo: sudo gmadmin $*"; }
+image() { awk '/^[[:space:]]*image:/ {print $2; exit}' docker-compose.yml; }
+# the image gmAdmin runs now (the tag may already point at a newer download)
+running_image() {
+    local c
+    c="$(docker compose ps -q gmadmin 2>/dev/null | head -1)"
+    if [ -n "$c" ]; then docker inspect -f '{{.Image}}' "$c"; else docker image inspect "$(image)" --format '{{.Id}}' 2>/dev/null; fi
+}
+cli() { docker compose exec -T gmadmin node --no-warnings /opt/gmadmin/core/cli.js "$@"; }
+answers() { curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:${PORT}/login" 2>/dev/null; }
+ip() { hostname -I 2>/dev/null | awk '{print $1}'; }
+
+status() {
+    local st ag version url apps servers nas playit
+    st="$(cli status 2>/dev/null || true)"
+    if [ -z "$st" ]; then
+        bad "gmAdmin isn't running. Start it: sudo gmadmin start"
+    else
+        version="$(echo "$st" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("version") or "")')"
+        url="$(echo "$st" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("publicUrl") or "")')"
+        case "$url" in ""|*localhost*) url="http://$(ip):${PORT}" ;; esac
+        echo "gmAdmin ${version} · ${url}"
+        servers="$(echo "$st" | python3 -c 'import json,sys;s=json.load(sys.stdin)["servers"];print("%d running, %d stopped" % (s["running"], s["stopped"]) + (", %d other" % s["other"] if s["other"] else ""))')"
+    fi
+    ag="$("$AGENT" status --json 2>/dev/null || true)"
+    if [ -z "$ag" ]; then
+        echo "Servers: ${servers:-?}"
+        bad "The agent (apps, NAS, playit) isn't running: sudo systemctl restart gmadmin-agent"
+        return
+    fi
+    apps="$(echo "$ag" | python3 -c 'import json,sys;a=json.load(sys.stdin).get("apps") or [];r=sum(1 for x in a if x["State"] in ("running","starting"));print("%d running" % r + (", %d not running" % (len(a)-r) if len(a)-r else ""))')"
+    nas="$(echo "$ag" | python3 -c 'import json,sys;s=json.load(sys.stdin).get("shares") or [];print(", ".join(x["name"]+(" online" if x["connected"] else " NOT connected") for x in s) or "none")')"
+    playit="$(echo "$ag" | python3 -c 'import json,sys;j=json.load(sys.stdin);p=j.get("playit") or {};print((("connected" if p.get("agentRunning") else "linked, agent not running") + " (%d tunnels)" % j.get("tunnels", 0)) if p.get("linked") else "not connected")')"
+    echo "Apps: ${apps} · Servers: ${servers:-?}"
+    echo "NAS: ${nas} · playit: ${playit}"
+}
+
+doctor() {
+    if docker info >/dev/null 2>&1; then ok "Docker $(docker version --format '{{.Server.Version}}' 2>/dev/null) runs"; else bad "Docker isn't running: sudo systemctl start docker"; fi
+    if answers; then ok "gmAdmin answers on port ${PORT}"; else bad "gmAdmin doesn't answer on port ${PORT}: sudo gmadmin logs"; fi
+    if docker compose exec -T gmadmin pgrep -x wings >/dev/null 2>&1; then ok "Wings answers"
+    elif ! docker compose exec -T gmadmin test -f /data/wings/config.yml 2>/dev/null; then ok "Wings starts once gmAdmin is set up (make the owner account)"
+    else bad "Wings (the game servers' runner) isn't running inside gmAdmin: sudo gmadmin restart"; fi
+    if [ -x "$AGENT" ]; then "$AGENT" doctor; else bad "The agent isn't installed: run the install command again"; fi
+    local free
+    free="$(df -P / | awk 'NR==2 {printf "%d", 100-$5}')"
+    if [ "${free:-100}" -ge 10 ]; then ok "Disk: ${free}% free on /"; else bad "Disk: ${free}% free on /. Apps and servers can stop when it is full."; fi
+}
+
+# keeps what this version is, before an update: its image, the agent, and the settings (gmAdmin stopped)
+keep() {
+    local when dir
+    when="$(date +%Y%m%d-%H%M%S)"
+    dir="$KEEP/$when"
+    mkdir -p "$dir"
+    running_image >"$dir/image-id" 2>/dev/null || true
+    docker tag "$(cat "$dir/image-id")" "gmadmin-kept:$when" 2>/dev/null || true
+    cli status 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin).get("version",""))' >"$dir/version" 2>/dev/null || true
+    [ -x "$AGENT" ] && cp -a "$AGENT" "$dir/gmadmin-agent"
+    echo "$1" >"$dir/why"
+    echo "$dir"
+}
+settings_snapshot() {
+    tar -czf "$1/settings.tar.gz" -C "$DIR/data" --exclude='./default/logs' --exclude='./wings' --exclude='./server' \
+        ./admins.json ./default 2>/dev/null || true
+}
+prune() {
+    # the last 5 kept versions stay
+    ls -1d "$KEEP"/*/ 2>/dev/null | sort | head -n -5 | while read -r d; do
+        docker rmi "gmadmin-kept:$(basename "$d")" >/dev/null 2>&1 || true
+        rm -rf "$d"
+    done
+}
+# puts the agent and this command from the image in place
+install_from_image() {
+    local c
+    c="$(docker create "$(image)")"
+    docker cp "$c:/usr/local/bin/gmadmin-agent" "$AGENT.new" && chmod 755 "$AGENT.new" && mv "$AGENT.new" "$AGENT"
+    docker cp "$c:/opt/gmadmin/scripts/gmadmin" /usr/local/bin/gmadmin.new 2>/dev/null && chmod 755 /usr/local/bin/gmadmin.new && mv /usr/local/bin/gmadmin.new /usr/local/bin/gmadmin || true
+    docker rm "$c" >/dev/null
+    systemctl restart gmadmin-agent 2>/dev/null || true
+}
+
+update() {
+    root update
+    echo "Downloading the newest gmAdmin..."
+    local before after dir
+    before="$(running_image || true)"
+    dir="$(keep "before the update on $(date '+%-d %b %H:%M')")"
+    docker compose pull -q >/dev/null 2>&1 || { rm -rf "$dir"; docker rmi "gmadmin-kept:$(basename "$dir")" >/dev/null 2>&1 || true; die "Couldn't download the new version. Nothing was changed."; }
+    after="$(docker image inspect "$(image)" --format '{{.Id}}')"
+    if [ "$before" = "$after" ]; then
+        rm -rf "$dir"; docker rmi "gmadmin-kept:$(basename "$dir")" >/dev/null 2>&1 || true
+        ok "gmAdmin is up to date."
+        install_from_image
+        return
+    fi
+    docker compose stop -t 30 gmadmin >/dev/null 2>&1 || true
+    settings_snapshot "$dir"
+    install_from_image
+    docker compose up -d >/dev/null 2>&1 || true
+    echo "Starting the new version (apps and game servers keep running)..."
+    for _ in $(seq 1 90); do answers && break; sleep 2; done
+    if answers; then
+        ok "Updated to gmAdmin $(cli status | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])'). To go back: sudo gmadmin revert"
+        prune
+    else
+        bad "The new version didn't start. Going back to the one before..."
+        put_back "$dir" settings
+        die "gmAdmin is back as it was before the update. See what went wrong: sudo gmadmin logs"
+    fi
+}
+
+# put_back <kept dir> [settings]: that version again (and its settings)
+put_back() {
+    local dir="$1" when
+    when="$(basename "$dir")"
+    docker compose stop -t 30 gmadmin >/dev/null 2>&1 || true
+    docker tag "gmadmin-kept:$when" "$(image)" || die "The kept version is gone, so nothing was changed."
+    if [ "${2:-}" = settings ] && [ -f "$dir/settings.tar.gz" ]; then
+        tar -xzf "$dir/settings.tar.gz" -C "$DIR/data"
+    fi
+    if [ -x "$dir/gmadmin-agent" ]; then
+        cp -a "$dir/gmadmin-agent" "$AGENT.new" && mv "$AGENT.new" "$AGENT"
+        systemctl restart gmadmin-agent 2>/dev/null || true
+    fi
+    docker compose up -d >/dev/null 2>&1
+    for _ in $(seq 1 90); do answers && break; sleep 2; done
+}
+
+revert() {
+    root revert
+    local dirs=() labels=() kinds=() d v why n pick
+    for d in $(ls -1d "$KEEP"/*/ 2>/dev/null | sort -r); do
+        d="${d%/}"
+        v="$(cat "$d/version" 2>/dev/null)"; why="$(cat "$d/why" 2>/dev/null)"
+        dirs+=("$d"); kinds+=(version); labels+=("gmAdmin ${v:-?} (${why:-kept})")
+        if [ -f "$d/settings.tar.gz" ]; then
+            dirs+=("$d"); kinds+=(settings); labels+=("gmAdmin ${v:-?} with its settings as they were ${why:-then}")
+        fi
+    done
+    if [ ${#dirs[@]} -eq 0 ]; then
+        echo "There's nothing to go back to yet: gmAdmin keeps the version before each update."
+    else
+        echo "What do you want to put back?"; echo
+        for n in "${!labels[@]}"; do printf '  %2d  %s\n' $((n + 1)) "${labels[$n]}"; done
+        echo
+    fi
+    echo "Apps' own settings (the agent keeps a copy every night): sudo gmadmin-agent revert"
+    [ ${#dirs[@]} -eq 0 ] && return
+    pick="${1:-}"
+    if [ -z "$pick" ]; then
+        if [ -r /dev/tty ] && { : </dev/tty; } 2>/dev/null; then read -r -p "Type a number (or just press Enter to cancel): " pick </dev/tty; else read -r pick || true; fi
+    fi
+    [ -n "$pick" ] || { echo "Nothing was changed."; return; }
+    [[ "$pick" =~ ^[0-9]+$ ]] && [ "$pick" -ge 1 ] && [ "$pick" -le ${#dirs[@]} ] || die "\"$pick\" isn't one of the numbers."
+    n=$((pick - 1))
+    # what is running now is kept first, so this can be undone too
+    local now
+    now="$(keep "before going back on $(date '+%-d %b %H:%M')")"
+    docker compose stop -t 30 gmadmin >/dev/null 2>&1 || true
+    settings_snapshot "$now"
+    put_back "${dirs[$n]}" "${kinds[$n]}"
+    if answers; then ok "${labels[$n]} is back. To undo this: sudo gmadmin revert"; else bad "gmAdmin doesn't answer yet: sudo gmadmin logs"; fi
+}
+
+reset_password() {
+    root reset-password
+    [ -n "${1:-}" ] || die "Which account? sudo gmadmin reset-password <name>"
+    echo "gmAdmin stops for a moment (game servers and apps keep running)..."
+    docker compose stop -t 30 gmadmin >/dev/null 2>&1
+    # as the user that owns gmAdmin's files, so gmAdmin can still write them
+    docker compose run --rm -T --no-deps --user "$(stat -c %u:%g "$DIR/data/admins.json" 2>/dev/null || echo 1000:1000)" --entrypoint "" gmadmin node --no-warnings /opt/gmadmin/core/cli.js reset-password "$1" 2> >(grep -v ' Container ' >&2) || { docker compose up -d >/dev/null 2>&1; exit 1; }
+    docker compose up -d >/dev/null 2>&1
+    ok "gmAdmin is running again."
+}
+
+case "${1:-}" in
+    status) status ;;
+    doctor) doctor ;;
+    logs) docker compose logs -f --tail 200 ;;
+    restart) root restart; docker compose restart; ok "Restarted." ;;
+    start) root start; docker compose up -d; ok "Started." ;;
+    stop) root stop; docker compose stop; ok "Stopped (game servers and apps keep running)." ;;
+    update) update ;;
+    revert) shift; revert "$@" ;;
+    reset-password) shift; reset_password "$@" ;;
+    apps) shift; root apps; "$AGENT" apps "$@" ;;
+    *)
+        echo "gmadmin"
+        echo "  status · doctor · logs · restart · start · stop"
+        echo "  update        update gmAdmin (apps and servers keep running)"
+        echo "  revert        go back to an earlier version, or to the settings from an earlier time"
+        echo "  reset-password <name>"
+        echo "  apps          list apps; apps start|stop|restart|logs <app>"
+        [ -z "${1:-}" ] || exit 1 ;;
+esac

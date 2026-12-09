@@ -1,0 +1,294 @@
+# gmAdmin for AI
+
+This file is written for AI assistants (and people who like a single overview). It explains how gmAdmin works, how to make things for it (recipes, extensions, game support, Lua, website pages), and how to work on gmAdmin's own code. The other files in `docs/` have the full details; this one ties them together and says where to look.
+
+The skill in [`skills/gmadmin/SKILL.md`](../skills/gmadmin/SKILL.md) is the short version: when to use what, and the checks to do before calling something done.
+
+- [Part 1: what gmAdmin is](#part-1-what-gmadmin-is)
+- [Part 2: using and extending gmAdmin](#part-2-using-and-extending-gmadmin)
+- [Part 3: working on gmAdmin's code](#part-3-working-on-gmadmins-code)
+
+
+## Part 1: what gmAdmin is
+
+gmAdmin is a web panel for game servers and a home server (apps, a NAS for the big files). It started as a fork of [txAdmin](https://github.com/tabarra/txAdmin) (the FiveM panel, MIT) and grew into a multi-game panel:
+
+- **Servers.** Every game server is a Docker container on a **node**, run by [Wings](https://github.com/pelican/wings) (Pelican, MIT). Wings is built into the gmAdmin image, so the machine gmAdmin runs on is always the first node. More machines join with one command.
+- **Games** come from Pterodactyl/Pelican **eggs** (JSON/YAML files describing an image, a start command, variables and an install script). gmAdmin ships a library of hundreds. Garry's Mod has more built in (an in-game admin menu, the Workshop, addons, a Lua API).
+- **gmAdmin runs each server itself**, the txAdmin way: its own console, start/stop/restart, crash detection, scheduled restarts, players, bans, an allowlist, history, admins. Wings only hosts the container.
+- **Apps.** Docker Compose apps (Runtipi and CasaOS stores, or a compose file) are run by **gmAdmin's agent** (`agent/`, Go, started as ZeroOS), a system service on each machine: it runs the compose files as written, mounts NAS shares (SMB) before Docker starts apps at boot, backs apps up, updates them with undo, gives them their own home-network address, makes playit.gg tunnels, asks the router to forward ports, and runs Caddy for web addresses with HTTPS. Apps have their own pages (`/app/<id>/...`). See [apps.md](apps.md).
+- **Hosting other people (optional):** accounts, plans paid with credits, free servers, sharing between accounts, payment extensions (Ko-fi), a public website with pages, sign-up. The **host** (admins with `all_permissions`) runs the **Host area**; accounts see their own servers.
+- **Extensions** (plugins) add features to gmAdmin itself. **Recipes** make a game set up a certain way. Both can come from the community.
+
+Words used in the panel and in these docs:
+
+| Word | Meaning |
+| --- | --- |
+| Host | Whoever runs this gmAdmin: admins with all permissions. The Host area is theirs. |
+| Account | Someone who logs in. An account can own servers (with hosting on) and be an admin on servers. |
+| Node | A machine running Wings. Nodes are in **groups**; a plan picks a group. |
+| Game | A game in the library, from an egg. |
+| Recipe | A game set up a certain way: its settings plus steps after its install (YAML). |
+| Extension | A plugin: JavaScript running inside gmAdmin, with pages, API routes, recipe steps, Lua addons, other games. |
+| Server | One game server (a container on a node), with its own gmAdmin modules. |
+| App | A Docker Compose app run by the agent on a node. Not a server: no console or players, its own pages and permissions (`app.open`, `app.power`, `app.logs`, `app.files`, `app.settings`, `app.backups`). |
+| Agent | `gmadmin-agent`, on each machine next to Docker: apps, NAS shares, backups, playit.gg, the router. gmAdmin talks to it with a key. |
+| Plan | What accounts buy with credits: resources (or a whole node) on a node group, with prices per period. An account's bought plan is a *subscription*; its servers belong to it. |
+| Credits | What plans are paid with. *Paid* credits (money, through a payment extension) and *given* ones (from the host) are kept apart. |
+
+### The parts
+
+```
+browser ──► gmAdmin (Node.js, one process)
+              ├─ panel (React) served from the same port (40120)
+              ├─ core: shared modules (hosting database, game adapters, web server, ...)
+              ├─ per server: its own runner, monitor, player list, config, database, plugins ...
+              ├─ Wings API (HTTP) ──► Wings on each node ──► Docker ──► game server containers
+              └─ agent API (HTTP, Bearer key) ──► gmadmin-agent on each machine ──► Docker Compose ──► apps
+                                                     (+ NAS mounts, playit agent, Caddy, the router)
+```
+
+- **One gmAdmin process serves every server.** Code runs "for a server" inside an `AsyncLocalStorage` context (`core/lib/serverContext.ts`). `txCore.fxRunner`, `txConfig` and the other per-server modules resolve to the current server's own instance. The panel sends the server it looks at in the `X-GmAdmin-Server` header (or `?server=<id>`).
+- **Per-server modules** (`core/txAdmin.ts`, `PER_SERVER_MODULES`): ConfigStore, Database, FxRunner (starts the process), FxMonitor (health, restarts), FxPlayerlist, Logger, Metrics, CacheStore, Workshop, PluginManager, DiscordBot.
+- **Shared modules:** GameAdapters, Hosting (nodes, games, accounts, servers' hosting data in SQLite: `core/modules/Hosting/db.ts`), WebServer, AdminStore (accounts and permissions, `admins.json`).
+- **Game adapters** (`core/modules/GameAdapters`) say how a game runs: `gmod` (Garry's Mod, full support) and `egg` (any other egg). An adapter declares settings, how to check the server is up, how to stop it, how to send commands. See [GameAdapter type](../core/modules/GameAdapters/types.ts).
+- **Hosted servers** (on a node) use the egg's own start command. The adapter can add variables and arguments (`eggStartup` hooks); for Garry's Mod gmAdmin fills `SRCDS_MAP`, `GAMEMODE`... from its settings and adds `-allowlocalhttp +sv_hibernate_think 1`.
+
+### What happens when a server starts
+
+1. `FxRunner.spawnServer` asks the adapter (`checkConfig`, `beforeSpawn`): the Garry's Mod adapter copies the companion addon into `garrysmod/addons/gmadmin`, mandatory plugins are put in place, extension Lua addons are synced.
+2. For a hosted server, `core/modules/Hosting/runner.ts` merges the egg variables, syncs the port from the node's allocation and asks Wings to start the container (`WingsProcess`). Wings streams the console back.
+3. `FxMonitor` watches it: a heartbeat from the companion addon (Garry's Mod), or a query/console line ("Done (12.3s)!" for Minecraft, from the egg's `config.startup.done`), or the adapter's `bootTimeout`. A server that stops right after starting 3 times in a row is held (not restarted) until someone starts it; a game whose egg has the `eula` feature waits for "Accept EULA".
+4. Player lists come from a **player source** per game (built in for Garry's Mod; a file, a console command, an HTTP address or the query protocol for others). See `core/modules/Hosting/playerSources.ts`.
+
+### Where things are (in the image)
+
+| What | Where |
+| --- | --- |
+| gmAdmin's data (admins, settings, databases, logs) | `/data` (the `./data` folder next to `docker-compose.yml`) |
+| Hosting database (nodes, games, servers, recipes, pages, plans) | `/data/default/data/hosting.sqlite` |
+| Each server's own profile (config, players database) | `/data/default/servers/<id>/` (the first server: `/data/default/`) |
+| Extensions (for all servers) | `/data/default/plugins/<id>/` |
+| Server files on a node | `/var/lib/pelican/volumes/<uuid>/` on that machine |
+| Wings config of the first node | `/data/wings/config.yml` |
+| Wings config of a joined node | `/etc/pelican/config.yml` on that machine |
+| Installed with `install.sh` | `/opt/gmadmin` (`docker-compose.yml`, `data/`, `versions/` kept by updates), the `gmadmin` command |
+| The agent | `/usr/local/bin/gmadmin-agent` (`gmadmin-agent.service`), its key `/etc/gmadmin/agent.token` |
+| Apps' data, the agent's database | `/var/lib/gmadmin` (`apps/<id>/`, `agent.db`); NAS shares in `/mnt/gmadmin/<share>` |
+| gmAdmin's list of apps (owner, plan, admins) | `apps`, `app_admins`, `app_store` in `hosting.sqlite` |
+
+
+## Part 2: using and extending gmAdmin
+
+### Setting up a server for someone (step by step)
+
+Use this when helping a person do something in the panel (this is also what gmAdmin's assistant does).
+
+1. **Add server** (top bar): search the game, or pick a **Ready-made** recipe. Then the plan (with hosting) or the node and resources (for the host), and the game's own settings.
+2. The server installs (its console shows the install). It starts by itself when "Start it when the install finished" is ticked.
+3. Minecraft asks for its **EULA** once: the Console shows a card with "Accept and start".
+4. **Players join** on the address in the server header (`IP:port`). The ports must be open in the firewall/router (TCP and UDP), or reached through playit.gg.
+5. **Admins:** the server's **Admins** page adds another account as an admin of that server with chosen permissions. Game-side permissions (ULX on Garry's Mod, LuckPerms on Minecraft) are set in the game itself; gmAdmin's in-game menu on Garry's Mod uses gmAdmin's own permissions.
+6. **Allowlist / Bans:** the server's pages; for Minecraft they edit `whitelist.json`/`banned-players.json` (stopped) or send `whitelist add`/`ban` (running).
+7. **Settings:** the game's own settings (the egg's variables, like Minecraft version or Garry's Mod map), resources, restarts, reinstall, delete.
+8. **Plugins/mods** (Minecraft: Paper, Fabric, Forge...): the server's Plugins page searches Modrinth. **Workshop & addons** (Garry's Mod): browse and subscribe.
+
+Permissions gmAdmin knows are listed in [permissions.md](permissions.md). The host can give an account all permissions (`all_permissions`), which makes it a host.
+
+### Making a recipe
+
+A recipe is YAML: the game (a library file), the game's settings, and steps run in the install container after the game's own install. Full reference: [recipe.md](recipe.md).
+
+```yaml
+$engine: 4
+name: Paper with essentials
+description: Minecraft Paper with EssentialsX.
+game: minecraft/java/paper/egg-paper.yaml     # a file in the game library (Host area → Library shows them)
+variables:
+  MINECRAFT_VERSION: latest
+tasks:
+  - action: download_file
+    url: https://github.com/EssentialsX/Essentials/releases/download/2.20.1/EssentialsX-2.20.1.jar
+    path: plugins/EssentialsX.jar
+  - action: write_file
+    file: server.properties
+    data: |
+      motd=Welcome to {{serverName}}
+```
+
+Rules that trip people up:
+- `write_file` takes `file:` and `data:`. `download_file` takes `url:` and `path:`. `download_github` takes `src:` (`owner/repo`) and `dest:`. Paths are inside the server folder; `..` is refused.
+- `{{serverName}}` and `{{VARIABLE}}` (any egg variable) are replaced.
+- Add it in **Host area → Recipes** (Write a recipe, Upload a file, Add from a link). gmAdmin checks the game exists and every step is valid before saving.
+- Test it: Add server → Ready-made → your recipe, and check the files on the server's Files page.
+
+### Making an extension
+
+(A payment extension, which runs once for all of gmAdmin and turns payments into credits, is in [plugins.md › Payment extensions](plugins.md#payment-extensions); [plugins/kofi](../plugins/kofi) is a whole one.)
+
+An extension is a folder (or a `.zip` of one) with `plugin.json` and a JavaScript entry. Installed once in **Host area → Extensions** (Upload, Get extensions, or a link), it runs on every server (or only servers of `games`). Full reference: [plugins.md](plugins.md). Working example: [`examples/plugins/hello-world`](../examples/plugins/hello-world).
+
+```json
+{
+    "id": "hello-world",
+    "name": "Hello World",
+    "version": "1.0.0",
+    "description": "Example gmAdmin plugin.",
+    "main": "index.js",
+    "pages": [{ "id": "hello", "title": "Hello World", "path": "web/index.html" }],
+    "gmodAddon": "gmod",
+    "games": ["gmod"]
+}
+```
+
+```js
+// index.js (CommonJS)
+exports.register = (api) => {
+    api.registerRoute('GET', 'status', () => ({ online: api.isServerOnline(), players: api.getPlayers().length }));
+    api.registerRecipeTask('greet', {
+        validate: (o) => typeof o.name === 'string',
+        script: (o) => `echo "Hello, ${o.name}!" > /mnt/server/hello.txt`,   // shell run in the install container
+    });
+    api.onServerEvent((data) => api.log(`From Lua: ${JSON.stringify(data)}`));
+};
+```
+
+Rules:
+- `id`: 2–32 lowercase letters, numbers, `-`, `_`; the folder name is the id.
+- Pages are shown in an iframe at `/plugins/<id>/page/<path>`; they call their routes at `/plugins/<id>/api/<route>`, sending `window.gmAdmin.csrfToken` as `X-TxAdmin-CsrfToken` (see plugins.md).
+- Recipe steps return **shell** (`script(options, vars)`), not a function that runs in Node: they run on the node, in the server's install container, with the server folder at `/mnt/server`.
+- Each server runs its own copy of the extension, with its own data folder (`api.plugin.dataPath`).
+- An extension has full access to gmAdmin. That's why non-verified ones need the "I trust whoever made it" tick.
+
+### Adding support for a game
+
+Most games need nothing: any Pterodactyl/Pelican egg works through the `egg` adapter. To add one, **Host area → Library** (import from the library, or upload an egg). Things the egg can declare that gmAdmin uses:
+- `config.startup.done`: the console line meaning "started" (else the boot timeout).
+- `config.stop`: the stop command (`^C` for a signal).
+- `features: ["eula"]`: Minecraft-style EULA handling.
+- variables with `user_viewable`/`user_editable`: shown on the server's Settings → Game.
+
+For a game that needs more (an in-game menu, its own health check), write a **game adapter** in an extension (`api.registerGameAdapter`), following `core/modules/GameAdapters/egg` and `gmod`. The host can also set per game, in **Host area → Library → the game**: where players, the allowlist and bans come from (player sources), and mandatory plugins every server of that game gets.
+
+### Lua (Garry's Mod)
+
+The companion addon (`gmod/gmadmin`) gives Lua a `GMADMIN` table: logging to gmAdmin's server log, menu actions, events from extensions, the map API. Full reference: [lua.md](lua.md).
+
+```lua
+-- server side
+GMADMIN.Log(ply, "started a bank robbery")          -- a line on the Server Log page (ply can be nil)
+GMADMIN.SendPluginEvent("hello-world", { kind = "robbery", by = ply:SteamID64() })
+-- from the extension's api.sendServerEvent("announce", {...}); characters other than letters, numbers and _ become _
+hook.Add("gmAdmin_Event_plugin_hello_world_announce", "MyAddon", function(data)
+    PrintMessage(HUD_PRINTTALK, data.message)
+end)
+```
+
+To test Lua without a real game server, run it with stubbed Garry's Mod functions (a "fake GMod" in plain Lua) rather than a real client.
+
+### Website pages
+
+**Host area → Website pages**: public pages anyone can open without logging in. Written in a simple editor (blocks), HTML, or BBCode. Blocks that fill themselves: Plans & pricing (`<gm-plans></gm-plans>`, `[plans]`), Game list (`<gm-games></gm-games>`, `[games]`). `/` is the Home page for visitors and the panel once logged in (`/?site` shows the site to someone logged in). Addresses gmAdmin uses itself (`/server`, `/host`, `/login`, `/join`...) can't be pages.
+
+### Apps, the NAS and sharing online
+
+Full guide: [apps.md](apps.md). Where it is:
+- **Add server → Apps**: pick an app, its folders on the NAS (the host), how it is reached, a plan (accounts).
+- An app's pages: Dashboard, Logs, Files, Address, Backups & updates, Admins, Settings.
+- Host: **Library → Apps** (which store apps accounts can add, Paste a docker-compose.yml, Import from ZeroOS), **NAS & storage** (shares, backups of apps, the disk), **Sharing online** (playit.gg, what is shared, share any port or game server, port forwarding).
+- Command line on the machine: `sudo gmadmin status|doctor|update|revert|reset-password <name>|apps`.
+- Code: `agent/` (Go: `internal/apps` the engine, `internal/server` its API, `internal/storage` NAS shares, `internal/playit`), `core/modules/Hosting/agent.ts` (talking to it), `apps.ts` (gmAdmin's apps: owners, permissions, plans), `core/routes/gmadmin/apps.ts` and `homeServer.ts` (the panel's routes), `panel/src/pages/apps/`, `core/cli.ts` + `scripts/gmadmin` (the command line).
+
+### Plans, credits, free servers, sharing
+
+How it works is in [hosting.md › Plans, credits and free servers](hosting.md#plans-credits-and-free-servers). Where it is:
+- Host: **Host area → Plans**, **Credits & payments** (rate, what happens when credits run out, scheduled credits, unmatched payments, payment extensions' settings), **Free servers**, and the Accounts table (Give credits).
+- Accounts: the credits button in the top bar and the account menu → **Credits & billing** (balance, how to get credits, what they pay for, Change plan, history) and **Shared with others**. **Add server** asks for a plan.
+- A server on a **locked** plan (like free servers) only has Dashboard, Players, Allowlist, Bans and Admins for its owner.
+- Plans are for games, apps or both (`kind`). An app on a plan counts as one of its servers, always running; its RAM/CPU are Docker limits set by the agent (`PUT /api/apps/<id>/limits`).
+- Code: `core/modules/Hosting/billing.ts` (plans, credits, subscriptions, the billing minute, free time), `shares.ts`, `payments.ts` (the API payment extensions get), `email.ts`, `sitePlans.ts` (the website block), `routes/billingAdmin.ts`; `core/routes/gmadmin/billing.ts` for accounts. A server's `subscription_id` ties it to its plan; `checkCanStart` asks billing whether it may start.
+
+### The assistant
+
+An AI built into the panel: **Ask** in the top bar opens it (a panel on the right, the whole screen on a phone). On a server's pages it's about that server.
+- Host: **Host area → Assistant**: the provider (Anthropic, OpenAI, OpenRouter, Ollama, or another OpenAI-compatible API, with its address), the API key (kept in the hosting database, never sent to the panel), the model (listed by the provider), **Test it**; who can use it (off, only the host, everyone with an account); whether it may offer changes and read servers' consoles and settings; free questions a day, credits per question after that, and what happens without enough credits; what each plan gives (Included, free questions or unlimited, credits after); this month's questions, changes and the approximate cost at the provider (prices from OpenRouter's public model list; Ollama costs nothing).
+- What it knows: `docs/ai.md` (parts 1 and 2) and `docs/permissions.md`, the person's servers, and for the server it's about: its game, state, players, what the person may do on it, and (if allowed, and the person may see them) its settings and the last 80 console lines. Console text is marked as data, not instructions.
+- Changes: the AI can only call `offer_*` tools (console command, start/stop/restart, add an admin, allowlist, ban, make a server). gmAdmin checks each offer against the person's permissions and writes the card's lines itself. Nothing happens until the person clicks **Do it**; then gmAdmin calls its own routes as that person (same checks), the action log says "(with the assistant)", and the change is counted.
+- Every answer shows "Answers might not be perfect. Check them before you rely on them."
+- The host isn't counted or charged. Accounts with plans: the best plan that includes it decides; without plans, the host's numbers. A question is charged after it was answered.
+- Code: `core/modules/Hosting/assistant.ts` (settings, allowance, the providers: `@anthropic-ai/sdk`, `openai`, Ollama's own `/api/chat` so the question isn't cut short), `core/routes/gmadmin/assistant.ts` (context, offers, jobs: a question runs as a job and the panel asks `GET /gmadmin/assistant/jobs/:id` for the answer), panel `pages/assistant/`. Table `assistant_use`, `plans.assistant`.
+
+### Nodes
+
+**Host area → Nodes → Add a machine** shows one command for a new machine (Debian/Ubuntu, 64-bit): it installs Docker, joins gmAdmin, installs the agent (from gmAdmin's image, with its own key) and runs Wings. A node keeps free what the machine uses on its own (measured every minute) plus a margin; servers get the rest. Groups, whole nodes and the details: [hosting.md](hosting.md).
+
+### The API
+
+Two ways to talk to gmAdmin from outside:
+- **The panel's own API** (what the panel uses): a session cookie plus the `X-TxAdmin-CsrfToken` header. Server-scoped routes take `X-GmAdmin-Server: <id>`. Main ones: `GET /gmadmin/servers`, `POST /gmadmin/servers/add` (accounts add `planId` + `period`, or `subscriptionId`), `GET /gmadmin/billing`, `GET /gmadmin/plans`, `GET|POST /gmadmin/shares...`, `GET /gmadmin/dashboard`, `GET|POST /gmadmin/game` (game settings), `GET|POST /gmadmin/node-server` (resources, egg variables), `GET /gmadmin/list/players|allowlist|bans`, `POST /fxserver/controls` (`{action: "start"|"stop"|"restart"}`), `GET|POST /gmadmin/workshop/...`, `GET|POST /gmadmin/files/...`. Apps: `GET /gmadmin/store`, `GET /gmadmin/store/:sid`, `POST /gmadmin/apps` (`storeId` or `compose`, `name`, `nodeId`, `env`, `folders`, `gpu`, `net`: home|playit|forward|domain, `domain`, plan fields), `GET /gmadmin/apps/:id` (with `gm`: owner, plan, perms), `.../start|stop|restart|logs|open|net|lan|gpu|folders|name|update|undo|check|builds|backups|compose|admins|jobs/:jid`, `DELETE /gmadmin/apps/:id?data=1`, files at `/gmadmin/app-files/...?app=<id>` (the same file API as servers). Host: `/gmadmin/nas...`, `/gmadmin/app-backups...`, `/gmadmin/sharing...` (`ports`, `forwards`, `router`, `claim`, `key`), `/gmadmin/import...`, `/gmadmin/folders...`. The host's routes are under `/hosting/...` (nodes, node-groups, games, recipes, pages, users, settings, plans, credits, free, accounts/:id/credits).
+- **The application API** for hosts' own systems (billing, bots): API keys, `/api/application/...`, and webhooks. See the API section of [hosting.md](hosting.md).
+
+
+## Part 3: working on gmAdmin's code
+
+### The repository
+
+| Folder | What |
+| --- | --- |
+| `core` | The backend (TypeScript, bundled with esbuild). `modules/` stateful parts, `routes/` web routes (`routes/gmadmin` gmAdmin's), `lib/` helpers. |
+| `core/modules/Hosting` | Nodes, games, servers on nodes, accounts, recipes, website pages, node measuring, the join command. `routes/admin.ts` is `/hosting/...`. |
+| `core/modules/GameAdapters` | `gmod` and `egg`, and the `GameAdapter` type. |
+| `core/modules/PluginManager` | Extensions. |
+| `agent` | gmAdmin's agent (Go 1.26): `cmd/gmadmin-agent` (serve, status, doctor, apps, revert...), `internal/apps` (compose apps, backups, updates, LAN, the router, Caddy, ZeroOS takeover), `internal/server` (its API; `api_files.go` is Wings' file API for apps), `internal/storage` (NAS shares), `internal/playit`. |
+| `scripts/gmadmin`, `core/cli.ts` | The machine's `gmadmin` command, and the part of it that runs inside gmAdmin's container. |
+| `panel` | The web panel (React, Vite, Tailwind, shadcn/ui, wouter, jotai, swr). `src/layout` (top bar, side menus, router), `src/pages/host` (Host area), `src/pages/server` (a server's pages), `src/components/gm/bits.tsx` (PageHeading, Section, StatusPill, Meter, Segmented, Tag). |
+| `gmod/gmadmin` | The Garry's Mod companion addon. |
+| `recipes`, `plugins/verified.json` | Built-in recipes, the verified extension list. |
+| `docs` | Documentation. Also the pages of the website. |
+| `site`, `scripts/site/build.mjs` | gmAdmin's own website on GitHub Pages: the home page and Install & docs (written in `build.mjs`), `style.css`, `assets/` (the panel screenshot). Every file in `docs/` becomes a page; `install.sh` and `docker-compose.yml` are served too. `node scripts/site/build.mjs` builds it into `_site`; `.github/workflows/site.yml` publishes it when those files change on main. |
+| `install.sh` | The one-command install. |
+| `Dockerfile`, `docker-compose.yml` | The image (gmAdmin + Wings + the agent's binaries for amd64 and arm64) and how it's run. |
+
+### Building and testing
+
+```sh
+npm install
+npm run build                                  # panel + core into ./dist
+docker build -t ghcr.io/mightyx3n/gmadmin:latest .   # the image
+docker compose up -d                           # from a folder with docker-compose.yml
+```
+
+The agent: `cd agent && go build ./... && go vet ./... && go test ./...`. On a test machine, run it as root with `GMADMIN_AGENT_LISTEN=127.0.0.1:40121` (and `GMADMIN_STORE_URL` for a local copy of the app store); gmAdmin's container reads `/etc/gmadmin/agent.token` (mount `/etc/gmadmin:ro`).
+
+Type checks (many old errors exist; check the files you changed): `npx tsc -p core/tsconfig.check.json` and `npx tsc -p panel/tsconfig.check.json`, and the panel's `npx vite build` (catches what tsc misses, like a stray `>` in JSX text).
+
+How to test, the way this project expects:
+- **Test as a real user, end to end, on the real image**: click through the panel (Playwright works well), make the server, start it, check the files, check the game answers. A screen that shows up is not a feature that works.
+- **Test with real things**, not fakes you wrote: a real egg install, a real Wings, a real second machine for joining (a privileged Debian container with Docker works).
+- **Check every layout size**: phone (390 px), the menu breakpoint (860/861 px) and desktop. Layouts size themselves from the screen (CSS grid `repeat(auto-fit, minmax(min(100%, Npx), 1fr))`), not fixed breakpoints per page.
+- Clean up test servers, nodes and accounts afterwards.
+
+### Rules of the project
+
+- **The approved mockup decides the UI.** Follow it fully; if something can't or shouldn't be, say so and ask instead of quietly changing it.
+- **No hardcoding.** Use what the system reports (Wings' machine stats, the egg's own settings, the game's own answers) instead of fixed numbers, names and lists. A rule for one game belongs in that game's egg, adapter or a per-game setting.
+- **Fix, don't rewrite.** When something breaks, fix the existing code.
+- **Plain words in the UI.** Short sentences, no jargon where a word will do ("Kept free for the machine itself", not "headroom").
+- **Look for an existing tool first** (a library, an API, an egg feature) before writing one, and check its licence.
+- Internal names still say `txAdmin`, `fxserver`, `fxRunner` (kept for merging from txAdmin). User-facing text says gmAdmin.
+
+### Things learned the hard way
+
+- Scripts run as `curl ... | bash` must keep everything in a function called at the end (`main </dev/null`): otherwise a command that reads stdin (like `docker compose`) eats the rest of the script.
+- `/etc/os-release` sets `NAME`: don't use `NAME` as a variable in shell scripts that source it.
+- Wings stops at start on machines without IPv6 unless its config has `docker.network.IPv6: false`.
+- Wings refuses a power action while another runs ("another power action is currently being processed"): retry.
+- A hosted Garry's Mod server keeps its port from the node's allocation; never let a settings save overwrite it.
+- `node:sqlite` is used for the hosting database (`process.getBuiltinModule`), so Node 22+.
+- Docker Hub rate limits (HTTP 429) can stop image builds; retry after a while.
+- Routes that aren't about one server must be listed in `SERVERLESS_PATHS` (`core/modules/WebServer/middlewares/authMws.ts`), or accounts without a server get "You don't have access to this server".
+- The agent's SQLite connections are limited to one: finish reading rows (`rows.Close()`) before another query, or it waits forever.
+- An app's Docker Compose project is `gmadmin-<id>`, or `zeroos-<id>` for one taken over from ZeroOS (`Settings.Project`); compatibility names stay ZeroOS's (`zeroos-lan` network, the MAC seed, `ZEROOS_*` variables next to `GMADMIN_*`).
+- gmAdmin decides "home or outside" for opening an app from the address the browser uses for gmAdmin (the agent only sees 127.0.0.1).
+- Some machines' kernels have no SMB (CIFS) support: NAS shares need it (`mount.cifs`, `cifs-utils`).
+- Type checks: use `npx tsc -p core/tsconfig.check.json` and `npx tsc -p panel/tsconfig.check.json` (the normal tsconfigs use project references and stop at those).

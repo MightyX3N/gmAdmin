@@ -1,6 +1,6 @@
 # Plugins
 
-Plugins extend gmAdmin. A plugin can:
+Plugins (called extensions in the panel) extend gmAdmin. A plugin is installed once, for all servers: every server runs its own copy of it. A plugin can:
 - add pages to the panel (shown in the server sidebar),
 - add API routes for those pages,
 - add recipe tasks,
@@ -8,7 +8,7 @@ Plugins extend gmAdmin. A plugin can:
 - send events to Lua and receive events from Lua,
 - add support for other games.
 
-Manage them on the **Plugins** page (top menu). Installing, removing and enabling plugins needs `all_permissions`.
+Manage them in **Host area → Extensions**: Get extensions (the verified list, or a link), Upload (a `.zip`), Turn off/on, Remove. Installing, removing and turning plugins on or off needs `all_permissions`, and applies to every server at once.
 
 > [!CAUTION]
 > Plugins run inside gmAdmin with full access to it and to the server files. Only install plugins you trust. Plugins that aren't on the verified list need the "I understand the risk" box ticked.
@@ -18,11 +18,12 @@ A complete working example is in [`examples/plugins/hello-world`](../examples/pl
 
 ## Installing
 
-- **Verified plugins:** listed on the Plugins page with an Install button. The list comes from [`plugins/verified.json`](../plugins/verified.json) in the gmAdmin repo, so new entries show up without updating gmAdmin. Each entry is installed from the `gmadmin-plugin.zip` asset of its GitHub repo's latest release.
+- **Verified plugins:** listed under Get extensions with an Add button. The list comes from [`plugins/verified.json`](../plugins/verified.json) in the gmAdmin repo, so new entries show up without updating gmAdmin. Each entry is installed from the `gmadmin-plugin.zip` asset of its GitHub repo's latest release.
 - **From GitHub:** type `owner/repo` (or the repo's URL). gmAdmin downloads the latest release's zip asset (one named like `gmadmin-plugin*.zip`, otherwise the first `.zip`).
 - **From a zip URL:** any `https://...zip` link.
+- **Upload:** a plugin `.zip` from your computer.
 
-Installing a plugin that is already installed updates it. Plugin files go in `<data folder>/<profile>/plugins/<id>/`, and its own data in `<data folder>/<profile>/data/plugins/<id>/` (kept when the plugin is removed).
+Installing a plugin that is already installed updates it. Plugin files go in `<data folder>/<profile>/plugins/<id>/` (the main profile, shared by all servers), and each server's copy keeps its own data in that server's `data/plugins/<id>/` (kept when the plugin is removed).
 
 To add your plugin to the verified list, open a pull request that adds it to `plugins/verified.json`.
 
@@ -62,6 +63,9 @@ The zip can have these files at its root or inside one folder.
 - `id`: lowercase letters, numbers, `-` and `_`. Must match the folder name.
 - `main`: *(optional)* The entry file. Without it, the plugin can still ship pages and a Lua addon.
 - `pages`: *(optional)* Panel pages. Each becomes a link in the server sidebar and opens at `/plugin/<id>/<pageId>`.
+- `games`: *(optional)* A list of games the plugin is for: a game's name in the game library (like `"Garrys Mod"`) or a game adapter id (like `"gmod"`). On servers of other games it doesn't run and its pages don't show. Leave it out for every server.
+- `global`: *(optional)* `true`: the extension runs once for all of gmAdmin instead of once per server. Use it for things about accounts and payments. Global extensions can have public addresses (`registerHook`) and get `api.payments`.
+- A page's `place`: *(optional)* `"credits"` shows the page as a section of **Host area → Credits & payments** (for a global extension's settings) instead of in the server's menu. The page tells its frame how tall it is by itself.
 - `gmodAddon`: *(optional)* A folder that gmAdmin copies to `garrysmod/addons/gmadmin_plugin_<id>` every time the server starts (and removes when the plugin is disabled or removed).
 
 
@@ -106,6 +110,29 @@ exports.register = (api) => {
 
 Plugins can `require()` Node's built-in modules and anything they bundle in their folder.
 
+
+## Payment extensions
+
+A global extension (`"global": true`) can turn payments into credits. See [plugins/kofi](../plugins/kofi) for a whole one.
+
+```js
+exports.register = (api) => {
+    //Ko-fi, Stripe... call this address (no login): POST /plugins/<id>/hook/webhook
+    api.registerHook('POST', 'webhook', async (req) => {     // req: { body, rawBody, query, headers, ip }
+        const p = JSON.parse(req.body.data);
+        const account = api.payments.findAccount({ email: p.email, text: p.message });   // or { discordId }, { code }
+        const credits = await api.payments.creditsFor(Number(p.amount), p.currency);    // null: no rate for it
+        if (!account || credits === null) return api.payments.unmatched({ from: p.from_name, contact: p.email, paid: `${p.amount} ${p.currency}`, reason: 'No account', gives: { credits }, ref: p.id });
+        api.payments.addCredits(account.id, credits, { what: `Payment ${p.amount}`, ref: p.id });   // false if this ref was counted before
+        return { ok: true };
+    });
+    api.log('Paste this address in the payment service:', api.hookUrl('webhook'));
+    //what accounts see under "Get credits" on their Credits & billing page
+    api.payments.howToPay(() => ({ name: 'My shop', url: 'https://shop.example.com', steps: ['email', 'code'] }));
+};
+```
+
+`api.payments` also has `givePlan(accountId, planId, { until, ref })` (a plan paid elsewhere until a time; the same `ref` extends it), `plans()` and `settings()` (what credits are called, the rates).
 
 ## Pages
 

@@ -193,7 +193,7 @@ export default function NodesPage() {
             <PageTitle title="Nodes" icon={<CpuIcon />}>
                 <Button onClick={() => setOpen(true)}><PlusIcon className="size-4 mr-1" /> Add node</Button>
             </PageTitle>
-            <p className="text-sm text-muted-foreground -mt-3 mb-5 max-w-3xl">
+            <p className="text-sm text-muted-foreground mb-4 max-w-3xl">
                 A node is a machine that runs game servers with Wings. Add the machine here, then install Wings on it with the config gmAdmin gives you.
             </p>
             {local && !local.nodeId && (

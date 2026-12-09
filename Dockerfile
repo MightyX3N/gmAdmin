@@ -4,6 +4,21 @@
 #### Wings ####
 FROM ghcr.io/pelican/wings:latest AS wings
 
+#### gmAdmin's agent (agent/: runs apps, NAS shares, playit.gg; it runs on the machine itself, see install.sh) ####
+# The image carries the binary so install.sh and joining machines take it from here: one version for both.
+FROM golang:1.26-bookworm AS agent
+WORKDIR /src/agent
+COPY agent/go.mod agent/go.sum ./
+RUN go mod download
+COPY agent/ ./
+ARG GMADMIN_VERSION
+# both kinds of 64-bit machine: other machines that join take theirs from gmAdmin
+RUN for arch in amd64 arm64; do \
+        CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+        -ldflags "-s -w -X github.com/MightyX3N/gmAdmin/agent/internal/core.Version=${GMADMIN_VERSION:-dev}" \
+        -o /out/gmadmin-agent-linux-$arch ./cmd/gmadmin-agent || exit 1; \
+    done
+
 #### Build ####
 FROM node:22-bookworm-slim AS build
 # git: the build clones Pelican's egg collections for the game library
@@ -23,12 +38,14 @@ RUN GMADMIN_VERSION=${GMADMIN_VERSION} GMADMIN_COMMIT=${GMADMIN_COMMIT} npx tsx 
 #### Runtime ####
 FROM node:22-bookworm-slim
 
+# the 32-bit libc6 must be the very version of the installed 64-bit one (Debian's mirrors can be a step apart)
 # 32-bit libraries for SteamCMD (Workshop downloads), procps for the memory stats, tini as PID 1
 RUN dpkg --add-architecture i386 \
     && apt-get update \
+    && LIBC="$(dpkg-query -W -f='${Version}' libc6)" \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl tini procps util-linux \
-        lib32gcc-s1 lib32stdc++6 libc6-i386 lib32z1 libncurses6:i386 libtinfo6:i386 \
+        "libc6:i386=$LIBC" "libc6-i386=$LIBC" ca-certificates curl tini procps util-linux \
+        lib32gcc-s1 lib32stdc++6 lib32z1 libncurses6:i386 libtinfo6:i386 \
     && rm -rf /var/lib/apt/lists/*
 
 # The node image already has a user with uid 1000 ("node"), used to install SteamCMD
@@ -47,10 +64,14 @@ RUN \
 
 COPY --from=build --chown=node:node /src/dist /opt/gmadmin
 COPY --from=wings /usr/bin/wings /usr/bin/wings
+COPY --from=agent /out/ /opt/gmadmin/agent/
 
 # Starts as root: fixes the volume owners, starts Wings (as root, it needs Docker), then runs gmAdmin as PUID/PGID (default 1000)
 USER root
+RUN cp "/opt/gmadmin/agent/gmadmin-agent-linux-$(dpkg --print-architecture)" /usr/local/bin/gmadmin-agent
 COPY --chmod=755 scripts/docker/entrypoint.sh /usr/local/bin/gmadmin-entrypoint
+# the machine's `gmadmin` command: install.sh and `gmadmin update` take it from here
+COPY --chmod=755 scripts/gmadmin /opt/gmadmin/scripts/gmadmin
 
 ENV PUID=1000 \
     PGID=1000 \

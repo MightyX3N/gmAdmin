@@ -41,7 +41,9 @@ export default function PluginFramePage() {
             ref={iframeRef}
             id="legacyPageIframe"
             src={`/plugins/${plugin.id}/page/${page.path.replace(/^\/+/, '')}`}
-            className="w-full"
+            title={page.title}
+            //the whole height under the top bar
+            className="w-full h-[var(--content-vh)] min-h-[480px] rounded-xl"
         ></iframe>
     );
 }

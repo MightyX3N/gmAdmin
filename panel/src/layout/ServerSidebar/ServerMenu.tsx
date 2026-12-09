@@ -67,7 +67,7 @@ function PendingServerConfigure({ txConfigState }: PendingServerConfigureProps) 
 }
 
 //Pages added by plugins
-function PluginPageLinks() {
+export function PluginPageLinks() {
     const { hasPerm } = useAdminPerms();
     const pluginsSwr = useGmGet<PluginsResp>('/gmadmin/plugins');
     useEffect(() => {

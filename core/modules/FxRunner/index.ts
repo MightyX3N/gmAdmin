@@ -103,7 +103,16 @@ export default class FxRunner {
      * Receives the signal that all the start banner was already printed and other modules loaded
      */
     public signalStartReady() {
-        if (!txConfig.server.autoStart) return;
+        if (!txConfig.server.autoStart) {
+            //a server on a node that still runs from before gmAdmin restarted: gmAdmin attaches to it again
+            if (serverContext.current()?.runner === 'wings' && this.isConfigured) {
+                const srv = serverContext.current()!;
+                import('@modules/Hosting/runner').then(({ runsOnNode }) => serverContext.run(srv, async () => {
+                    if (await runsOnNode().catch(() => false)) serverContext.run(srv, () => this.spawnServer(true));
+                }));
+            }
+            return;
+        }
 
         if (!this.isConfigured) {
             return console.warn('Please open gmAdmin on the browser to configure your server.');
@@ -169,6 +178,9 @@ export default class FxRunner {
             console.error(msg);
             return msg;
         }
+
+        //someone starts it: whatever made gmAdmin stop starting it by itself is over
+        txCore.fxMonitor.noteSpawn();
 
         //Setup spawn variables & locale file
         const adapter = txCore.gameAdapters.current;
@@ -303,7 +315,11 @@ export default class FxRunner {
         childProc.stdout.setEncoding('utf8');
         childProc.stderr.setEncoding('utf8');
         childProc.stdout.on('data', (data: string) => {
-            txCore.logger.fxserver.writeFxsOutput(ConsoleLineEnum.StdOut, transform(data));
+            const out = transform(data);
+            txCore.logger.fxserver.writeFxsOutput(ConsoleLineEnum.StdOut, out);
+            for (const fn of this.outputListeners) {
+                try { fn(out); } catch { }
+            }
         });
         childProc.stderr.on('data', (data: string) => {
             txCore.logger.fxserver.writeFxsOutput(ConsoleLineEnum.StdErr, transform(data));
@@ -314,6 +330,12 @@ export default class FxRunner {
         childProc.stdin.on('data', childProcessEventBlackHole);
         childProc.stdout.on('error', childProcessEventBlackHole);
         childProc.stderr.on('error', childProcessEventBlackHole);
+
+        //gmAdmin restarted and found the server still running on its node: the game has the old connection
+        //settings (token), so it reads the new ones gmAdmin just wrote for it
+        if ((childProc as any).attachedToRunning) {
+            this.sendEvent('reloadRuntime', {});
+        }
 
         //FIXME: return a more detailed object
         return null;
@@ -488,6 +510,54 @@ export default class FxRunner {
             console.verbose.dir(error);
             return false;
         }
+    }
+
+
+    /** Code that reads the game's output while it waits for an answer to a command (see runAndCapture) */
+    public readonly outputListeners = new Set<(chunk: string) => void>();
+
+    /**
+     * Sends a console command and waits for a line of its answer matching the pattern (eg. Minecraft's `list`).
+     * null: the server isn't running or nothing matched in time.
+     */
+    public async runAndCapture(command: string, pattern: RegExp, timeoutMs = 3000) {
+        if (!this.proc?.isAlive) return null;
+        return new Promise<RegExpExecArray | null>((resolve) => {
+            let buffer = '';
+            const done = (m: RegExpExecArray | null) => {
+                clearTimeout(timer);
+                this.outputListeners.delete(listener);
+                resolve(m);
+            };
+            const listener = (chunk: string) => {
+                buffer = (buffer + chunk).slice(-20_000);
+                for (const line of buffer.split(/\r?\n/)) {
+                    const m = pattern.exec(line);
+                    if (m) return done(m);
+                }
+            };
+            const timer = setTimeout(() => done(null), timeoutMs);
+            this.outputListeners.add(listener);
+            this.sendRawCommand(command, SYM_SYSTEM_AUTHOR);
+        });
+    }
+
+
+    /**
+     * Sends a console command and returns what the game printed in the next moment (its answer), without the
+     * timestamps games put in front: shown to whoever changed a list through a command
+     */
+    public async runAndCollect(command: string, ms = 1200) {
+        if (!this.proc?.isAlive) return null;
+        let out = '';
+        const listener = (chunk: string) => { out += chunk; };
+        this.outputListeners.add(listener);
+        this.sendRawCommand(command, 'gmAdmin');
+        await new Promise((r) => setTimeout(r, ms));
+        this.outputListeners.delete(listener);
+        return out.split(/\r?\n/)
+            .map((l) => l.replace(/^\[[^\]]*\]\s*(\[[^\]]*\]:?\s*)?/, '').trim())
+            .filter((l) => l && l !== command && !/^\s*at\s/.test(l));
     }
 
 

@@ -1,0 +1,225 @@
+import { useEffect, useState } from 'react';
+import { Loader2Icon } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { PageHeading, Section, StackTable, Tag } from '@/components/gm/bits';
+import { act, api, useApi } from '@/pages/hosting/api';
+import { CheckRow, RadioCard, SelectField, num } from '@/pages/billing/bits';
+
+type Settings = {
+    provider: string, url: string, model: string, who: 'off' | 'host' | 'everyone', canChange: boolean, canRead: boolean,
+    free: number, cost: number, whenShort: 'stop' | 'allow',
+};
+type PlanA = { id: number, name: string, set: boolean, included: boolean, free: number | null, cost: number };
+type Resp = {
+    settings: Settings, hasKey: boolean, providers: { id: string, name: string, url: string, needsKey: boolean }[],
+    plans: PlanA[], stats: { questions: number, changes: number, usd: number, unpriced: number }, creditsName: string,
+};
+
+/** A labelled number box */
+function NumField({ id, label, value, onChange }: { id: string, label: string, value: string, onChange: (v: string) => void }) {
+    return (
+        <div className="flex flex-col gap-1.5 min-w-0">
+            <label htmlFor={id} className="text-sm font-medium">{label}</label>
+            <Input id={id} inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value.replace(/\D/g, ''))} />
+        </div>
+    );
+}
+
+/** What one plan gives of the assistant */
+function PlanDialog({ plan, creditsName, onClose }: { plan: PlanA | null, creditsName: string, onClose: (saved: boolean) => void }) {
+    const [inc, setInc] = useState(true);
+    const [unlimited, setUnlimited] = useState(false);
+    const [free, setFree] = useState('0');
+    const [cost, setCost] = useState('0');
+    useEffect(() => {
+        if (!plan) return;
+        setInc(plan.included);
+        setUnlimited(plan.free === null);
+        setFree(String(plan.free ?? 0));
+        setCost(String(plan.cost));
+    }, [plan]);
+    const save = async () => {
+        if (!plan) return;
+        const ok = await act('PUT', `/gmadmin/assistant/plans/${plan.id}`, { included: inc, free: unlimited ? null : Number(free || 0), cost: Number(cost || 0) }, 'Saved.');
+        if (ok) onClose(true);
+    };
+    return (
+        <Dialog open={!!plan} onOpenChange={(o) => { if (!o) onClose(false); }}>
+            <DialogContent className="max-w-md">
+                <DialogHeader>
+                    <DialogTitle>{plan?.name}: the assistant</DialogTitle>
+                    <DialogDescription>Accounts with this plan get this. With more plans, the best one counts.</DialogDescription>
+                </DialogHeader>
+                <div className="flex flex-col gap-3">
+                    <CheckRow checked={inc} onChange={setInc} title="Included" />
+                    <CheckRow checked={unlimited} onChange={setUnlimited} title="Unlimited questions" disabled={!inc} />
+                    <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,160px),1fr))]">
+                        <NumField id="pa-free" label="Free questions a day" value={unlimited ? '' : free} onChange={setFree} />
+                        <NumField id="pa-cost" label={`After that, ${creditsName} per question`} value={unlimited ? '' : cost} onChange={setCost} />
+                    </div>
+                </div>
+                <DialogFooter>
+                    <Button variant="outline" onClick={() => onClose(false)}>Cancel</Button>
+                    <Button onClick={save}>Save</Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+/**
+ * Host area > Assistant: which AI answers, who may ask, and what it costs
+ */
+export default function HostAssistantPage() {
+    const swr = useApi<Resp>('/gmadmin/assistant/settings');
+    const data = swr.data;
+    const [s, setS] = useState<Settings | null>(null);
+    const [key, setKey] = useState('');
+    const [nums, setNums] = useState({ free: '', cost: '' });
+    const [models, setModels] = useState<string[] | null>(null);
+    const [modelsNote, setModelsNote] = useState('');
+    const [test, setTest] = useState<{ busy: boolean, ok?: boolean, text?: string }>({ busy: false });
+    const [editPlan, setEditPlan] = useState<PlanA | null>(null);
+
+    useEffect(() => {
+        if (!data || s) return;
+        setS(data.settings);
+        setNums({ free: String(data.settings.free), cost: String(data.settings.cost) });
+    }, [data]);
+
+    //the models the provider has (with the key typed in, or the saved one)
+    const provider = data?.providers.find((p) => p.id === s?.provider);
+    const loadModels = async () => {
+        if (!s || !provider) return;
+        if (provider.needsKey && !key && !data?.hasKey) {
+            setModels(null);
+            setModelsNote('Give the API key to see the models.');
+            return;
+        }
+        try {
+            const out = await api<{ models: string[] }>('POST', '/gmadmin/assistant/models', { provider: s.provider, url: s.url, key: key || undefined });
+            setModels(out.models);
+            setModelsNote(out.models.length ? '' : 'The provider has no models.');
+            if (out.models.length && !out.models.includes(s.model)) setS((cur) => cur && ({ ...cur, model: out.models[0] }));
+        } catch (error) {
+            setModels(null);
+            setModelsNote((error as Error).message);
+        }
+    };
+    useEffect(() => {
+        const t = setTimeout(loadModels, 500);
+        return () => clearTimeout(t);
+    }, [s?.provider, s?.url, key, data?.hasKey]);
+
+    if (!data || !s) return <>
+        <PageHeading title="Assistant" sub="An AI that helps people set up and run their servers, in gmAdmin." />
+        <div className="flex justify-center py-16"><Loader2Icon className="size-6 animate-spin text-muted-foreground" /></div>
+    </>;
+    const set = (p: Partial<Settings>) => setS({ ...s, ...p });
+    const showUrl = s.provider === 'ollama' || s.provider === 'custom';
+
+    const save = async () => {
+        const out = await act('PUT', '/gmadmin/assistant/settings', {
+            ...s, free: Number(nums.free || 0), cost: Number(nums.cost || 0), ...(key ? { key } : {}),
+        }, 'Saved.');
+        if (out) {
+            setKey('');
+            swr.mutate();
+        }
+    };
+    const runTest = async () => {
+        setTest({ busy: true });
+        try {
+            const out = await api<{ seconds: number }>('POST', '/gmadmin/assistant/test', { provider: s.provider, url: s.url, model: s.model, key: key || undefined });
+            setTest({ busy: false, ok: true, text: `Works · answered in ${out.seconds.toLocaleString('en-US')} s` });
+        } catch (error) {
+            setTest({ busy: false, ok: false, text: (error as Error).message });
+        }
+    };
+    const usd = data.stats.usd.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
+
+    return <>
+        <PageHeading title="Assistant" sub="An AI that helps people set up and run their servers, in gmAdmin."
+            actions={<Button className="bg-amber-500 hover:bg-amber-400 text-amber-950" onClick={save}>Save</Button>} />
+        <Section title="The AI">
+            <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
+                <SelectField id="as-provider" label="AI provider" value={s.provider} onChange={(v) => { if (v === s.provider) return; set({ provider: v, url: '', model: '' }); setModels(null); setTest({ busy: false }); }}
+                    options={data.providers.map((p) => ({ value: p.id, label: p.name }))} />
+                {showUrl && (
+                    <div className="flex flex-col gap-1.5 min-w-0">
+                        <label htmlFor="as-url" className="text-sm font-medium">Address</label>
+                        <Input id="as-url" value={s.url} placeholder={provider?.url || 'https://…/v1'} onChange={(e) => set({ url: e.target.value })} />
+                        <span className="text-xs text-muted-foreground">{s.provider === 'ollama' ? 'Empty: Ollama on this machine.' : 'Where the API is.'}</span>
+                    </div>
+                )}
+                <div className="flex flex-col gap-1.5 min-w-0">
+                    <label htmlFor="as-key" className="text-sm font-medium">API key</label>
+                    <Input id="as-key" type="password" autoComplete="off" value={key} placeholder={data.hasKey ? '••••••••••••••••' : ''} onChange={(e) => setKey(e.target.value)} />
+                    <span className="text-xs text-muted-foreground">Kept on this machine. Not needed for Ollama.</span>
+                </div>
+                {models ? (
+                    <SelectField id="as-model" label="Model" value={s.model} onChange={(v) => set({ model: v })}
+                        options={(models.includes(s.model) || !s.model ? models : [s.model, ...models]).map((m) => ({ value: m, label: m }))} />
+                ) : (
+                    <div className="flex flex-col gap-1.5 min-w-0">
+                        <label htmlFor="as-model" className="text-sm font-medium">Model</label>
+                        <Input id="as-model" value={s.model} onChange={(e) => set({ model: e.target.value })} />
+                        {modelsNote && <span className="text-xs text-muted-foreground">{modelsNote}</span>}
+                    </div>
+                )}
+            </div>
+            <div className="flex gap-2 flex-wrap items-center">
+                <Button variant="outline" onClick={runTest} disabled={test.busy || !s.model}>{test.busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}Test it</Button>
+                {test.text && <span className={test.ok ? 'text-sm text-green-300' : 'text-sm text-red-300'}>{test.text}</span>}
+            </div>
+        </Section>
+        <Section title="Who can use it">
+            <div className="flex flex-col gap-2">
+                <RadioCard name="as-who" checked={s.who === 'off'} onChange={() => set({ who: 'off' })} title="Off" />
+                <RadioCard name="as-who" checked={s.who === 'host'} onChange={() => set({ who: 'host' })} title="Only the host" />
+                <RadioCard name="as-who" checked={s.who === 'everyone'} onChange={() => set({ who: 'everyone' })} title="Everyone with an account"
+                    hint="Each person is limited by their plan and credits below." />
+            </div>
+            <CheckRow checked={s.canChange} onChange={(v) => set({ canChange: v })} title="It can make changes, after asking"
+                hint={'It shows what it will change and waits for "Do it". It can only do what that person\'s account may do, and every change goes in the server\'s History.'} />
+            <CheckRow checked={s.canRead} onChange={(v) => set({ canRead: v })} title="It can read servers' consoles and settings"
+                hint="So it can answer about this server. They are sent to the provider above with the question." />
+        </Section>
+        <Section title="Cost">
+            <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
+                <NumField id="as-free" label="Free questions a day, per account" value={nums.free} onChange={(v) => setNums({ ...nums, free: v })} />
+                <NumField id="as-cost" label={`After that, ${data.creditsName} per question`} value={nums.cost} onChange={(v) => setNums({ ...nums, cost: v })} />
+                <SelectField id="as-short" label={`Without enough ${data.creditsName}`} value={s.whenShort} onChange={(v) => set({ whenShort: v })}
+                    options={[{ value: 'stop', label: 'Stop until tomorrow' }, { value: 'allow', label: 'Allow anyway' }]} />
+            </div>
+            <p className="text-xs text-muted-foreground m-0">Set both to 0 to make it free and unlimited. Plans can change these below.</p>
+        </Section>
+        <Section title="Per plan">
+            {data.plans.length ? (
+                <StackTable>
+                    <table>
+                        <thead><tr><th>Plan</th><th>Assistant</th><th>Free questions</th><th>After that</th><th></th></tr></thead>
+                        <tbody>
+                            {data.plans.map((p) => (
+                                <tr key={p.id}>
+                                    <td className="font-semibold">{p.name}</td>
+                                    <td>{p.included ? <Tag tone="green">Included</Tag> : <Tag>Not included</Tag>}</td>
+                                    <td className="text-sm">{!p.included ? '—' : p.free === null ? 'Unlimited' : `${num(p.free)} a day`}</td>
+                                    <td className="text-sm">{!p.included || p.free === null || !p.cost ? '—' : `${num(p.cost)} ${p.cost === 1 ? data.creditsName.replace(/s$/, '') : data.creditsName} after`}</td>
+                                    <td><Button variant="outline" onClick={() => setEditPlan(p)}>Edit</Button></td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </StackTable>
+            ) : <div className="text-sm text-muted-foreground">No plans yet. Everyone gets the numbers above.</div>}
+        </Section>
+        <Section title="Use">
+            <div className="text-sm">This month: {num(data.stats.questions)} questions · {num(data.stats.changes)} changes made · about {usd} at the provider{data.stats.unpriced ? ` (${num(data.stats.unpriced)} without a known price)` : ''}</div>
+            <p className="text-xs text-muted-foreground m-0">Every answer says it might not be perfect. It answers from gmAdmin's own documentation and what it can see of the server.</p>
+        </Section>
+        <PlanDialog plan={editPlan} creditsName={data.creditsName} onClose={(saved) => { setEditPlan(null); if (saved) swr.mutate(); }} />
+    </>;
+}

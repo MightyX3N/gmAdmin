@@ -166,6 +166,187 @@ const migrations: string[] = [
     `ALTER TABLE nodes ADD COLUMN auto_ports INTEGER NOT NULL DEFAULT 0;`,
     //8: the recipe a server was made with (its tasks run after the game's install, also on a reinstall)
     `ALTER TABLE servers ADD COLUMN recipe TEXT;`,
+    //9: where players, allowlist and bans come from: per game (the host), and a server's own choice
+    `ALTER TABLE games ADD COLUMN player_sources TEXT;
+     ALTER TABLE servers ADD COLUMN player_sources TEXT;`,
+    //10: plugins/mods every server of a game gets (the host's list, with the versions each works with)
+    `ALTER TABLE games ADD COLUMN mandatory TEXT;`,
+    //11: recipes the host added (written in the panel, uploaded, or from a link)
+    `CREATE TABLE recipes (
+        id TEXT PRIMARY KEY,
+        yaml TEXT NOT NULL,
+        url TEXT,
+        created_at INTEGER NOT NULL
+    );`,
+    //12: the host's public website pages
+    `CREATE TABLE pages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        path TEXT NOT NULL UNIQUE,
+        mode TEXT NOT NULL DEFAULT 'simple',
+        blocks TEXT NOT NULL DEFAULT '[]',
+        html TEXT NOT NULL DEFAULT '',
+        bbcode TEXT NOT NULL DEFAULT '',
+        in_menu INTEGER NOT NULL DEFAULT 1,
+        sort INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );`,
+    //13: node groups (a plan picks a group), what each machine keeps free for itself, whole nodes, joining with one command
+    `CREATE TABLE node_groups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL
+    );
+    INSERT INTO node_groups (name, created_at) VALUES ('Standard', CAST(strftime('%s','now') AS INTEGER) * 1000);
+    ALTER TABLE nodes ADD COLUMN group_id INTEGER REFERENCES node_groups(id);
+    UPDATE nodes SET group_id = (SELECT id FROM node_groups WHERE name = 'Standard');
+    ALTER TABLE nodes ADD COLUMN auto_size INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE nodes ADD COLUMN headroom_off INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE nodes ADD COLUMN whole_allowed INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE nodes ADD COLUMN whole_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE nodes ADD COLUMN whole_since INTEGER;
+    ALTER TABLE nodes ADD COLUMN measured TEXT;
+    CREATE TABLE node_joins (
+        code TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        group_id INTEGER,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        node_id INTEGER REFERENCES nodes(id) ON DELETE SET NULL
+    );`,
+    //14: plans, credits, what accounts pay for (subscriptions), free servers, sharing with others
+    `CREATE TABLE plans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'both',
+        group_id INTEGER REFERENCES node_groups(id) ON DELETE SET NULL,
+        whole INTEGER NOT NULL DEFAULT 0,
+        memory INTEGER,
+        disk INTEGER,
+        cpu INTEGER,
+        servers INTEGER,
+        games TEXT,
+        prices TEXT NOT NULL DEFAULT '{}',
+        billed TEXT NOT NULL DEFAULT 'exists',
+        on_empty TEXT NOT NULL DEFAULT 'default',
+        locked INTEGER NOT NULL DEFAULT 0,
+        shareable INTEGER NOT NULL DEFAULT 1,
+        public INTEGER NOT NULL DEFAULT 1,
+        self_pick INTEGER NOT NULL DEFAULT 1,
+        free INTEGER NOT NULL DEFAULT 0,
+        sort INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE subscriptions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        plan_id INTEGER NOT NULL REFERENCES plans(id),
+        period TEXT NOT NULL,
+        price INTEGER NOT NULL DEFAULT 0,
+        paid_until INTEGER,
+        paid_left INTEGER NOT NULL DEFAULT 0,
+        last_paid INTEGER NOT NULL DEFAULT 0,
+        last_given INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active',
+        unpaid_since INTEGER,
+        source TEXT NOT NULL DEFAULT 'credits',
+        ref TEXT,
+        node_id INTEGER REFERENCES nodes(id) ON DELETE SET NULL,
+        ticked_at INTEGER,
+        created_at INTEGER NOT NULL
+    );
+    ALTER TABLE servers ADD COLUMN subscription_id INTEGER REFERENCES subscriptions(id) ON DELETE SET NULL;
+    CREATE TABLE credits (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        amount INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        what TEXT NOT NULL,
+        ref TEXT UNIQUE,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE credit_schedules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        every TEXT NOT NULL,
+        next_at INTEGER,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE payments_unmatched (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL,
+        from_name TEXT NOT NULL DEFAULT '',
+        contact TEXT NOT NULL DEFAULT '',
+        paid TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        gives TEXT NOT NULL DEFAULT '{}',
+        ref TEXT UNIQUE,
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE free_time (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        period_key TEXT NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0,
+        carried INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE shares (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        perms TEXT NOT NULL DEFAULT '[]',
+        servers TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at INTEGER NOT NULL,
+        UNIQUE (owner_id, user_id)
+    );
+    ALTER TABLE users ADD COLUMN code TEXT;
+    ALTER TABLE users ADD COLUMN email_checked INTEGER NOT NULL DEFAULT 0;`,
+    //15: apps (Docker Compose apps run by the agent on a node), who can use them, and the host's app list
+    `ALTER TABLE nodes ADD COLUMN agent_url TEXT;
+    ALTER TABLE nodes ADD COLUMN agent_token TEXT;
+    CREATE TABLE apps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        uuid TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        owner_id INTEGER NOT NULL REFERENCES users(id),
+        node_id INTEGER NOT NULL REFERENCES nodes(id),
+        agent_id TEXT NOT NULL,
+        store_id TEXT NOT NULL DEFAULT '',
+        -- what it is: the store app's name ("Jellyfin"), or "Your own compose file"
+        kind_name TEXT NOT NULL DEFAULT '',
+        subscription_id INTEGER REFERENCES subscriptions(id) ON DELETE SET NULL,
+        memory INTEGER NOT NULL DEFAULT 0,
+        disk INTEGER NOT NULL DEFAULT 0,
+        cpu INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        UNIQUE (node_id, agent_id)
+    );
+    CREATE TABLE app_admins (
+        app_id INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+        username TEXT NOT NULL COLLATE NOCASE,
+        perms TEXT NOT NULL DEFAULT '[]',
+        PRIMARY KEY (app_id, username)
+    );
+    CREATE TABLE app_store (
+        store_id TEXT PRIMARY KEY,
+        for_accounts INTEGER NOT NULL DEFAULT 0
+    );`,
+    //16: the assistant: what each plan gives of it, and every question asked (for the free count, credits and the host's numbers)
+    `ALTER TABLE plans ADD COLUMN assistant TEXT;
+    CREATE TABLE assistant_use (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        server_id TEXT,
+        credits INTEGER NOT NULL DEFAULT 0,
+        tokens_in INTEGER NOT NULL DEFAULT 0,
+        tokens_out INTEGER NOT NULL DEFAULT 0,
+        usd REAL,
+        changes INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX assistant_use_user ON assistant_use (user_id, created_at);`,
 ];
 
 export const openDb = (dataDir: string) => {
@@ -210,3 +391,12 @@ export const getSetting = (key: string, fallback = '') => one<{ value: string }>
 export const setSetting = (key: string, value: string) => run(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value,
 );
+
+/** The host's Steam Web API key (Host area > Settings), for every server that has none of its own */
+export const hostSteamApiKey = () => {
+    try {
+        return getSetting('steam_api_key');
+    } catch {
+        return '';
+    }
+};

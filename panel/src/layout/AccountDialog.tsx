@@ -18,6 +18,7 @@ import consts from "@shared/consts";
 import { txToast } from "@/components/TxToaster";
 import useSWR from 'swr';
 import TxAnchor from "@/components/TxAnchor";
+import { act, useApi } from "@/pages/hosting/api";
 
 
 /**
@@ -158,6 +159,28 @@ function ChangePasswordTab() {
 /**
  * Change Identifiers tab
  */
+/** Link Discord by logging in to it (when the host set up a Discord application): no ID to look up */
+function DiscordLinkButton() {
+    const [can, setCan] = useState(false);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => {
+        fetch('/auth/setup').then((r) => r.json()).then((d) => setCan(!!d?.discordLink)).catch(() => { });
+    }, []);
+    if (!can) return null;
+    const link = async () => {
+        setBusy(true);
+        try {
+            const r = await fetch(`/auth/discord/redirect?origin=${encodeURIComponent(window.location.origin)}&link=1`).then((x) => x.json());
+            if (r.authUrl) window.location.href = r.authUrl;
+            else { txToast.error(r.error ?? 'Could not start linking Discord.'); setBusy(false); }
+        } catch (e) {
+            txToast.error((e as Error).message);
+            setBusy(false);
+        }
+    };
+    return <Button type="button" variant="outline" size="sm" disabled={busy} onClick={link}>Link with Discord</Button>;
+}
+
 function ChangeIdentifiersTab() {
     const authedFetcher = useAuthedFetcher();
     const [cfxreId, setCfxreId] = useState('');
@@ -284,6 +307,7 @@ function ChangeIdentifiersTab() {
                             You can get your Discord User ID by following <TxAnchor href="https://support.discordapp.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID">this guide</TxAnchor>. <br />
                             This is required if you want to use the Discord Bot slash commands.
                         </p>
+                        <DiscordLinkButton />
                     </div>
                 </div>
 
@@ -302,6 +326,44 @@ function ChangeIdentifiersTab() {
 
 
 /**
+ * Email tab (hosting): payments find the account by it, and free servers can need it checked
+ */
+function EmailTab() {
+    const swr = useApi<{ hosting: boolean, email?: string | null, emailChecked?: boolean, emailReady?: boolean }>('/gmadmin/account');
+    const [email, setEmail] = useState('');
+    const [busy, setBusy] = useState(false);
+    useEffect(() => { if (swr.data) setEmail(swr.data.email ?? ''); }, [swr.data?.email]);
+    const d = swr.data;
+    const save = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setBusy(true);
+        const out = await act<{ sent: boolean }>('POST', '/gmadmin/account/email', { email });
+        setBusy(false);
+        if (out) {
+            txToast.success(out.sent ? 'Saved. Check your inbox for the link.' : 'Saved.');
+            swr.mutate();
+        }
+    };
+    const resend = async () => { if (await act('POST', '/gmadmin/account/email/check', {}, 'Sent. Check your inbox.')) swr.mutate(); };
+    return (
+        <TabsContent value="email" tabIndex={undefined}>
+            <form onSubmit={save} className="grid gap-4">
+                <div className="grid gap-2">
+                    <Label htmlFor="acc-email">Email</Label>
+                    <Input id="acc-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+                    <p className="text-sm text-muted-foreground m-0">
+                        Payments (like Ko-fi) find your account by this email.
+                        {d?.email ? (d.emailChecked ? ' It\'s checked.' : d.emailReady ? ' It isn\'t checked yet: open the link we sent.' : '') : ''}
+                    </p>
+                    {d?.email && !d.emailChecked && d.emailReady && <div><Button type="button" variant="outline" size="sm" onClick={resend}>Send the link again</Button></div>}
+                </div>
+                <Button className="w-full" type="submit" disabled={busy || !d || email === (d.email ?? '')}>{busy ? 'Saving...' : 'Save'}</Button>
+            </form>
+        </TabsContent>
+    );
+}
+
+/**
  * Account Dialog
  */
 export default function AccountDialog() {
@@ -310,6 +372,7 @@ export default function AccountDialog() {
         isAccountModalOpen, setAccountModalOpen,
         accountModalTab, setAccountModalTab
     } = useAccountModal();
+    const hosting = !!useApi<{ hosting: boolean }>(authData ? '/gmadmin/account' : null).data?.hosting;
 
     useEffect(() => {
         if (!authData) return;
@@ -345,12 +408,14 @@ export default function AccountDialog() {
                     value={accountModalTab}
                     onValueChange={setAccountModalTab}
                 >
-                    <TabsList className="grid w-full grid-cols-2 mb-4">
+                    <TabsList className={`grid w-full mb-4 ${hosting ? 'grid-cols-3' : 'grid-cols-2'}`}>
                         <TabsTrigger value="password">Password</TabsTrigger>
                         <TabsTrigger value="identifiers" disabled={authData.isTempPassword}>Identifiers</TabsTrigger>
+                        {hosting && <TabsTrigger value="email" disabled={authData.isTempPassword}>Email</TabsTrigger>}
                     </TabsList>
                     <ChangePasswordTab />
                     <ChangeIdentifiersTab />
+                    {hosting && <EmailTab />}
                 </Tabs>
             </DialogContent>
         </Dialog>

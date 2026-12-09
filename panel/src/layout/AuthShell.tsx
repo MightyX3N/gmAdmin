@@ -1,11 +1,9 @@
 import { Route, Switch } from "wouter";
 import Login from "../pages/auth/Login";
 import Signup from "../pages/auth/Signup";
+import DiscordCallback from '@/pages/auth/DiscordCallback';
 import CfxreCallback from "../pages/auth/CfxreCallback";
-import AddMasterPin from "../pages/auth/AddMasterPin";
-import AddMasterCallback from "../pages/auth/AddMasterCallback";
 import { Card } from "../components/ui/card";
-import { LogoFullSquareGreen } from "@/components/Logos";
 import { useThemedImage } from "@/hooks/theme";
 import { handleExternalLinkClick } from "@/lib/navigation";
 import { AuthError } from "@/pages/auth/errors";
@@ -22,57 +20,33 @@ function AuthContentWrapper({ children }: { children: React.ReactNode }) {
 export default function AuthShell() {
     const customLogoUrl = useThemedImage(window.txConsts.providerLogo);
     return (
-        <div className="min-h-screen flex items-center justify-center pattern-dots">
-            <div className="w-full min-w-[20rem] xs:max-w-[25rem] my-4 xs:mx-4">
-                {customLogoUrl ? (
-                    <img
-                        className='max-w-36 xs:max-w-56 max-h-16 xs:max-h-24 m-auto'
-                        src={customLogoUrl}
-                        alt={window.txConsts.providerName}
-                    />
-                ) : (
-                    <LogoFullSquareGreen className="w-36 xs:w-52 mx-auto" />
-                )}
-
-                <Card className="min-h-80 mt-4 xs:mt-8 mb-4 flex items-center justify-center bg-card/40 rounded-none xs:rounded-lg">
+        <div className="min-h-screen flex items-center justify-center p-6 box-border">
+            <div className="w-full max-w-[400px] flex flex-col gap-4">
+                <Card className="p-7 flex flex-col gap-4">
+                    {customLogoUrl ? (
+                        <img className="max-w-44 max-h-14" src={customLogoUrl} alt={window.txConsts.providerName} />
+                    ) : (
+                        <div className="flex items-center gap-2.5 font-bold text-xl">
+                            <span className="bg-blue-600 text-white rounded-[7px] px-[7px] py-[3px] text-base leading-tight">gm</span>Admin
+                        </div>
+                    )}
                     <Switch>
-                        <Route path="/login">
-                            <Login />
-                        </Route>
-                        <Route path="/signup">
-                            <Signup />
-                        </Route>
-                        <Route path="/login/callback">
-                            <AuthContentWrapper>
-                                <CfxreCallback />
-                            </AuthContentWrapper>
-                        </Route>
-                        <Route path="/addMaster/pin">
-                            <AuthContentWrapper>
-                                <AddMasterPin />
-                            </AuthContentWrapper>
-                        </Route>
-                        <Route path="/addMaster/callback">
-                            <AuthContentWrapper>
-                                <AddMasterCallback />
-                            </AuthContentWrapper>
-                        </Route>
+                        <Route path="/login"><Login /></Route>
+                        <Route path="/signup"><Signup /></Route>
+                        <Route path="/login/discord"><DiscordCallback /></Route>
+                        <Route path="/login/callback"><AuthContentWrapper><CfxreCallback /></AuthContentWrapper></Route>
+                        {/* the old first-start PIN pages: the owner account is made on /login now */}
+                        <Route path="/addMaster/:rest*"><Login /></Route>
                         <Route path="/:fullPath*">
                             <AuthContentWrapper>
-                                <AuthError
-                                    error={{
-                                        errorTitle: '404 | Not Found',
-                                        errorMessage: 'Something went wrong.',
-                                    }}
-                                />
+                                <AuthError error={{ errorTitle: '404 | Not Found', errorMessage: 'Something went wrong.' }} />
                             </AuthContentWrapper>
                         </Route>
                     </Switch>
                 </Card>
-
-                <div className="text-center text-muted-foreground text-sm font-light">
+                <div className="text-center text-muted-foreground text-xs">
                     gmAdmin <strong>v{window.txConsts.txaVersion}</strong>
-                    &nbsp;|&nbsp;
+                    &nbsp;·&nbsp;
                     <a href="https://github.com/MightyX3N/gmAdmin" target="_blank" rel="noopener noreferrer" className="hover:underline">GitHub</a>
                 </div>
             </div>

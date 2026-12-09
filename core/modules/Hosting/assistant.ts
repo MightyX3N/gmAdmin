@@ -1,0 +1,386 @@
+/**
+ * The assistant: an AI (picked by the host) that answers questions about gmAdmin and a server, and offers changes
+ * the person then makes with "Do it". This file: the host's settings, who may ask and what it costs, talking to the
+ * provider (Anthropic, or anything with the OpenAI chat API: OpenAI, OpenRouter, Ollama, others), and the numbers.
+ */
+import Anthropic from '@anthropic-ai/sdk';
+import OpenAI from 'openai';
+import { all, getSetting, one, run, setSetting } from './db';
+import { UserError, type UserRow } from './servers';
+import { balanceOf, creditSettings, getPlan, spend, subsOf, type PlanRow } from './billing';
+
+export const PROVIDERS = {
+    anthropic: { name: 'Anthropic (Claude)', url: '', needsKey: true },
+    openai: { name: 'OpenAI', url: 'https://api.openai.com/v1', needsKey: true },
+    openrouter: { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', needsKey: true },
+    ollama: { name: 'Ollama (on your own machine)', url: 'http://127.0.0.1:11434', needsKey: false },
+    custom: { name: 'Another OpenAI-compatible API', url: '', needsKey: false },
+} as const;
+export type Provider = keyof typeof PROVIDERS;
+
+export type AssistantSettings = {
+    provider: Provider;
+    /** Ollama's address, or another API's (ending in /v1 or not) */
+    url: string;
+    model: string;
+    who: 'off' | 'host' | 'everyone';
+    canChange: boolean;
+    canRead: boolean;
+    /** free questions a day per account; after that, credits per question */
+    free: number;
+    cost: number;
+    whenShort: 'stop' | 'allow';
+};
+const DEFAULTS: AssistantSettings = {
+    provider: 'anthropic', url: '', model: '', who: 'off', canChange: true, canRead: true, free: 5, cost: 2, whenShort: 'stop',
+};
+const KEY_SETTING = 'assistant_key';
+
+export const assistantSettings = (): AssistantSettings => {
+    try {
+        return { ...DEFAULTS, ...JSON.parse(getSetting('assistant_settings', '{}')) };
+    } catch {
+        return { ...DEFAULTS };
+    }
+};
+export const hasAssistantKey = () => !!getSetting(KEY_SETTING);
+
+const wholeNumber = (v: unknown, what: string, max = 100_000) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > max) throw new UserError(`${what} must be a whole number from 0 to ${max}.`);
+    return n;
+};
+
+/** Saves the host's settings. key: a new API key ('' takes it away, undefined keeps the one there is) */
+export const saveAssistantSettings = (input: any) => {
+    const cur = assistantSettings();
+    const provider = (input?.provider ?? cur.provider) as Provider;
+    if (!(provider in PROVIDERS)) throw new UserError('Pick an AI provider.');
+    const url = String(input?.url ?? cur.url).trim();
+    if (url && !/^https?:\/\/[^\s]+$/.test(url)) throw new UserError('The address must start with http:// or https://');
+    if (provider === 'custom' && !url) throw new UserError('Give the address of the API.');
+    const next: AssistantSettings = {
+        provider,
+        url,
+        model: String(input?.model ?? cur.model).trim().slice(0, 200),
+        who: ['off', 'host', 'everyone'].includes(input?.who) ? input.who : cur.who,
+        canChange: input?.canChange === undefined ? cur.canChange : !!input.canChange,
+        canRead: input?.canRead === undefined ? cur.canRead : !!input.canRead,
+        free: input?.free === undefined ? cur.free : wholeNumber(input.free, 'Free questions a day'),
+        cost: input?.cost === undefined ? cur.cost : wholeNumber(input.cost, 'Credits per question'),
+        whenShort: input?.whenShort === 'allow' ? 'allow' : input?.whenShort === 'stop' ? 'stop' : cur.whenShort,
+    };
+    if (next.who !== 'off' && !next.model) throw new UserError('Pick a model.');
+    if (typeof input?.key === 'string') setSetting(KEY_SETTING, input.key.trim());
+    setSetting('assistant_settings', JSON.stringify(next));
+    return next;
+};
+
+//MARK: Plans
+/** What a plan gives of the assistant. free: null is unlimited. Plans without a setting use the host's numbers */
+export type PlanAssistant = { included: boolean, free: number | null, cost: number };
+export const planAssistant = (plan: Pick<PlanRow, 'assistant'> & { assistant?: string | null }): PlanAssistant => {
+    const s = assistantSettings();
+    try {
+        const p = plan.assistant ? JSON.parse(plan.assistant) : null;
+        if (p) return { included: !!p.included, free: p.free === null ? null : Number(p.free) || 0, cost: Number(p.cost) || 0 };
+    } catch { }
+    return { included: true, free: s.free, cost: s.cost };
+};
+export const setPlanAssistant = (planId: number, input: any) => {
+    if (!getPlan(planId)) throw new UserError('That plan doesn\'t exist.');
+    const value: PlanAssistant = {
+        included: !!input?.included,
+        free: input?.free === null || input?.free === 'unlimited' ? null : wholeNumber(input?.free ?? 0, 'Free questions'),
+        cost: wholeNumber(input?.cost ?? 0, 'Credits after'),
+    };
+    run('UPDATE plans SET assistant = ? WHERE id = ?', JSON.stringify(value), planId);
+    return value;
+};
+
+//MARK: Who may ask
+const dayStart = () => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+};
+
+/**
+ * What a person gets: whether they may ask at all, and their free questions and price.
+ * The host doesn't count questions (they pay the provider themselves).
+ */
+export const allowanceOf = (user: UserRow | undefined, isHost: boolean) => {
+    const s = assistantSettings();
+    const off = (why: string) => ({ allowed: false as const, why });
+    if (s.who === 'off' || !s.model) return off('The assistant is off.');
+    if (isHost) return { allowed: true as const, free: null, cost: 0, used: 0, left: null, whenShort: s.whenShort, host: true };
+    if (s.who === 'host' || !user) return off('Only the host can use the assistant here.');
+    //their plans: the best one that includes it decides
+    const plans = subsOf(user.id).map((sub) => getPlan(sub.plan_id)).filter((p): p is PlanRow => !!p).map(planAssistant);
+    let free: number | null = s.free;
+    let cost = s.cost;
+    if (plans.length) {
+        const inc = plans.filter((p) => p.included);
+        if (!inc.length) return off('Your plan doesn\'t include the assistant.');
+        free = inc.some((p) => p.free === null) ? null : Math.max(...inc.map((p) => p.free as number));
+        cost = Math.min(...inc.map((p) => p.cost));
+    }
+    const used = one<{ n: number }>('SELECT COUNT(*) AS n FROM assistant_use WHERE user_id = ? AND created_at >= ?', user.id, dayStart())?.n ?? 0;
+    return { allowed: true as const, free, cost, used, left: free === null ? null : Math.max(0, free - used), whenShort: s.whenShort, host: false };
+};
+
+/**
+ * Before a question: may they ask, and what it will cost (0: free). Taken with takeCharge once it was answered.
+ */
+export const priceOfQuestion = (user: UserRow, isHost: boolean) => {
+    const a = allowanceOf(user, isHost);
+    if (!a.allowed) throw new UserError(a.why);
+    if (a.host || a.left === null || a.left > 0 || a.cost === 0) return 0;
+    if (balanceOf(user.id).total >= a.cost) return a.cost;
+    if (a.whenShort === 'allow') return 0;
+    throw new UserError(`No free questions left today, and a question costs ${a.cost} ${creditSettings().name}. It is free again tomorrow.`);
+};
+/** Takes the credits of an answered question (what they have now, if it changed meanwhile) */
+export const takeCharge = (userId: number, amount: number) => {
+    if (amount <= 0) return 0;
+    const n = Math.min(amount, balanceOf(userId).total);
+    if (n > 0) spend(userId, n, 'A question to the assistant');
+    return n;
+};
+
+export const recordUse = (u: { userId: number, serverId?: string | null, credits: number, tokensIn: number, tokensOut: number, usd: number | null }) => {
+    const r = run('INSERT INTO assistant_use (user_id, server_id, credits, tokens_in, tokens_out, usd, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        u.userId, u.serverId ?? null, u.credits, u.tokensIn, u.tokensOut, u.usd, Date.now());
+    return Number(r.lastInsertRowid);
+};
+export const addChanges = (useId: number, n: number) => run('UPDATE assistant_use SET changes = changes + ? WHERE id = ?', n, useId);
+
+/** The host's numbers for this month */
+export const monthStats = () => {
+    const d = new Date();
+    const start = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+    const r = one<{ q: number, c: number, usd: number | null, unknown: number }>(`SELECT COUNT(*) AS q, COALESCE(SUM(changes), 0) AS c,
+        SUM(usd) AS usd, SUM(CASE WHEN usd IS NULL THEN 1 ELSE 0 END) AS unknown FROM assistant_use WHERE created_at >= ?`, start);
+    return { questions: r?.q ?? 0, changes: r?.c ?? 0, usd: r?.usd ?? 0, unpriced: r?.unknown ?? 0 };
+};
+
+//MARK: Prices
+/**
+ * What the provider charges, from OpenRouter's public model list (it lists the prices of Anthropic's, OpenAI's
+ * and most other models), kept for a day. Ollama costs nothing.
+ */
+let priceCache: { day: string, prices: Map<string, { in: number, out: number }> } | null = null;
+const normalizeModel = (m: string) => m.toLowerCase().replace(/^.*\//, '').replace(/[._:]/g, '-').replace(/-\d{8}$/, '').replace(/-latest$/, '');
+const priceList = async () => {
+    const day = new Date().toISOString().slice(0, 10);
+    if (priceCache?.day === day) return priceCache.prices;
+    const prices = new Map<string, { in: number, out: number }>();
+    try {
+        const resp = await fetch('https://openrouter.ai/api/v1/models', { signal: AbortSignal.timeout(15_000) });
+        const data = await resp.json() as { data: { id: string, pricing?: { prompt?: string, completion?: string } }[] };
+        for (const m of data.data ?? []) {
+            const pin = Number(m.pricing?.prompt);
+            const pout = Number(m.pricing?.completion);
+            if (!Number.isFinite(pin) || !Number.isFinite(pout) || pin < 0) continue;
+            prices.set(m.id.toLowerCase(), { in: pin, out: pout });
+            const short = normalizeModel(m.id);
+            if (!prices.has(short)) prices.set(short, { in: pin, out: pout });
+        }
+    } catch (error) {
+        console.warn(`Assistant: no price list (${(error as Error).message})`);
+    }
+    priceCache = { day, prices };
+    return prices;
+};
+const priceOf = async (provider: Provider, model: string, tokensIn: number, tokensOut: number, reported?: number | null) => {
+    if (typeof reported === 'number' && Number.isFinite(reported)) return reported;
+    if (provider === 'ollama') return 0;
+    const list = await priceList();
+    const p = list.get(model.toLowerCase()) ?? list.get(normalizeModel(model));
+    return p ? tokensIn * p.in + tokensOut * p.out : null;
+};
+
+//MARK: Talking to the AI
+export type ChatMessage = { role: 'user' | 'assistant', text: string };
+export type ToolDef = { name: string, description: string, input: Record<string, unknown> };
+export type ToolCall = { name: string, input: any };
+
+const apiUrl = (s: AssistantSettings) => {
+    if (s.provider === 'anthropic') return s.url || undefined;
+    const base = (s.url || PROVIDERS[s.provider].url).replace(/\/+$/, '');
+    //Ollama and most others serve the OpenAI API under /v1
+    return /\/v\d+$/.test(base) || s.provider === 'openrouter' ? base : `${base}/v1`;
+};
+const keyOf = () => getSetting(KEY_SETTING);
+
+const anthropicClient = (s: AssistantSettings, key: string) => new Anthropic({ apiKey: key || 'none', baseURL: apiUrl(s), timeout: 120_000, maxRetries: 1 });
+const openaiClient = (s: AssistantSettings, key: string) => new OpenAI({ apiKey: key || 'none', baseURL: apiUrl(s), timeout: 180_000, maxRetries: 1 });
+
+/** The models the provider has (for the host to pick from) */
+export const listModels = async (override?: Partial<AssistantSettings> & { key?: string }) => {
+    const s = { ...assistantSettings(), ...override };
+    const key = override?.key || keyOf();
+    if (PROVIDERS[s.provider].needsKey && !key) throw new UserError('Give the API key first.');
+    if (s.provider === 'anthropic') {
+        const c = new Anthropic({ apiKey: key, baseURL: apiUrl(s), timeout: 20_000, maxRetries: 0 });
+        const out: string[] = [];
+        for await (const m of c.models.list({ limit: 100 })) out.push(m.id);
+        return out;
+    }
+    if (s.provider === 'ollama') {
+        const base = (s.url || PROVIDERS.ollama.url).replace(/\/+$/, '').replace(/\/v1$/, '');
+        const resp = await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+        if (!resp?.ok) throw new UserError(`Ollama isn't answering at ${base}.`);
+        const data = await resp.json() as { models?: { name: string }[] };
+        return (data.models ?? []).map((m) => m.name).sort();
+    }
+    const c = new OpenAI({ apiKey: key || 'none', baseURL: apiUrl(s), timeout: 20_000, maxRetries: 0 });
+    const out: string[] = [];
+    for await (const m of c.models.list()) out.push(m.id);
+    return out.sort();
+};
+
+/**
+ * One turn of the conversation. The AI may call tools (the changes it offers); onTool answers each call,
+ * and the AI then writes its answer. Returns the answer and how much it used.
+ */
+export const converse = async (opts: {
+    system: string[],
+    messages: ChatMessage[],
+    tools: ToolDef[],
+    onTool: (call: ToolCall) => Promise<string> | string,
+    override?: Partial<AssistantSettings> & { key?: string },
+    maxTokens?: number,
+}) => {
+    const s = { ...assistantSettings(), ...opts.override };
+    const key = opts.override?.key ?? keyOf();
+    if (PROVIDERS[s.provider].needsKey && !key) throw new UserError('The host hasn\'t given the assistant an API key yet.');
+    let tokensIn = 0;
+    let tokensOut = 0;
+    let reported: number | null = null;
+    let text = '';
+    if (s.provider === 'anthropic') {
+        const client = anthropicClient(s, key);
+        //the documentation is the same every time: cached by Anthropic, so it costs less after the first question
+        const system = opts.system.map((t, i) => ({ type: 'text' as const, text: t, ...(i === 0 ? { cache_control: { type: 'ephemeral' as const } } : {}) }));
+        const messages: Anthropic.MessageParam[] = opts.messages.map((m) => ({ role: m.role, content: m.text }));
+        const tools = opts.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.input as Anthropic.Tool.InputSchema }));
+        for (let round = 0; round < 4; round++) {
+            const resp = await client.messages.create({ model: s.model, max_tokens: opts.maxTokens ?? 1500, system, messages, ...(tools.length ? { tools } : {}) });
+            tokensIn += (resp.usage.input_tokens ?? 0) + (resp.usage.cache_creation_input_tokens ?? 0) + (resp.usage.cache_read_input_tokens ?? 0);
+            tokensOut += resp.usage.output_tokens ?? 0;
+            text += resp.content.filter((c): c is Anthropic.TextBlock => c.type === 'text').map((c) => c.text).join('\n');
+            const uses = resp.content.filter((c): c is Anthropic.ToolUseBlock => c.type === 'tool_use');
+            if (!uses.length || resp.stop_reason !== 'tool_use') break;
+            messages.push({ role: 'assistant', content: resp.content });
+            const results: Anthropic.ToolResultBlockParam[] = [];
+            for (const u of uses) {
+                let out: string;
+                try {
+                    out = await opts.onTool({ name: u.name, input: u.input });
+                } catch (error) {
+                    out = `Not possible: ${(error as Error).message}`;
+                }
+                results.push({ type: 'tool_result', tool_use_id: u.id, content: out });
+            }
+            messages.push({ role: 'user', content: results });
+            if (text) text += '\n\n';
+        }
+    } else if (s.provider === 'ollama') {
+        //Ollama's own API: it can be told how much text the question needs (its OpenAI API cuts long questions short)
+        const base = (s.url || PROVIDERS.ollama.url).replace(/\/+$/, '').replace(/\/v1$/, '');
+        const post = async (p: string, body: unknown) => {
+            const resp = await fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(600_000) });
+            const data = await resp.json().catch(() => ({})) as any;
+            if (!resp.ok || data.error) throw new Error(data.error ?? `Ollama answered ${resp.status}`);
+            return data;
+        };
+        const messages: any[] = [{ role: 'system', content: opts.system.join('\n\n') }, ...opts.messages.map((m) => ({ role: m.role, content: m.text }))];
+        //enough room for everything (about 3 characters a word piece), but not more than the model can take
+        const info = await post('/api/show', { model: s.model }).catch(() => null);
+        const maxCtx = Number(Object.entries(info?.model_info ?? {}).find(([k]) => k.endsWith('.context_length'))?.[1]) || 0;
+        const chars = messages.reduce((n, m) => n + String(m.content).length, 0) + JSON.stringify(opts.tools).length;
+        const want = Math.ceil((chars / 3 + (opts.maxTokens ?? 1500) + 512) / 1024) * 1024;
+        const numCtx = maxCtx ? Math.min(want, maxCtx) : want;
+        const tools = opts.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input } }));
+        for (let round = 0; round < 4; round++) {
+            const resp = await post('/api/chat', {
+                model: s.model, messages, stream: false, ...(tools.length ? { tools } : {}),
+                options: { num_ctx: numCtx, num_predict: opts.maxTokens ?? 1500 },
+            });
+            tokensIn += resp.prompt_eval_count ?? 0;
+            tokensOut += resp.eval_count ?? 0;
+            const msg = resp.message ?? {};
+            if (msg.content) text += (text ? '\n\n' : '') + msg.content;
+            const calls = msg.tool_calls ?? [];
+            if (!calls.length) break;
+            messages.push(msg);
+            for (const c of calls) {
+                let out: string;
+                try {
+                    const args = c.function?.arguments;
+                    out = await opts.onTool({ name: c.function?.name, input: typeof args === 'string' ? JSON.parse(args || '{}') : args ?? {} });
+                } catch (error) {
+                    out = `Not possible: ${(error as Error).message}`;
+                }
+                messages.push({ role: 'tool', content: out, tool_name: c.function?.name });
+            }
+        }
+    } else {
+        const client = openaiClient(s, key);
+        const messages: OpenAI.ChatCompletionMessageParam[] = [
+            { role: 'system', content: opts.system.join('\n\n') },
+            ...opts.messages.map((m) => ({ role: m.role, content: m.text })),
+        ];
+        const tools: OpenAI.ChatCompletionTool[] = opts.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input } }));
+        for (let round = 0; round < 4; round++) {
+            const resp = await client.chat.completions.create({
+                model: s.model, messages, max_tokens: opts.maxTokens ?? 1500, ...(tools.length ? { tools } : {}),
+                //OpenRouter says what it cost
+                ...(s.provider === 'openrouter' ? { usage: { include: true } } as any : {}),
+            });
+            tokensIn += resp.usage?.prompt_tokens ?? 0;
+            tokensOut += resp.usage?.completion_tokens ?? 0;
+            const cost = (resp.usage as any)?.cost;
+            if (typeof cost === 'number') reported = (reported ?? 0) + cost;
+            const msg = resp.choices[0]?.message;
+            if (!msg) break;
+            if (msg.content) text += (text ? '\n\n' : '') + msg.content;
+            const calls = (msg.tool_calls ?? []).filter((c) => c.type === 'function');
+            if (!calls.length) break;
+            messages.push(msg);
+            for (const c of calls) {
+                let out: string;
+                try {
+                    out = await opts.onTool({ name: (c as any).function.name, input: JSON.parse((c as any).function.arguments || '{}') });
+                } catch (error) {
+                    out = `Not possible: ${(error as Error).message}`;
+                }
+                messages.push({ role: 'tool', tool_call_id: c.id, content: out });
+            }
+        }
+    }
+    const usd = await priceOf(s.provider, s.model, tokensIn, tokensOut, reported);
+    return { text: text.trim(), tokensIn, tokensOut, usd };
+};
+
+/** The host's "Test it": a tiny question, timed */
+export const testAssistant = async (override: Partial<AssistantSettings> & { key?: string }) => {
+    const started = Date.now();
+    //a key typed in but not saved yet is tried as it is
+    const s = { ...assistantSettings(), ...override };
+    if (!s.model) throw new UserError('Pick a model.');
+    const out = await converse({
+        system: ['Answer with the single word: Works'],
+        messages: [{ role: 'user', text: 'Are you there?' }],
+        tools: [],
+        onTool: () => '',
+        override: { ...s, key: override.key || undefined },
+        maxTokens: 20,
+    });
+    return { ok: true, seconds: Math.round((Date.now() - started) / 100) / 10, answer: out.text.slice(0, 200) };
+};
+
+/** For the host's page: each plan and what it gives */
+export const plansForHost = () => all<PlanRow & { assistant: string | null }>('SELECT * FROM plans ORDER BY sort, id')
+    .map((p) => ({ id: p.id, name: p.name, set: !!p.assistant, ...planAssistant(p) }));

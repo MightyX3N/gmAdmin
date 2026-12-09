@@ -18,6 +18,8 @@ const SERVERLESS_PATHS = [
     /^\/gmadmin\/admins(\/hosting)?$/,
     /^\/gmadmin\/welcome$/,
     /^\/gmadmin\/recipes$/,
+    /^\/gmadmin\/(billing|plans|shares|assistant)(\/|$)/,
+    /^\/gmadmin\/(apps|store|folders|nas|sharing|import|app-backups|app-files)(\/|$)/,
     /^\/(legacy\/)?adminManager(\/|$)/,
     /^\/systemLog\//,
 ];
@@ -64,7 +66,7 @@ body {
  * For the hosting provider routes
  */
 export const hostAuthMw = async (ctx: InitializedCtx, next: Function) => {
-    const docs = 'https://aka.cfx.re/txadmin-env-config';
+    const docs = 'https://github.com/MightyX3N/gmAdmin/blob/main/docs/env-config.md';
 
     //Token disabled
     if (txHostConfig.hostApiToken === 'disabled') {

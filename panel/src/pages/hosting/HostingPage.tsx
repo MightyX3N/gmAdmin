@@ -36,7 +36,7 @@ export function NewKeyDialog({ keyText, onClose }: { keyText: string | null, onC
 /**
  * Hosting: letting other people have accounts here with their own servers, and the API
  */
-export default function HostingPage() {
+export default function HostingPage({ embedded }: { embedded?: boolean }) {
     const swr = useApi<Settings>('/hosting/settings');
     const keysSwr = useApi<ApiKey[]>('/hosting/api-keys');
     const [s, setS] = useState<Settings | null>(null);
@@ -57,8 +57,8 @@ export default function HostingPage() {
     };
 
     return (
-        <div className="w-full px-2 md:px-0 space-y-4 mb-10" data-testid="hosting-page">
-            <PageTitle title="Hosting" icon={<UsersIcon />} parentName="Servers" parentLink="/servers" />
+        <div className="w-full min-w-0 flex flex-col gap-4 mb-10" data-testid="hosting-page">
+            {!embedded && <PageTitle title="Hosting" />}
 
             <Card className="p-5 flex items-start gap-4">
                 <Switch
@@ -71,7 +71,7 @@ export default function HostingPage() {
                     <div className="font-medium">Let other people make their own servers here</div>
                     <p className="text-sm text-muted-foreground">
                         Accounts get a pool of RAM, storage, CPU and ports and make servers on your nodes within it. They only see their own
-                        servers (and the ones you give them access to on the Admins page). This also turns on the API.
+                        servers (and the ones shared with them). This also turns on the API.
                     </p>
                 </div>
             </Card>
@@ -82,12 +82,12 @@ export default function HostingPage() {
                         <Switch checked={s.allowSignup} onCheckedChange={(v) => setS({ ...s, allowSignup: v })} data-testid="signup-switch" aria-label="Sign up" />
                         <span className="grid gap-0.5">
                             <span className="font-medium">Anyone can sign up</span>
-                            <span className="text-sm text-muted-foreground">The login page gets "Create an account". Off: you add accounts on the Admins page (or a shop does, through the API).</span>
+                            <span className="text-sm text-muted-foreground">The login page gets "Create an account". Off: you add accounts under Accounts above (or a shop does, through the API).</span>
                         </span>
                     </label>
                     <div className="grid gap-2">
                         <div className="font-medium">Pool for new accounts</div>
-                        <p className="text-sm text-muted-foreground -mt-1">Empty means no limit. Change it per account on the Admins page.</p>
+                        <p className="text-sm text-muted-foreground -mt-1">Empty means no limit. Change it per account under Accounts above.</p>
                         <div className="grid gap-4 sm:grid-cols-4">
                             <Field label="RAM"><SizeInput value={lim.memory ?? null} onChange={(v) => setLim('memory', v)} allowEmpty placeholder="No limit" /></Field>
                             <Field label="Storage"><SizeInput value={lim.disk ?? null} onChange={(v) => setLim('disk', v)} allowEmpty placeholder="No limit" /></Field>

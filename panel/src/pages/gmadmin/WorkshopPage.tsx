@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { DownloadCloudIcon, ExternalLinkIcon, Loader2Icon, PlusIcon, RefreshCwIcon, Trash2Icon, UsersIcon } from "lucide-react";
-import { PageHeader } from "@/components/page-header";
+import { ExternalLinkIcon, Loader2Icon, PlusIcon, RefreshCwIcon, Trash2Icon, UsersIcon } from "lucide-react";
+import { PageHeading, Segmented } from "@/components/gm/bits";
+import { WorkshopBrowse } from "./WorkshopBrowse";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -102,6 +103,7 @@ export default function WorkshopPage() {
     const [clientDownload, setClientDownload] = useState(true);
     const [isAdding, setIsAdding] = useState(false);
     const [showLog, setShowLog] = useState(false);
+    const [tab, setTab] = useState<'mine' | 'browse'>('browse');
 
     const data = workshopSwr.data;
 
@@ -147,8 +149,15 @@ export default function WorkshopPage() {
     };
 
     return (
-        <div className="w-full flex flex-col gap-4 px-2 md:px-0">
-            <PageHeader title="Workshop" icon={<DownloadCloudIcon />} />
+        <div className="w-full flex flex-col gap-5">
+            <PageHeading title="Workshop & addons" sub="Steam Workshop items for this server." />
+            <Segmented label="Workshop" value={tab} onChange={setTab} options={[
+                { id: 'mine', label: `On this server · ${data?.items.length ?? 0}` },
+                { id: 'browse', label: 'Browse the Workshop' },
+            ]} />
+            {tab === 'browse' ? (
+                <WorkshopBrowse onServer={new Set(data?.items.map((i) => i.id) ?? [])} canManage={canManage} onAdded={() => workshopSwr.mutate()} />
+            ) : <>
 
             {/* Add items */}
             <Card>
@@ -273,6 +282,7 @@ export default function WorkshopPage() {
                     </>)}
                 </CardContent>
             </Card>
+            </>}
         </div>
     );
 }

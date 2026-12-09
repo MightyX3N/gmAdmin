@@ -1,4 +1,4 @@
-import { serverState } from '@lib/serverContext';
+import { serverContext, serverState } from '@lib/serverContext';
 import fs from 'node:fs';
 import os from 'node:os';
 import fsp from 'node:fs/promises';
@@ -8,6 +8,7 @@ import type { GameAdapter, SpawnContext, ConfigCheckResult, SpawnVariables, Heal
 import { readServerCfgVars } from './serverCfg';
 import { installCompanionAddon, isRemotePath, writeEventFile, writeEventFileRemote, writeRuntimeFile } from './companion';
 import { sfs } from '@modules/Hosting/serverFs';
+import { hostSteamApiKey } from '@modules/Hosting/db';
 
 
 //per server: the address its A2S query last answered on
@@ -40,17 +41,17 @@ export const sourceQuote = (arg: string) => {
 };
 
 export const settingsSchema: GameSettingDef[] = [
-    { key: 'port', label: 'Game port', type: 'number', default: 27015, min: 1, max: 65535, requiresRestart: true, description: 'UDP/TCP port the server listens on.' },
-    { key: 'ip', label: 'Bind IP', type: 'string', default: '0.0.0.0', requiresRestart: true, description: 'Leave 0.0.0.0 to listen on every interface (needed in Docker).' },
-    { key: 'map', label: 'Start map', type: 'string', default: 'gm_construct', requiresRestart: true },
-    { key: 'gamemode', label: 'Gamemode', type: 'string', default: 'sandbox', requiresRestart: true, description: 'Folder name in garrysmod/gamemodes, eg. sandbox or openrp.' },
-    { key: 'maxPlayers', label: 'Max players', type: 'number', default: 16, min: 1, max: 128, requiresRestart: true },
-    { key: 'tickrate', label: 'Tickrate', type: 'number', default: 66, min: 10, max: 128, requiresRestart: true },
-    { key: 'workshopCollection', label: 'Workshop collection ID', type: 'string', default: '', requiresRestart: true, placeholder: 'eg. 123456789', description: 'Used with +host_workshop_collection: the server downloads it and players get it automatically. Needs the Steam Web API key below.' },
+    { key: 'port', label: 'Game port', type: 'number', default: 27015, min: 1, max: 65535, requiresRestart: true, description: 'UDP/TCP port the server listens on.', fromNode: true },
+    { key: 'ip', label: 'Bind IP', type: 'string', default: '0.0.0.0', requiresRestart: true, description: 'Leave 0.0.0.0 to listen on every interface (needed in Docker).', fromNode: true },
+    { key: 'map', label: 'Start map', type: 'string', default: 'gm_construct', requiresRestart: true, fromNode: true },
+    { key: 'gamemode', label: 'Gamemode', type: 'string', default: 'sandbox', requiresRestart: true, description: 'Folder name in garrysmod/gamemodes, eg. sandbox or openrp.', fromNode: true },
+    { key: 'maxPlayers', label: 'Max players', type: 'number', default: 16, min: 1, max: 128, requiresRestart: true, fromNode: true },
+    { key: 'tickrate', label: 'Tickrate', type: 'number', default: 66, min: 10, max: 128, requiresRestart: true, fromNode: true },
+    { key: 'workshopCollection', label: 'Workshop collection ID', type: 'string', default: '', requiresRestart: true, placeholder: 'eg. 123456789', description: 'Used with +host_workshop_collection: the server downloads it and players get it automatically. Needs the Steam Web API key below.', fromNode: true },
     { key: 'steamApiKey', label: 'Steam Web API key', type: 'secret', default: '', requiresRestart: true, description: 'Passed as -authkey. Needed for Workshop collections. Get one at steamcommunity.com/dev/apikey.' },
-    { key: 'gslt', label: 'Game Server Login Token', type: 'secret', default: '', requiresRestart: true, description: 'Optional sv_setsteamaccount token (steamcommunity.com/dev/managegameservers, App ID 4000).' },
+    { key: 'gslt', label: 'Game Server Login Token', type: 'secret', default: '', requiresRestart: true, description: 'Optional sv_setsteamaccount token (steamcommunity.com/dev/managegameservers, App ID 4000).', fromNode: true },
     { key: 'bootTimeout', label: 'Boot timeout (seconds)', type: 'number', default: 600, min: 60, max: 3600, description: 'How long the server may take to start (first Workshop downloads can be slow) before gmAdmin restarts it.' },
-    { key: 'disableLuaRefresh', label: 'Disable Lua auto-refresh', type: 'boolean', default: true, requiresRestart: true, description: 'Adds -disableluarefresh, recommended for live servers.' },
+    { key: 'disableLuaRefresh', label: 'Disable Lua auto-refresh', type: 'boolean', default: true, requiresRestart: true, description: 'Adds -disableluarefresh, recommended for live servers.', fromNode: true },
 ];
 
 /**
@@ -89,7 +90,8 @@ const buildSrcdsArgs = (ctx: SpawnContext) => {
         '+sv_hibernate_think', '1',
     ];
     if (s.disableLuaRefresh) srcdsArgs.push('-disableluarefresh');
-    if (s.steamApiKey) srcdsArgs.push('-authkey', String(s.steamApiKey));
+    const apiKey = s.steamApiKey || hostSteamApiKey();
+    if (apiKey) srcdsArgs.push('-authkey', String(apiKey));
     if (s.workshopCollection) srcdsArgs.push('+host_workshop_collection', String(s.workshopCollection));
     if (s.gslt) srcdsArgs.push('+sv_setsteamaccount', String(s.gslt));
 
@@ -144,8 +146,11 @@ const gmodAdapter: GameAdapter = {
         const errors: string[] = [];
         const warnings: string[] = [];
 
-        const folderError = await this.validateServerFolder(ctx.dataPath);
-        if (folderError) errors.push(folderError);
+        //on a node, Wings installs the game and says when that failed: its files aren't checked here
+        if (serverContext.current()?.runner !== 'wings') {
+            const folderError = await this.validateServerFolder(ctx.dataPath);
+            if (folderError) errors.push(folderError);
+        }
 
         //The cfg is optional for srcds, but if it was set it must be readable
         let cfgVars: Record<string, string> = {};
@@ -161,7 +166,7 @@ const gmodAdapter: GameAdapter = {
         if (cfgVars.rcon_password) {
             warnings.push('server.cfg sets rcon_password. gmAdmin doesn\'t need RCON, consider removing it.');
         }
-        if (settings.workshopCollection && !settings.steamApiKey) {
+        if (settings.workshopCollection && !settings.steamApiKey && !hostSteamApiKey()) {
             warnings.push('A Workshop collection is set but there is no Steam Web API key, the server will not download it.');
         }
 
@@ -204,11 +209,41 @@ const gmodAdapter: GameAdapter = {
         } satisfies SpawnVariables;
     },
 
-    getContainerCommand(ctx) {
-        //Wings gives the container a terminal already
-        return buildSrcdsArgs(ctx).map(shellQuote).join(' ');
+    eggStartup: {
+        //the Garry's Mod egg reads these (SRCDS_MAP, GAMEMODE...) in its startup command
+        eggVariables(settings) {
+            const s = resolveSettings(settings);
+            return {
+                SRCDS_MAP: String(s.map || 'gm_construct'),
+                GAMEMODE: String(s.gamemode || 'sandbox'),
+                MAX_PLAYERS: String(s.maxPlayers),
+                TICKRATE: String(s.tickrate),
+                WORKSHOP_ID: String(s.workshopCollection || ''),
+                STEAM_ACC: String(s.gslt || ''),
+                LUA_REFRESH: s.disableLuaRefresh ? '0' : '1',
+            };
+        },
+        settingsFromEgg(env) {
+            const out: Record<string, any> = {};
+            const num = (v: string | undefined) => v !== undefined && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined;
+            if (env.SRCDS_MAP !== undefined) out.map = env.SRCDS_MAP.trim();
+            if (env.GAMEMODE !== undefined) out.gamemode = env.GAMEMODE.trim();
+            if (num(env.MAX_PLAYERS) !== undefined) out.maxPlayers = num(env.MAX_PLAYERS);
+            if (num(env.TICKRATE) !== undefined) out.tickrate = num(env.TICKRATE);
+            if (env.WORKSHOP_ID !== undefined) out.workshopCollection = env.WORKSHOP_ID.trim();
+            if (env.STEAM_ACC !== undefined) out.gslt = env.STEAM_ACC.trim();
+            if (env.LUA_REFRESH !== undefined) out.disableLuaRefresh = env.LUA_REFRESH.trim() !== '1';
+            return out;
+        },
+        //what the egg doesn't pass: gmAdmin's addon talks to gmAdmin over HTTP on a local address,
+        //the server keeps thinking while empty (timers, gmAdmin's heartbeat), the Workshop needs the API key
+        eggExtraArgs(ctx) {
+            const out = ['-allowlocalhttp', '+sv_hibernate_think', '1'];
+            const apiKey = ctx.settings.steamApiKey || hostSteamApiKey();
+            if (apiKey) out.push('-authkey', String(apiKey));
+            return out;
+        },
     },
-
 
     transformOutput(chunk) {
         //srcds prints its public address once it connects to Steam, used for join links
@@ -282,6 +317,14 @@ const gmodAdapter: GameAdapter = {
             maxPlayers: res.maxPlayers,
             map: res.map,
         };
+    },
+
+    dashboardInfo(settings, live) {
+        const s = resolveSettings(settings);
+        return [
+            { label: 'Map', value: String(live?.map || s.map || '') },
+            { label: 'Gamemode', value: String(s.gamemode || '') },
+        ];
     },
 
     getJoinLinks(endpoint, publicIp) {

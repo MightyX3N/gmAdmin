@@ -7,6 +7,7 @@ import { loadServerFull, wingsRequest, WingsError, type NodeRow, type ServerRow 
 import { emitEvent } from './webhooks';
 import { logActivity } from './activity';
 import { recipeFitsGame, type Recipe } from './recipes';
+import { checkFitsSub, checkPaidToStart, getPlan, getSub } from './billing';
 
 /**
  * Servers and the account pools.
@@ -110,6 +111,16 @@ const checkStoragePool = (user: UserRow, size: SizeInput, ports: number, exclude
  */
 export const checkCanStart = (server: ServerRow) => {
     const user = one<UserRow>('SELECT * FROM users WHERE id = ?', server.owner_id)!;
+    const sub = server.subscription_id ? getSub(server.subscription_id) : undefined;
+    if (sub) {
+        checkFitsSub(sub, server, { excludeServerId: server.id, running: true });
+        checkPaidToStart(server);
+        const node = one<NodeRow>('SELECT * FROM nodes WHERE id = ?', server.node_id)!;
+        if (nodeUsage(node.id, server.id).memory + server.memory > node.memory) {
+            throw new UserError(`The machine this server is on is full right now. Try again later, or ask the host.`);
+        }
+        return;
+    }
     const used = getPoolUsage(user.id, server.id);
     if (user.limit_memory !== null && used.memory + server.memory > user.limit_memory) {
         const free = Math.max(0, user.limit_memory - used.memory);
@@ -141,10 +152,20 @@ const parseEnv = (game: GameRow, input: Record<string, unknown> | undefined, pre
 };
 
 /**
- * Picks the node with the most free storage that has enough free ports
+ * Picks the node with the most free storage that has enough free ports.
+ * A node an account has whole only takes that account's servers, and that account's servers go there.
+ * groupId: only nodes in that group (a plan's group).
  */
-const pickNode = (disk: number, ports: number, wantNodeId?: number) => {
-    const nodes = all<NodeRow>(wantNodeId ? 'SELECT * FROM nodes WHERE id = ?' : 'SELECT * FROM nodes WHERE accepts_new = 1', ...(wantNodeId ? [wantNodeId] : []));
+export const pickNode = (disk: number, ports: number, wantNodeId?: number, opts: { ownerId?: number, groupId?: number | null, notWhole?: boolean } = {}) => {
+    let nodes = all<NodeRow>(wantNodeId ? 'SELECT * FROM nodes WHERE id = ?' : 'SELECT * FROM nodes WHERE accepts_new = 1', ...(wantNodeId ? [wantNodeId] : []));
+    if (!wantNodeId) {
+        //a server of a shared plan doesn't go on a node the account has whole for another plan
+        const own = opts.ownerId && !opts.notWhole ? nodes.filter((n) => n.whole_user_id === opts.ownerId) : [];
+        nodes = own.length ? own : nodes.filter((n) => !n.whole_user_id);
+        if (!own.length && opts.groupId) nodes = nodes.filter((n) => n.group_id === opts.groupId);
+    } else if (nodes[0]?.whole_user_id && opts.ownerId && nodes[0].whole_user_id !== opts.ownerId) {
+        throw new UserError(`${nodes[0].name} belongs to another account whole. Pick another node.`);
+    }
     const candidates = nodes.map((node) => {
         //nodes with automatic ports always have some
         const free = node.auto_ports ? Infinity
@@ -221,6 +242,8 @@ export type CreateInput = {
     startOnCompletion?: boolean;
     /** Made with a recipe: its settings are the starting point, its tasks run after the install */
     recipe?: Recipe;
+    /** Paid with this plan of the owner (its resources): see billing.ts */
+    subscriptionId?: number;
 };
 
 export const createServer = async (owner: UserRow, input: CreateInput, actor: { user?: UserRow, isAdmin: boolean, ip?: string }) => {
@@ -240,13 +263,26 @@ export const createServer = async (owner: UserRow, input: CreateInput, actor: { 
     const ports = Math.max(1, game.ports_needed);
     const totalPorts = ports;
 
+    //on a plan: its resources, its node group, or its whole node
+    const sub = input.subscriptionId ? getSub(input.subscriptionId) : undefined;
+    if (input.subscriptionId && (!sub || sub.user_id !== owner.id)) throw new UserError('That plan isn\'t this account\'s.');
+    const plan = sub ? getPlan(sub.plan_id)! : undefined;
+    if (sub) checkFitsSub(sub, size, { gameId: game.id });
+
     //A node with automatic ports: pick free ones first (checking this machine takes a moment, so not inside the transaction)
-    const chosen = pickNode(size.disk, totalPorts, actor.isAdmin ? input.nodeId : undefined);
+    //accounts can pick a node of their plan's group (one nobody has whole)
+    const wantedNode = input.nodeId ? getNode(input.nodeId) : undefined;
+    const nodeOk = !!wantedNode && (actor.isAdmin || (!!plan && wantedNode.group_id === plan.group_id && !!wantedNode.accepts_new && !wantedNode.whole_user_id));
+    if (input.nodeId && !nodeOk) throw new UserError('That node can\'t be picked for this plan.');
+    const chosen = sub && plan
+        ? pickNode(size.disk, totalPorts, plan.whole ? sub.node_id ?? -1 : (nodeOk ? input.nodeId : undefined), { ownerId: owner.id, groupId: plan.group_id, notWhole: true })
+        : pickNode(size.disk, totalPorts, actor.isAdmin ? input.nodeId : undefined, { ownerId: owner.id });
     const autoPorts = chosen.auto_ports ? await pickFreePorts(chosen, totalPorts, game) : null;
 
     //Reserve everything in one transaction so two requests can't take the same pool or ports
     const server = tx(() => {
-        checkStoragePool(owner, size, ports);
+        if (sub) checkFitsSub(getSub(sub.id)!, size, { gameId: game.id });
+        else checkStoragePool(owner, size, ports);
         if (input.externalId && one('SELECT id FROM servers WHERE external_id = ?', input.externalId)) {
             throw new UserError('A server with that external id already exists.');
         }
@@ -258,11 +294,11 @@ export const createServer = async (owner: UserRow, input: CreateInput, actor: { 
         if (size.memory > node.memory) throw new UserError('That is more RAM than any machine has.');
         const uuid = crypto.randomUUID();
         const res = run(`INSERT INTO servers (uuid, name, owner_id, node_id, game_id, memory, disk, cpu, image, startup,
-            environment, status, state, external_id, recipe, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'installing', 'offline', ?, ?, ?)`,
+            environment, status, state, external_id, recipe, subscription_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'installing', 'offline', ?, ?, ?, ?)`,
         uuid, name, owner.id, node.id, game.id, size.memory, size.disk, size.cpu, image, game.startup,
         JSON.stringify(env), input.externalId ?? null,
         input.recipe ? JSON.stringify({ id: input.recipe.id, name: input.recipe.name, tasks: input.recipe.tasks, workshop: input.recipe.workshop }) : null,
-        Date.now());
+        sub?.id ?? null, Date.now());
         const serverId = Number(res.lastInsertRowid);
         if (autoPorts) {
             for (const port of autoPorts) {
@@ -365,10 +401,12 @@ export const updateServer = async (server: ServerRow, input: {
     const env = parseEnv(game, input.environment, JSON.parse(server.environment || '{}'), actor.isAdmin);
     const images = Object.values(JSON.parse(game.docker_images) as Record<string, string>);
     const image = input.image && (images.includes(input.image) || actor.isAdmin) ? input.image : server.image;
+    const sub = server.subscription_id ? getSub(server.subscription_id) : undefined;
     tx(() => {
         const ports = one<any>('SELECT COUNT(*) AS n FROM allocations WHERE server_id = ?', server.id).n;
-        checkStoragePool(owner, size, ports, server.id);
-        if (RUNNING_STATES.includes(server.state)) {
+        if (sub) checkFitsSub(sub, size, { excludeServerId: server.id, running: RUNNING_STATES.includes(server.state) });
+        else checkStoragePool(owner, size, ports, server.id);
+        if (!sub && RUNNING_STATES.includes(server.state)) {
             const used = getPoolUsage(owner.id, server.id);
             if (owner.limit_memory !== null && used.memory + size.memory > owner.limit_memory) {
                 throw new UserError('Not enough RAM free for that while the server is running. Stop it or another server first.');

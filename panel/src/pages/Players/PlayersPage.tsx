@@ -148,7 +148,7 @@ export default function PlayersPage() {
     }, [calloutData]);
 
     return (<div
-        className='flex flex-col min-w-96 w-full h-contentvh'
+        className='flex flex-col min-w-0 w-full h-[calc(var(--content-vh)-7rem)] min-h-[480px]'
     >
         {/* <div
             //DEBUG component state

@@ -1,4 +1,15 @@
+import { createContext, useContext } from "react";
 import { useCsrfToken } from "@/hooks/auth";
+
+/**
+ * Whose files the file manager shows: the current server's (default), or an app's (its own API and page address)
+ */
+export type FilesTarget = { api: string, route: string, query: string, perms?: { view: boolean, write: boolean } };
+export const SERVER_FILES: FilesTarget = { api: '/gmadmin/files', route: '/server/files', query: '' };
+export const FilesTargetContext = createContext<FilesTarget>(SERVER_FILES);
+export const useFilesTarget = () => useContext(FilesTargetContext);
+/** "?a=1" with the target's own query (app=…) added */
+export const withQuery = (t: FilesTarget, qs: string) => [qs, t.query].filter(Boolean).join('&');
 
 export type FileEntry = {
     name: string;
@@ -25,9 +36,9 @@ export const baseName = (p: string) => p.split('/').pop() ?? p;
 export const ARCHIVE_EXTS = ['.zip', '.tar', '.tar.gz', '.tgz'];
 export const isArchive = (name: string) => ARCHIVE_EXTS.some((ext) => name.toLowerCase().endsWith(ext));
 
-export const downloadUrl = (paths: string[]) => {
+export const downloadUrl = (t: FilesTarget, paths: string[]) => {
     const qs = paths.map((p) => `path=${encodeURIComponent(p)}`).join('&');
-    return `/gmadmin/files/download?${qs}`;
+    return `${t.api}/download?${withQuery(t, qs)}`;
 };
 
 /**
@@ -38,6 +49,7 @@ const MAX_CHUNK = 8 * 1024 * 1024;
 const MIN_CHUNK = 256 * 1024;
 export const useUploader = () => {
     const csrfToken = useCsrfToken();
+    const target = useFilesTarget();
     return async (
         data: Blob,
         relPath: string,
@@ -57,7 +69,7 @@ export const useUploader = () => {
             if (opts.edit) qs.set('edit', '1');
             let resp: Response;
             try {
-                resp = await fetch(`/gmadmin/files/upload?${qs}`, {
+                resp = await fetch(`${target.api}/upload?${withQuery(target, qs.toString())}`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/octet-stream',

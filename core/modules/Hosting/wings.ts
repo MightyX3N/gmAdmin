@@ -24,6 +24,21 @@ export type NodeRow = {
     local?: number;
     config_remote?: string | null;
     auto_ports?: number;
+    group_id?: number | null;
+    /** RAM, storage and CPU follow what the machine has, minus what it keeps free for itself */
+    auto_size?: number;
+    /** the host turned off keeping anything free on this machine */
+    headroom_off?: number;
+    /** plans can hand out this node whole (when it is empty) */
+    whole_allowed?: number;
+    /** the account that has this node whole: only its servers go here */
+    whole_user_id?: number | null;
+    whole_since?: number | null;
+    /** JSON: what was measured on the machine (see nodeHealth.ts) */
+    measured?: string | null;
+    /** gmAdmin's agent on the machine (apps, NAS, playit): its address and token */
+    agent_url?: string | null;
+    agent_token?: string | null;
 };
 export type ServerRow = {
     id: number;
@@ -49,6 +64,8 @@ export type ServerRow = {
     startup_override: string | null;
     /** JSON: the recipe it was made with (name, tasks, workshop) */
     recipe: string | null;
+    /** the plan it is paid with (what the account pays for): its resources come from that plan */
+    subscription_id?: number | null;
     created_at: number;
 };
 

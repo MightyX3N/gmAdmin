@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { ErrorBoundary } from "react-error-boundary";
-import { Route as WouterRoute, Switch } from "wouter";
+import { Redirect, Route as WouterRoute, Switch } from "wouter";
 import { PageErrorFallback } from "@/components/ErrorFallback";
 import { useAtomValue, useSetAtom } from "jotai";
 import { contentRefreshKeyAtom, pageErrorStatusAtom, useSetPageTitle } from "@/hooks/pages";
@@ -12,13 +12,13 @@ import NotFound from "@/pages/NotFound";
 import TestingPage from "@/pages/TestingPage/TestingPage";
 import LiveConsolePage from "@/pages/LiveConsole/LiveConsolePage";
 import PlayersPage from "@/pages/Players/PlayersPage";
-import HistoryPage from "@/pages/History/HistoryPage";
 import BanTemplatesPage from "@/pages/BanTemplates/BanTemplatesPage";
 import SystemLogPage from "@/pages/SystemLogPage";
 import AddLegacyBanPage from "@/pages/AddLegacyBanPage";
-import DashboardPage from "@/pages/Dashboard/DashboardPage";
 import PlayerDropsPage from "@/pages/PlayerDropsPage/PlayerDropsPage";
 import SettingsPage from "@/pages/Settings/SettingsPage";
+import ServerSettingsPage from "@/pages/server/ServerSettingsPage";
+import ServerDashboardPage from "@/pages/server/ServerDashboardPage";
 import UnauthorizedPage from "@/pages/UnauthorizedPage";
 import DiagnosticsPage from "@/pages/Diagnostics/DiagnosticsPage";
 import AdvancedPage from "@/pages/AdvancedPage";
@@ -29,7 +29,6 @@ import PluginsPage from "@/pages/gmadmin/PluginsPage";
 import PluginFramePage from "@/pages/gmadmin/PluginFramePage";
 import ServersPage from "@/pages/gmadmin/ServersPage";
 import NewServerPage from "@/pages/hosting/NewServerPage";
-import NodeServerPage from "@/pages/hosting/NodeServerPage";
 import AdminsPage from "@/pages/gmadmin/AdminsPage";
 import WelcomePage from "@/pages/gmadmin/WelcomePage";
 import ContentPage from "@/pages/gmadmin/ContentPage";
@@ -38,6 +37,47 @@ import AccountPage from "@/pages/hosting/AccountPage";
 import NodesPage from "@/pages/hosting/NodesPage";
 import NodePage from "@/pages/hosting/NodePage";
 import GamesPage from "@/pages/hosting/GamesPage";
+import HostOverviewPage from "@/pages/host/HostOverviewPage";
+import HomePage from "@/pages/home/HomePage";
+import HostRecipesPage from "@/pages/host/HostRecipesPage";
+import HostPagesPage from "@/pages/host/HostPagesPage";
+import HostNodesPage from "@/pages/host/HostNodesPage";
+import HostNodeEditPage from "@/pages/host/HostNodeEditPage";
+import HostAddNodePage from "@/pages/host/HostAddNodePage";
+import DiscordCallback from "@/pages/auth/DiscordCallback";
+import HostExtensionsPage from "@/pages/host/HostExtensionsPage";
+import HostPageEditPage from "@/pages/host/HostPageEditPage";
+import HostGamePage from "@/pages/host/HostGamePage";
+import ServerAdminsPage from "@/pages/server/ServerAdminsPage";
+import { AllowlistRoute, BansRoute, PlayersRoute } from "@/pages/server/ListRoutes";
+import { SourcePickPage } from "@/pages/server/SourcePages";
+import HostAccountsPage from "@/pages/host/HostAccountsPage";
+import HostSettingsPage from "@/pages/host/HostSettingsPage";
+import HistoryPage from "@/pages/History/HistoryPage";
+import HostPlansPage from "@/pages/host/HostPlansPage";
+import HostCreditsPage from "@/pages/host/HostCreditsPage";
+import HostFreePage from "@/pages/host/HostFreePage";
+import BillingPage from "@/pages/billing/BillingPage";
+import SharedPage from "@/pages/billing/SharedPage";
+import AppDashboardPage from "@/pages/apps/AppDashboardPage";
+import AppLogsPage from "@/pages/apps/AppLogsPage";
+import AppFilesPage from "@/pages/apps/AppFilesPage";
+import AppAddressPage from "@/pages/apps/AppAddressPage";
+import AppBackupsPage from "@/pages/apps/AppBackupsPage";
+import AppAdminsPage from "@/pages/apps/AppAdminsPage";
+import AppSettingsPage from "@/pages/apps/AppSettingsPage";
+import NewAppSetupPage from "@/pages/apps/NewAppSetupPage";
+import HostAppsPage from "@/pages/apps/HostAppsPage";
+import HostStoragePage from "@/pages/apps/HostStoragePage";
+import HostSharePage from "@/pages/apps/HostSharePage";
+import HostAssistantPage from "@/pages/assistant/HostAssistantPage";
+import HostImportPage from "@/pages/apps/HostImportPage";
+
+const OLD_PATHS: [string, string][] = [
+    ['/servers', '/'], ['/players', '/server/players'], ['/history', '/server/history'], ['/allowlist', '/server/allowlist'],
+    ['/admins', '/server/admins'], ['/settings', '/server/settings'], ['/nodes', '/host/nodes'], ['/hosting', '/host/accounts'],
+    ['/games', '/host/library'], ['/plugins', '/host/extensions'],
+];
 
 
 type RouteType = {
@@ -50,9 +90,9 @@ type RouteType = {
 const allRoutes: RouteType[] = [
     //Global Routes
     {
-        path: '/servers',
-        title: 'Servers',
-        Page: <ServersPage />
+        path: '/',
+        title: 'Home',
+        Page: <HomePage />
     },
     {
         path: '/welcome',
@@ -66,16 +106,34 @@ const allRoutes: RouteType[] = [
         Page: <NewServerPage />
     },
     {
-        path: '/nodes',
+        path: '/servers/new/app/:sid',
+        title: 'Set up an app',
+        Page: <NewAppSetupPage />
+    },
+    //an app's pages
+    { path: '/app/:id', title: 'App', Page: <AppDashboardPage /> },
+    { path: '/app/:id/logs', title: 'Logs', Page: <AppLogsPage /> },
+    { path: '/app/:id/files', title: 'Files', Page: <AppFilesPage /> },
+    { path: '/app/:id/address', title: 'Address', Page: <AppAddressPage /> },
+    { path: '/app/:id/backups', title: 'Backups & updates', Page: <AppBackupsPage /> },
+    { path: '/app/:id/admins', title: 'Admins', Page: <AppAdminsPage /> },
+    { path: '/app/:id/settings', title: 'Settings', Page: <AppSettingsPage /> },
+    { path: '/host/apps', title: 'App library', permission: 'all_permissions', Page: <HostAppsPage /> },
+    { path: '/host/import', title: 'Import from ZeroOS', permission: 'all_permissions', Page: <HostImportPage /> },
+    { path: '/host/storage', title: 'NAS & storage', permission: 'all_permissions', Page: <HostStoragePage /> },
+    { path: '/host/sharing', title: 'Sharing online', permission: 'all_permissions', Page: <HostSharePage /> },
+    { path: '/host/assistant', title: 'Assistant', permission: 'all_permissions', Page: <HostAssistantPage /> },
+    {
+        path: '/host/nodes',
         title: 'Nodes',
         permission: 'all_permissions',
-        Page: <NodesPage />
+        Page: <HostNodesPage />
     },
     {
-        path: '/hosting',
+        path: '/host/accounts',
         title: 'Hosting',
         permission: 'all_permissions',
-        Page: <HostingPage />
+        Page: <HostAccountsPage />
     },
     {
         path: '/account',
@@ -83,18 +141,46 @@ const allRoutes: RouteType[] = [
         Page: <AccountPage />
     },
     {
-        path: '/games',
+        path: '/account/billing',
+        title: 'Credits & billing',
+        Page: <BillingPage />
+    },
+    {
+        path: '/account/shared',
+        title: 'Shared with others',
+        Page: <SharedPage />
+    },
+    {
+        path: '/host/plans',
+        title: 'Plans',
+        permission: 'all_permissions',
+        Page: <HostPlansPage />
+    },
+    {
+        path: '/host/credits',
+        title: 'Credits & payments',
+        permission: 'all_permissions',
+        Page: <HostCreditsPage />
+    },
+    {
+        path: '/host/free',
+        title: 'Free servers',
+        permission: 'all_permissions',
+        Page: <HostFreePage />
+    },
+    {
+        path: '/host/library',
         title: 'Game library',
         permission: 'all_permissions',
         Page: <GamesPage />
     },
     {
-        path: '/players',
+        path: '/server/players',
         title: 'Players',
-        Page: <PlayersPage />
+        Page: <PlayersRoute />
     },
     {
-        path: '/history',
+        path: '/server/history',
         title: 'History',
         Page: <HistoryPage />
     },
@@ -104,18 +190,23 @@ const allRoutes: RouteType[] = [
         Page: <PlayerDropsPage />
     },
     {
-        path: '/allowlist',
+        path: '/server/allowlist',
         title: 'Allowlist',
-        Page: <Iframe legacyUrl="allowlist" />
+        Page: <AllowlistRoute />
     },
     {
-        path: '/admins',
+        path: '/server/admins',
         title: 'Admins',
-        Page: <AdminsPage />
+        Page: <ServerAdminsPage />
     },
     {
-        path: '/settings',
+        path: '/server/settings',
         title: 'Settings',
+        Page: <ServerSettingsPage />
+    },
+    {
+        path: '/server/settings/advanced',
+        title: 'More settings',
         permission: 'settings.view',
         Page: <SettingsPage />
     },
@@ -145,9 +236,43 @@ const allRoutes: RouteType[] = [
 
     //Server Routes
     {
-        path: '/',
+        path: '/server',
         title: 'Dashboard',
-        Page: <DashboardPage />
+        Page: <ServerDashboardPage />
+    },
+    {
+        path: '/server/bans',
+        title: 'Bans',
+        Page: <BansRoute />
+    },
+    {
+        path: '/server/players/source',
+        title: 'Where players come from',
+        Page: <SourcePickPage />
+    },
+    {
+        path: '/host',
+        title: 'Host area',
+        permission: 'all_permissions',
+        Page: <HostOverviewPage />
+    },
+    {
+        path: '/host/pages',
+        title: 'Website pages',
+        permission: 'all_permissions',
+        Page: <HostPagesPage />
+    },
+    {
+        path: '/host/recipes',
+        title: 'Recipes',
+        permission: 'all_permissions',
+        Page: <HostRecipesPage />
+    },
+    {
+        path: '/host/settings',
+        title: 'Host settings',
+        permission: 'all_permissions',
+        Page: <HostSettingsPage />
     },
     {
         path: '/server/console',
@@ -167,8 +292,8 @@ const allRoutes: RouteType[] = [
     },
     {
         path: '/server/node',
-        title: 'Node settings',
-        Page: <NodeServerPage />
+        title: 'Settings',
+        Page: <ServerSettingsPage />
     },
     {
         path: '/server/files',
@@ -186,9 +311,9 @@ const allRoutes: RouteType[] = [
         Page: <WorkshopPage />
     },
     {
-        path: '/plugins',
+        path: '/host/extensions',
         title: 'Plugins',
-        Page: <PluginsPage />
+        Page: <HostExtensionsPage />
     },
     {
         path: '/server/server-log',
@@ -249,7 +374,17 @@ export function MainRouterInner() {
 
             {/* Other Routes - they need to set the title manuually */}
             <WouterRoute path="/plugin/:pluginId/:pageId"><PluginFramePage /></WouterRoute>
-            <WouterRoute path="/nodes/:id">{(params) => <NodePage id={Number(params.id)} />}</WouterRoute>
+            <WouterRoute path="/login/discord"><DiscordCallback /></WouterRoute>
+            <WouterRoute path="/host/pages/new"><HostPageEditPage id={null} /></WouterRoute>
+            <WouterRoute path="/host/pages/:id">{(params) => <HostPageEditPage key={params.id} id={Number(params.id)} />}</WouterRoute>
+            <WouterRoute path="/host/library/:id">{(params) => <HostGamePage id={Number(params.id)} />}</WouterRoute>
+            <WouterRoute path="/host/nodes/add"><HostAddNodePage /></WouterRoute>
+            <WouterRoute path="/host/nodes/:id">{(params) => <HostNodeEditPage key={params.id} id={Number(params.id)} />}</WouterRoute>
+            {/* where pages used to be */}
+            {OLD_PATHS.map(([from, to]) => (
+                <WouterRoute key={from} path={from}><Redirect to={to} replace /></WouterRoute>
+            ))}
+            <WouterRoute path="/nodes/:id">{(params) => <Redirect to={`/host/nodes/${params.id}`} replace />}</WouterRoute>
             {import.meta.env.DEV && (
                 <WouterRoute path="/test"><TestingPage /></WouterRoute>
             )}

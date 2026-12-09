@@ -13,7 +13,17 @@ import { WEBHOOK_EVENTS, deliver } from '../webhooks';
 import { buildNodeConfig, nodeBaseUrl, wingsRequest, type NodeRow } from '../wings';
 import { gamePublic, handle } from './client';
 import { hostingConfig } from '../config';
+import { gameSources, presetSources } from '../playerSources';
+import { blocksToBbcode, blocksToHtml, cleanPagePath, listPages, renderSitePage, seedPages, siteLanding, type Block, type PageRow } from '../sitePages';
+import { forgetRecipe, listRecipeIndex, loadRecipe, parseRecipe, recipeLibraryEntry, recipesOff, recipeText, type Recipe } from '../recipes';
+import got from '@lib/got';
+import { steamLoginEnabled } from '@routes/authentication/loginMethods';
+import { txHostConfig } from '@core/globalData';
 import { checkPlayerAddress, createLocalNode, localNodeState, nodeMachine } from '../localNode';
+import { capacityOf, defaultGroupId, headroomOf, measuredOf, measureNodeNow } from '../nodeHealth';
+import { cleanJoins, joinCommand, newJoinCode, type JoinRow } from './join';
+import { addBillingRoutes } from './billingAdmin';
+import { saveSmtp, sendTestMail, smtpSettings } from '../email';
 
 /**
  * Host admin API. The same routes are served twice:
@@ -48,6 +58,28 @@ const nodePublic = (n: NodeRow) => {
         configRemote: n.config_remote ?? null,
         usage: { memoryRunning: usage.memory, disk: usage.disk, servers: usage.servers },
         ports: { total: ports.total ?? 0, free: ports.free ?? 0 },
+        groupId: n.group_id ?? null,
+        groupName: n.group_id ? one<{ name: string }>('SELECT name FROM node_groups WHERE id = ?', n.group_id)?.name ?? null : null,
+        autoSize: !!n.auto_size,
+        headroomOff: !!n.headroom_off,
+        wholeAllowed: !!n.whole_allowed,
+        wholeUser: n.whole_user_id ? { id: n.whole_user_id, username: one<{ username: string }>('SELECT username FROM users WHERE id = ?', n.whole_user_id)?.username ?? '?', since: n.whole_since ?? null } : null,
+        measured: measuredOf(n),
+        headroom: headroomOf(n),
+        cpu: n.cpu,
+        //ports servers use here, next to each other as ranges, with the server's name
+        portsInUse: (() => {
+            const rows = all<{ port: number, name: string }>(`SELECT a.port, s.name FROM allocations a JOIN servers s ON s.id = a.server_id
+                WHERE a.node_id = ? ORDER BY s.name, a.port`, n.id);
+            const out: { ports: string, server: string }[] = [];
+            for (const r of rows) {
+                const last = out.at(-1);
+                const end = last && last.server === r.name ? Number(last.ports.split('–').at(-1)) : NaN;
+                if (last && end + 1 === r.port) last.ports = `${last.ports.split('–')[0]}–${r.port}`;
+                else out.push({ ports: String(r.port), server: r.name });
+            }
+            return out.sort((a, b) => parseInt(a.ports) - parseInt(b.ports));
+        })(),
     };
 };
 
@@ -107,8 +139,56 @@ const webhookPublic = (w: any) => ({
 });
 
 export const addRoutes = (r: Router) => {
+    addBillingRoutes(r);
     //MARK: Users
     r.get('/users', handle(() => listUsers().map(userPublic)));
+
+    /**
+     * Everything for the host's overview: each node's live usage (from its Wings) and each server's,
+     * with its owner, node and ports
+     */
+    r.get('/overview', handle(async () => {
+        const nodes = all<NodeRow>('SELECT * FROM nodes ORDER BY local DESC, name COLLATE NOCASE');
+        const nodeOut = await Promise.all(nodes.map(async (n) => {
+            const pub = nodePublic(n);
+            try {
+                const u = await wingsRequest<any>(n, 'GET', '/api/system/utilization', undefined, 5000);
+                return {
+                    ...pub, online: true,
+                    live: {
+                        cpuPercent: Number(u?.cpu_percent) || 0,
+                        memoryUsed: Math.round((u?.memory_used ?? 0) / 1024 ** 2), memoryTotal: Math.round((u?.memory_total ?? 0) / 1024 ** 2),
+                        diskUsed: Math.round((u?.disk_used ?? 0) / 1024 ** 2), diskTotal: Math.round((u?.disk_total ?? 0) / 1024 ** 2),
+                    },
+                };
+            } catch (error) {
+                return { ...pub, online: false, live: null, error: (error as Error).message };
+            }
+        }));
+        const servers = all<any>('SELECT id, uuid, node_id, owner_id, memory, disk, cpu FROM servers ORDER BY name COLLATE NOCASE');
+        const byNode = new Map(nodes.map((n) => [n.id, n]));
+        const serverOut = await Promise.all(servers.map(async (srv) => {
+            const node = byNode.get(srv.node_id);
+            const ports = all<{ port: number }>('SELECT port FROM allocations WHERE server_id = ? ORDER BY port', srv.id).map((a) => a.port);
+            let live: any = null;
+            if (node) {
+                try {
+                    const d = await wingsRequest<any>(node, 'GET', `/api/servers/${srv.uuid}`, undefined, 5000);
+                    const u = d?.utilization ?? {};
+                    live = { cpu: Number(u.cpu_absolute) || 0, memoryUsed: Math.round((u.memory_bytes ?? 0) / 1024 ** 2), diskUsed: Math.round((u.disk_bytes ?? 0) / 1024 ** 2) };
+                } catch { }
+            }
+            return {
+                ...serverPublic(srv.id),
+                ports, live,
+            };
+        }));
+        return {
+            nodes: nodeOut,
+            servers: serverOut,
+            accounts: one<{ c: number }>('SELECT COUNT(*) AS c FROM users')?.c ?? 0,
+        };
+    }));
     r.get('/users/external/:externalId', handle((ctx) => {
         const u = one<any>('SELECT * FROM users WHERE external_id = ?', ctx.params.externalId);
         if (!u) throw new UserError('User not found.');
@@ -181,11 +261,84 @@ export const addRoutes = (r: Router) => {
     }));
     r.patch('/nodes/:id', handle((ctx) => {
         const existing = getNodeOr404(ctx);
-        const n = nodeInput(body(ctx), existing);
+        const b = body(ctx);
+        const n = nodeInput(b, existing);
         run(`UPDATE nodes SET name = ?, fqdn = ?, scheme = ?, daemon_port = ?, sftp_port = ?, public_ip = ?, memory = ?,
             disk = ?, accepts_new = ? WHERE id = ?`, n.name, n.fqdn, n.scheme, n.daemonPort, n.sftpPort, n.publicIp,
         n.memory, n.disk, n.acceptsNew ? 1 : 0, existing.id);
+        if (b.groupId !== undefined) {
+            if (!one('SELECT id FROM node_groups WHERE id = ?', Number(b.groupId))) throw new UserError('No such group.');
+            run('UPDATE nodes SET group_id = ? WHERE id = ?', Number(b.groupId), existing.id);
+        }
+        if (b.headroomOff !== undefined) run('UPDATE nodes SET headroom_off = ? WHERE id = ?', b.headroomOff ? 1 : 0, existing.id);
+        if (b.wholeAllowed !== undefined) run('UPDATE nodes SET whole_allowed = ? WHERE id = ?', b.wholeAllowed ? 1 : 0, existing.id);
+        if (b.autoSize !== undefined) run('UPDATE nodes SET auto_size = ? WHERE id = ?', b.autoSize ? 1 : 0, existing.id);
+        //its size follows the new choices right away
+        const fresh = getNodeOr404(ctx);
+        if (fresh.auto_size && measuredOf(fresh)) {
+            const cap = capacityOf(fresh);
+            run('UPDATE nodes SET memory = ?, disk = ?, cpu = ? WHERE id = ?', cap.memory, cap.disk, cap.cpu, fresh.id);
+        }
         return nodePublic(getNodeOr404(ctx));
+    }));
+    r.post('/nodes/:id/measure', handle(async (ctx) => {
+        await measureNodeNow(getNodeOr404(ctx).id);
+        return nodePublic(getNodeOr404(ctx));
+    }));
+
+    //MARK: Node groups
+    r.get('/node-groups', handle(() => all<{ id: number, name: string }>('SELECT id, name FROM node_groups ORDER BY id').map((g) => ({
+        ...g,
+        nodes: all<{ id: number, name: string }>('SELECT id, name FROM nodes WHERE group_id = ? ORDER BY name COLLATE NOCASE', g.id),
+        //the plans that run on this group's machines
+        plans: all<{ name: string }>('SELECT name FROM plans WHERE group_id = ? ORDER BY sort, id', g.id).map((p) => p.name),
+    }))));
+    const groupName = (v: unknown, id?: number) => {
+        const name = String(v ?? '').trim().slice(0, 40);
+        if (!name) throw new UserError('Give the group a name.');
+        const other = one<{ id: number }>('SELECT id FROM node_groups WHERE name = ? COLLATE NOCASE', name);
+        if (other && other.id !== id) throw new UserError(`There is already a group called ${name}.`);
+        return name;
+    };
+    r.post('/node-groups', handle((ctx) => {
+        const res = run('INSERT INTO node_groups (name, created_at) VALUES (?, ?)', groupName(body(ctx).name), Date.now());
+        return { id: Number(res.lastInsertRowid) };
+    }));
+    r.patch('/node-groups/:id', handle((ctx) => {
+        const id = Number(ctx.params.id);
+        if (!one('SELECT id FROM node_groups WHERE id = ?', id)) throw new UserError('No such group.');
+        run('UPDATE node_groups SET name = ? WHERE id = ?', groupName(body(ctx).name, id), id);
+        return { success: true };
+    }));
+    r.delete('/node-groups/:id', handle((ctx) => {
+        const id = Number(ctx.params.id);
+        const count = one<{ c: number }>('SELECT COUNT(*) AS c FROM nodes WHERE group_id = ?', id)?.c ?? 0;
+        if (count) throw new UserError('Move its nodes to another group first.');
+        if ((one<{ c: number }>('SELECT COUNT(*) AS c FROM node_groups')?.c ?? 0) <= 1) throw new UserError('There must be at least one group.');
+        run('DELETE FROM node_groups WHERE id = ?', id);
+        return { success: true };
+    }));
+
+    //MARK: Adding a machine
+    r.post('/node-joins', handle((ctx) => {
+        const b = body(ctx);
+        const name = String(b.name ?? '').trim().slice(0, 40);
+        if (!/^[\w .-]{1,40}$/.test(name)) throw new UserError('Give the node a name: letters, numbers, spaces, dots and dashes.');
+        const groupId = b.groupId ? Number(b.groupId) : defaultGroupId();
+        if (!one('SELECT id FROM node_groups WHERE id = ?', groupId)) throw new UserError('No such group.');
+        if (!/^https?:\/\//.test(hostingConfig.publicUrl())) throw new UserError('Set gmAdmin\'s public address in Settings first: the new machine calls it.');
+        cleanJoins();
+        const j = newJoinCode(name, groupId);
+        return { code: j.code, expiresAt: j.expiresAt, command: joinCommand(j.code), publicUrl: hostingConfig.publicUrl() };
+    }));
+    r.get('/node-joins/:code', handle((ctx) => {
+        const j = one<JoinRow>('SELECT * FROM node_joins WHERE code = ?', String(ctx.params.code));
+        if (!j) throw new UserError('No such command.');
+        if (!j.node_id) return { status: j.expires_at < Date.now() ? 'expired' : 'waiting' };
+        const n = one<NodeRow>('SELECT * FROM nodes WHERE id = ?', j.node_id);
+        if (!n) return { status: 'expired' };
+        const m = measuredOf(n);
+        return { status: m?.online ? 'online' : 'joined', nodeId: n.id, name: n.name };
     }));
     r.delete('/nodes/:id', handle((ctx) => {
         const n = getNodeOr404(ctx);
@@ -246,6 +399,207 @@ export const addRoutes = (r: Router) => {
         }
         const id = upsertGame(egg, { category: b.category ? String(b.category) : undefined, source: 'Uploaded' });
         return gamePublic(getGame(id)!, true);
+    }));
+    /** Recipes: gmAdmin's own and the host's, with whether each is offered */
+    r.get('/recipes', handle(async () => {
+        const off = recipesOff();
+        const out = [];
+        for (const entry of await listRecipeIndex()) {
+            const row = one<{ yaml: string, url: string | null }>('SELECT yaml, url FROM recipes WHERE id = ?', entry.id);
+            let recipe: Recipe | null = null, error: string | null = null;
+            try { recipe = await loadRecipe(entry.id); } catch (e) { error = (e as Error).message; }
+            const lib = recipe ? recipeLibraryEntry(recipe) : undefined;
+            let text: string | null = row?.yaml ?? null;
+            if (text === null) { try { text = await recipeText(entry); } catch { } }
+            out.push({
+                id: entry.id, name: recipe?.name ?? entry.name, description: recipe?.description ?? entry.description,
+                game: lib?.name ?? recipe?.game ?? null,
+                on: !off.includes(entry.id),
+                //changed: gmAdmin's recipe with the host's changes
+                origin: entry.base ? 'changed' : row ? (row.url ? 'link' : 'yours') : 'gmadmin',
+                url: row?.url ?? null, yaml: text, error,
+            });
+        }
+        return out;
+    }));
+    const saveRecipe = async (yamlText: string, url: string | null, keepId?: string) => {
+        const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'recipe';
+        let parsed: Recipe;
+        try { parsed = parseRecipe('check', yamlText); } catch (e) { throw new UserError((e as Error).message); }
+        if (!recipeLibraryEntry(parsed)) throw new UserError(`The recipe's game (${parsed.game}) isn't in the game library.`);
+        let id = keepId ?? slug(parsed.name);
+        if (!keepId) {
+            let n = 2;
+            const base = id;
+            //never the id of another recipe, gmAdmin's included
+            const taken = new Set((await listRecipeIndex()).map((e) => e.id));
+            while (taken.has(id)) id = `${base}-${n++}`;
+        }
+        run(`INSERT INTO recipes (id, yaml, url, created_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET yaml = excluded.yaml, url = excluded.url`, id, yamlText, url, Date.now());
+        forgetRecipe(id);
+        return { id };
+    };
+    r.post('/recipes', handle(async (ctx) => {
+        const b = body(ctx);
+        if (typeof b.url === 'string' && b.url.trim()) {
+            const url = b.url.trim();
+            if (!/^https:\/\//.test(url)) throw new UserError('The link must start with https://.');
+            const text = await got(url, { timeout: { request: 10000 } }).text().catch(() => { throw new UserError('Could not download the recipe.'); });
+            return saveRecipe(text, url);
+        }
+        if (typeof b.yaml !== 'string' || !b.yaml.trim()) throw new UserError('The recipe is empty.');
+        return saveRecipe(b.yaml, null);
+    }));
+    r.put('/recipes/:id', handle(async (ctx) => {
+        //gmAdmin's own recipe: saved as the host's changed copy, which takes its place
+        if (!(await listRecipeIndex()).some((e) => e.id === ctx.params.id)) throw new UserError('No such recipe.');
+        return saveRecipe(String(body(ctx).yaml ?? ''), null, ctx.params.id);
+    }));
+    r.post('/recipes/:id/toggle', handle((ctx) => {
+        const off = recipesOff().filter((id) => id !== ctx.params.id);
+        if (!body(ctx).on) off.push(ctx.params.id);
+        setSetting('recipes_off', JSON.stringify(off));
+        return { success: true };
+    }));
+    r.delete('/recipes/:id', handle((ctx) => {
+        run('DELETE FROM recipes WHERE id = ?', ctx.params.id);
+        forgetRecipe(ctx.params.id);
+        return { success: true };
+    }));
+
+    //MARK: Website pages
+    const pagePublic = (p: PageRow) => ({ id: p.id, title: p.title, path: p.path, mode: p.mode, inMenu: !!p.in_menu, sort: p.sort });
+    const cleanBlocks = (input: unknown): Block[] => {
+        if (!Array.isArray(input)) return [];
+        return input.slice(0, 200).map((b: any) => {
+            const t = String(b?.type);
+            if (t === 'heading' || t === 'text') return { type: t, text: String(b.text ?? '').slice(0, 20_000) };
+            if (t === 'picture') return { type: t, url: String(b.url ?? '').slice(0, 2000), alt: String(b.alt ?? '').slice(0, 300) };
+            if (t === 'button') return { type: t, label: String(b.label ?? '').slice(0, 100), href: String(b.href ?? '').slice(0, 2000) };
+            if (t === 'plans' || t === 'games') return { type: t };
+            throw new UserError(`Unknown block: ${t}`);
+        }) as Block[];
+    };
+    const pageInput = (b: any, current?: PageRow) => {
+        const title = String(b.title ?? current?.title ?? '').trim().slice(0, 80);
+        if (!title) throw new UserError('Give the page a title.');
+        let path: string;
+        try { path = cleanPagePath(b.path ?? current?.path ?? ''); } catch (e) { throw new UserError((e as Error).message); }
+        const taken = one<{ id: number }>('SELECT id FROM pages WHERE path = ?', path);
+        if (taken && taken.id !== current?.id) throw new UserError(`Another page is at ${path}.`);
+        const mode = (['simple', 'html', 'bbcode'] as const).find((m) => m === b.mode) ?? current?.mode ?? 'simple';
+        return {
+            title, path, mode,
+            blocks: b.blocks !== undefined ? JSON.stringify(cleanBlocks(b.blocks)) : current?.blocks ?? '[]',
+            html: b.html !== undefined ? String(b.html).slice(0, 500_000) : current?.html ?? '',
+            bbcode: b.bbcode !== undefined ? String(b.bbcode).slice(0, 500_000) : current?.bbcode ?? '',
+            inMenu: b.inMenu !== undefined ? (b.inMenu ? 1 : 0) : current?.in_menu ?? 1,
+        };
+    };
+    r.get('/pages', handle(() => {
+        seedPages();
+        return { pages: listPages().map(pagePublic), name: getSetting('site_name', ''), landing: siteLanding() };
+    }));
+    r.put('/site', handle((ctx) => {
+        const b = body(ctx);
+        if (b.name !== undefined) setSetting('site_name', String(b.name).trim().slice(0, 80));
+        if (b.landing !== undefined) setSetting('site_landing', b.landing === 'login' ? 'login' : 'home');
+        return { success: true };
+    }));
+    r.get('/pages/:id', handle((ctx) => {
+        const p = one<PageRow>('SELECT * FROM pages WHERE id = ?', Number(ctx.params.id));
+        if (!p) throw new UserError('No such page.');
+        return { ...pagePublic(p), blocks: JSON.parse(p.blocks || '[]'), html: p.html, bbcode: p.bbcode };
+    }));
+    r.post('/pages', handle((ctx) => {
+        const v = pageInput(body(ctx));
+        const sort = (one<{ m: number }>('SELECT MAX(sort) AS m FROM pages')?.m ?? 0) + 1;
+        const res = run(`INSERT INTO pages (title, path, mode, blocks, html, bbcode, in_menu, sort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            v.title, v.path, v.mode, v.blocks, v.html, v.bbcode, v.inMenu, sort, Date.now());
+        return { id: Number(res.lastInsertRowid) };
+    }));
+    r.put('/pages/:id', handle((ctx) => {
+        const current = one<PageRow>('SELECT * FROM pages WHERE id = ?', Number(ctx.params.id));
+        if (!current) throw new UserError('No such page.');
+        const v = pageInput(body(ctx), current);
+        run('UPDATE pages SET title = ?, path = ?, mode = ?, blocks = ?, html = ?, bbcode = ?, in_menu = ? WHERE id = ?',
+            v.title, v.path, v.mode, v.blocks, v.html, v.bbcode, v.inMenu, current.id);
+        return { success: true };
+    }));
+    r.post('/pages/:id/move', handle((ctx) => {
+        const ids = listPages().map((p) => p.id);
+        const i = ids.indexOf(Number(ctx.params.id));
+        const j = i + (body(ctx).up ? -1 : 1);
+        if (i === -1 || j < 0 || j >= ids.length) return { success: true };
+        [ids[i], ids[j]] = [ids[j], ids[i]];
+        tx(() => ids.forEach((id, n) => run('UPDATE pages SET sort = ? WHERE id = ?', n, id)));
+        return { success: true };
+    }));
+    r.delete('/pages/:id', handle((ctx) => {
+        run('DELETE FROM pages WHERE id = ?', Number(ctx.params.id));
+        return { success: true };
+    }));
+    /** The page as visitors will see it (not saved) */
+    r.post('/pages/preview', handle((ctx) => {
+        const b = body(ctx);
+        const mode = (['simple', 'html', 'bbcode'] as const).find((m) => m === b.mode) ?? 'simple';
+        let path = '/';
+        try { path = cleanPagePath(b.path ?? '/'); } catch { }
+        return {
+            html: renderSitePage({
+                title: String(b.title ?? ''), path, mode,
+                blocks: JSON.stringify(cleanBlocks(b.blocks ?? [])), html: String(b.html ?? ''), bbcode: String(b.bbcode ?? ''),
+            }, { preview: true }),
+        };
+    }));
+    /** The simple editor's blocks as HTML or BBCode */
+    r.post('/pages/convert', handle((ctx) => {
+        const b = body(ctx);
+        const blocks = cleanBlocks(b.blocks);
+        return { text: b.to === 'bbcode' ? blocksToBbcode(blocks) : blocksToHtml(blocks) };
+    }));
+
+    /** A game's extras: where players, allowlist and bans come from, and its mandatory plugins/mods */
+    r.get('/games/:id/extras', handle((ctx) => {
+        const game = getGame(Number(ctx.params.id));
+        if (!game) throw new UserError('No such game.');
+        const row = one<{ player_sources: string | null, mandatory: string | null }>('SELECT player_sources, mandatory FROM games WHERE id = ?', game.id);
+        return {
+            game: gamePublic(game, true),
+            servers: one<{ c: number }>('SELECT COUNT(*) AS c FROM servers WHERE game_id = ?', game.id)?.c ?? 0,
+            sources: gameSources(game),
+            custom: !!row?.player_sources,
+            preset: presetSources(game),
+            mandatory: JSON.parse(row?.mandatory || '[]'),
+        };
+    }));
+    r.put('/games/:id/extras', handle((ctx) => {
+        const game = getGame(Number(ctx.params.id));
+        if (!game) throw new UserError('No such game.');
+        const b = body(ctx);
+        if (b.sources !== undefined) {
+            //null: back to gmAdmin's preset for the game
+            run('UPDATE games SET player_sources = ? WHERE id = ?', b.sources === null ? null : JSON.stringify(b.sources), game.id);
+        }
+        if (b.mandatory !== undefined) {
+            if (!Array.isArray(b.mandatory)) throw new UserError('Invalid list.');
+            const clean = b.mandatory.map((m: any, i: number) => {
+                const from = m?.from === 'link' ? 'link' : 'modrinth';
+                const ref = String(m?.ref ?? '').trim();
+                if (from === 'modrinth' && !/^[A-Za-z0-9]{8}$/.test(ref)) throw new UserError(`${m?.title || 'A plugin'}: pick it from Modrinth.`);
+                if (from === 'link' && !/^https:\/\/\S+\.jar$/i.test(ref)) throw new UserError(`${m?.title || 'A plugin'}: the link must be https:// and end in .jar.`);
+                return {
+                    id: String(m?.id || `m${Date.now().toString(36)}${i}`),
+                    title: String(m?.title || ref).slice(0, 80),
+                    from, ref,
+                    kind: m?.kind === 'mods' ? 'mods' : 'plugins',
+                    versions: String(m?.versions ?? '').slice(0, 120),
+                };
+            });
+            run('UPDATE games SET mandatory = ? WHERE id = ?', JSON.stringify(clean), game.id);
+        }
+        return { success: true };
     }));
     r.patch('/games/:id', handle((ctx) => {
         const g = getGame(Number(ctx.params.id));
@@ -398,9 +752,28 @@ export const addRoutes = (r: Router) => {
         publicUrl: hostingConfig.publicUrl(),
         allowSignup: getSetting('allow_signup', '0') === '1',
         defaultLimits: JSON.parse(getSetting('default_limits', '{}')),
+        panelPort: txHostConfig.txaPort,
+        loginSteam: steamLoginEnabled(),
+        loginDiscord: getSetting('login_discord') === '1',
+        discordClientId: getSetting('discord_client_id'),
+        //never sent back: only whether it is set
+        discordSecretSet: !!getSetting('discord_client_secret'),
+        steamApiKeySet: !!getSetting('steam_api_key'),
+        smtp: smtpSettings(),
     })));
+    r.post('/settings/test-email', handle(async (ctx) => {
+        const to = String(body(ctx).to ?? '').trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new UserError('Give an email address to send the test to.');
+        try {
+            await sendTestMail(to);
+        } catch (error) {
+            throw new UserError(`Sending failed: ${(error as Error).message}`);
+        }
+        return { success: true };
+    }));
     r.patch('/settings', handle((ctx) => {
         const b = body(ctx);
+        saveSmtp(b);
         if (b.hostingEnabled !== undefined) setSetting('hosting_enabled', b.hostingEnabled ? '1' : '0');
         if (b.publicUrl !== undefined) {
             try {
@@ -411,6 +784,24 @@ export const addRoutes = (r: Router) => {
             }
         }
         if (b.allowSignup !== undefined) setSetting('allow_signup', b.allowSignup ? '1' : '0');
+        if (b.loginSteam !== undefined) setSetting('login_steam', b.loginSteam ? '1' : '0');
+        if (b.discordClientId !== undefined) {
+            const id = String(b.discordClientId ?? '').trim();
+            if (id && !/^\d{15,25}$/.test(id)) throw new UserError('The Discord application ID is a long number (Discord Developer Portal → your application → OAuth2).');
+            setSetting('discord_client_id', id);
+        }
+        if (b.discordClientSecret !== undefined) setSetting('discord_client_secret', String(b.discordClientSecret ?? '').trim().slice(0, 200));
+        if (b.loginDiscord !== undefined) {
+            if (b.loginDiscord && !(getSetting('discord_client_id') && getSetting('discord_client_secret'))) {
+                throw new UserError('Set the Discord application\'s ID and secret first.');
+            }
+            setSetting('login_discord', b.loginDiscord ? '1' : '0');
+        }
+        if (b.steamApiKey !== undefined) {
+            const key = String(b.steamApiKey ?? '').trim();
+            if (key && !/^[0-9A-F]{32}$/i.test(key)) throw new UserError('A Steam Web API key is 32 letters and numbers (steamcommunity.com/dev/apikey).');
+            setSetting('steam_api_key', key);
+        }
         if (b.defaultLimits !== undefined) {
             const l = b.defaultLimits ?? {};
             const clean: Record<string, number | null> = {};

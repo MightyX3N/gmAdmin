@@ -183,6 +183,7 @@ export default class TxManager {
                 health: fxMonitorStatus.health,
                 healthReason: fxMonitorStatus.healthReason,
                 whitelist: txConfig.whitelist.mode,
+                hold: txCore.fxMonitor.holdInfo,
             },
             scheduler: txCore.fxScheduler.getStatus(), //no push events, updated every Scheduler.checkSchedule()
         }

@@ -6,9 +6,11 @@ import path from 'node:path';
 import fse from 'fs-extra';
 import got from '@lib/got';
 import { txEnv } from '@core/globalData';
+import { serverContext } from '@lib/serverContext';
+import { hostSteamApiKey } from '@modules/Hosting/db';
 import consoleFactory from '@lib/console';
 import type { AuthedCtx, InitializedCtx } from '@modules/WebServer/ctxTypes';
-import { fetchCollectionItems, fetchItemDetails } from '@modules/Workshop';
+import { fetchCollectionItems, fetchItemDetails, GMOD_APPID } from '@modules/Workshop';
 import { getGmodAddonList } from '@modules/GameAdapters/gmod/addons';
 import { serverUpdater } from '@lib/serverUpdater';
 const console = consoleFactory(modulename);
@@ -70,6 +72,8 @@ export const gameGet = async (ctx: AuthedCtx) => {
         })),
         settings: adapter.settings,
         values,
+        //on a node, settings marked fromNode are the egg's variables or the node's
+        onNode: serverContext.current()?.runner === 'wings',
         serverPath: txConfig.server.dataPath,
         cfgPath: txConfig.server.cfgPath,
         startupArgs: txConfig.server.startupArgs,
@@ -86,7 +90,9 @@ export const gameSave = async (ctx: AuthedCtx) => {
     if (!adapter) return ctx.send({ error: 'Unknown game.' });
     if (typeof body?.values !== 'object' || body.values === null) return ctx.send({ error: 'Invalid request.' });
 
-    const out: Record<string, string | number | boolean> = {};
+    //settings that aren't sent keep their current value (an API call may change one setting only)
+    const current = (txConfig.server.game === adapter.id ? txConfig.server.gameSettings : {}) as Record<string, any>;
+    const out: Record<string, string | number | boolean> = { ...current };
     for (const def of adapter.settings) {
         let val = body.values[def.key];
         if (val === undefined || val === null) continue;
@@ -107,6 +113,8 @@ export const gameSave = async (ctx: AuthedCtx) => {
         }
         out[def.key] = val;
     }
+    //on a node the port is the one the node gave the server (Node settings change it), not a setting
+    if (serverContext.current()?.runner === 'wings' && current.port !== undefined) out.port = current.port;
     if (out.workshopCollection && !/^\d{6,12}$/.test(String(out.workshopCollection))) {
         return ctx.send({ error: 'The Workshop collection must be the numeric ID (from the collection link).' });
     }
@@ -204,7 +212,7 @@ export const workshopGet = async (ctx: AuthedCtx) => {
         log: txCore.workshop.lastLog.slice(-60),
         collection: {
             id: settings.workshopCollection || null,
-            hasApiKey: !!settings.steamApiKey,
+            hasApiKey: !!(settings.steamApiKey || hostSteamApiKey()),
         },
     });
 };
@@ -224,6 +232,60 @@ export const workshopCollectionGet = async (ctx: AuthedCtx) => {
     } catch (error) {
         return sendError(ctx, error);
     }
+};
+
+/**
+ * Browses the Steam Workshop of the server's game, like its public browse page on steamcommunity.com (no key needed).
+ * The page carries its results as JSON (the same details as the Web API's QueryFiles).
+ */
+const WORKSHOP_SORTS: Record<string, string> = { subscribed: 'totaluniquesubscribers', recent: 'mostrecent', trend: 'trend' };
+export const workshopBrowse = async (ctx: AuthedCtx) => {
+    const q = ctx.query as Record<string, string | undefined>;
+    const search = String(q.q ?? '').trim().slice(0, 200);
+    const collections = q.type === 'collections';
+    let sort = WORKSHOP_SORTS[String(q.sort)] ?? 'totaluniquesubscribers';
+    //searching ranks by how well the text matches; collections can't be sorted by subscribers on the Workshop
+    if (search && sort === 'totaluniquesubscribers') sort = 'textsearch';
+    if (collections && sort === 'totaluniquesubscribers') sort = 'trend';
+    const page = Math.max(1, Math.min(1000, Number(q.page) || 1));
+    try {
+        const html = await got('https://steamcommunity.com/workshop/browse/', {
+            searchParams: {
+                appid: GMOD_APPID, section: collections ? 'collections' : 'readytouseitems',
+                browsesort: sort, ...(sort === 'trend' ? { days: 7 } : {}),
+                ...(search ? { searchtext: search } : {}),
+                numperpage: 30, p: page,
+            },
+            headers: { 'Accept-Language': 'en' },
+            timeout: { request: 20_000 },
+        }).text();
+        const data = workshopBrowseData(html);
+        if (!data) return ctx.send({ error: 'Could not read the Workshop page. Steam may have changed it.' });
+        const items = (data.results ?? []).map((d: any) => ({
+            id: String(d.publishedfileid),
+            title: String(d.title ?? d.publishedfileid),
+            previewUrl: d.preview_url || undefined,
+            tags: (d.tags ?? []).map((t: any) => String(t.display_name ?? t.tag)).filter((t: string) => t && t !== 'Addon'),
+            subscriptions: Number(d.subscriptions ?? 0) || undefined,
+            sizeBytes: Number(d.file_size ?? 0) || undefined,
+            children: collections ? Number(d.num_children ?? 0) : undefined,
+        }));
+        const current = Number(data.current_page) || page;
+        return ctx.send({ items, next: items.length && current < Number(data.total_pages ?? 0) ? String(current + 1) : null, total: Number(data.total_count ?? items.length) });
+    } catch (error) {
+        return sendError(ctx, error);
+    }
+};
+/** The results in a Workshop browse page: its server-rendered data, the query named workshop_browse */
+const workshopBrowseData = (html: string): any => {
+    const m = /<script type="application\/json" id="valve-ssr-data"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+    if (!m) return;
+    const parse = (v: unknown) => typeof v === 'string' ? JSON.parse(v) : v;
+    try {
+        const ssr = JSON.parse(m[1]);
+        const queries = parse(parse(ssr.renderContext)?.queryData)?.queries ?? [];
+        return queries.find((x: any) => x?.queryKey?.[0] === 'workshop_browse')?.state?.data;
+    } catch { }
 };
 
 export const workshopAction = async (ctx: AuthedCtx) => {
@@ -317,8 +379,52 @@ export const pluginsAction = async (ctx: AuthedCtx) => {
     }
 };
 
+/**
+ * POST /gmadmin/plugins/upload?name=: an extension's .zip, sent as the request body
+ */
+export const pluginsUpload = async (ctx: AuthedCtx) => {
+    if (!ctx.admin.testPermission('all_permissions', modulename)) {
+        return ctx.send({ error: 'Only admins with all permissions can manage plugins.' });
+    }
+    try {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of ctx.req) {
+            size += chunk.length;
+            if (size > 100 * 1024 * 1024) return ctx.send({ error: 'The file is bigger than 100MB.' });
+            chunks.push(chunk as Buffer);
+        }
+        const zip = Buffer.concat(chunks);
+        if (zip.length < 4 || zip.readUInt32LE(0) !== 0x04034b50) return ctx.send({ error: 'That isn\'t a .zip file.' });
+        const res = await txCore.pluginManager.install({ zip, fileName: String((ctx.query as any).name ?? '') });
+        ctx.admin.logAction(`Installed plugin ${res.id} v${res.version} from an uploaded file`);
+        return ctx.send({ success: true, ...res });
+    } catch (error) {
+        return sendError(ctx, error);
+    }
+};
+
+/** A global extension runs in the main context, whatever server the panel looks at */
+const inPluginContext = <T>(id: string, fn: () => T): T => {
+    const main = serverContext.main();
+    const mainPm = main?.modules?.pluginManager;
+    const here = txCore.pluginManager.getPlugin(id);
+    if (main && mainPm && (here?.manifest.global || (!here && mainPm.getPlugin(id)?.manifest.global))) return serverContext.run(main, fn);
+    return fn();
+};
+
 export const pluginApi = async (ctx: AuthedCtx) => {
-    return txCore.pluginManager.handleApiRequest(ctx);
+    const id = (ctx as any).params.id;
+    return inPluginContext(id, () => txCore.pluginManager.handleApiRequest(ctx));
+};
+
+/**
+ * Public hooks of global extensions (no login): /plugins/:id/hook/...
+ */
+export const pluginHook = async (ctx: InitializedCtx) => {
+    const main = serverContext.main();
+    if (!main?.modules?.pluginManager) return ctx.utils.error(404, 'Not found.');
+    return serverContext.run(main, () => main.modules.pluginManager.handleHook(ctx));
 };
 
 /**
@@ -326,6 +432,9 @@ export const pluginApi = async (ctx: AuthedCtx) => {
  */
 export const pluginPage = async (ctx: AuthedCtx) => {
     const id = (ctx as any).params.id;
+    return inPluginContext(id, () => pluginPageHere(ctx, id));
+};
+const pluginPageHere = async (ctx: AuthedCtx, id: string) => {
     const rawPath = ((ctx as any).params[0] ?? '') as string;
     const plugin = txCore.pluginManager.getPlugin(id);
     if (!plugin?.loaded) return ctx.utils.error(404, 'Plugin not loaded.');
@@ -343,7 +452,10 @@ export const pluginPage = async (ctx: AuthedCtx) => {
             csrfToken: ctx.admin.csrfToken ?? 'not_set',
             admin: ctx.admin.name,
             permissions: ctx.admin.permissions,
-        }).replace(/</g, '\\u003c')};</script>`;
+        }).replace(/</g, '\\u003c')};
+            //pages shown inside another page (like Credits & payments) tell it how tall they are
+            if (window.parent !== window) new ResizeObserver(() => window.parent.postMessage({ gmAdminPluginHeight: document.documentElement.scrollHeight, pluginId: ${JSON.stringify(id)} }, '*')).observe(document.documentElement);
+        </script>`;
         html = html.includes('</head>') ? html.replace('</head>', `${inject}</head>`) : inject + html;
         ctx.type = 'text/html';
         ctx.body = html;

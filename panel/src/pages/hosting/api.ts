@@ -20,13 +20,16 @@ export class ApiError extends Error {
 let onLoggedOut: (() => void) | null = null;
 export const setLoggedOutHandler = (fn: () => void) => { onLoggedOut = fn; };
 
-export const api = async <T = any>(method: string, path: string, body?: unknown): Promise<T> => {
+export const api = async <T = any>(method: string, path: string, body?: unknown, opts: { server?: string, raw?: boolean } = {}): Promise<T> => {
     const headers: Record<string, string> = { 'Accept': 'application/json' };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    //about a server other than the one this tab looks at
+    if (opts.server) headers['X-GmAdmin-Server'] = opts.server;
+    //raw: the body is a file's bytes, sent as they are
+    if (body !== undefined) headers['Content-Type'] = opts.raw ? 'application/octet-stream' : 'application/json';
     headers['X-TxAdmin-CsrfToken'] = getDefaultStore().get(csrfTokenAtom) ?? 'not_set';
     let resp: Response;
     try {
-        resp = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin' });
+        resp = await fetch(path, { method, headers, body: body === undefined ? undefined : opts.raw ? body as BodyInit : JSON.stringify(body), credentials: 'same-origin' });
     } catch {
         throw new ApiError('Can\'t reach gmAdmin. Check your connection.', 0);
     }

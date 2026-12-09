@@ -72,7 +72,7 @@ const handleMultiVar = <T extends ZodSchema>(
         fatalError.GlobalData(20, [
             `Invalid value for the TXHOST_${name}-equivalent config in ${whichAlt}.`,
             ['Value', alt],
-            'For more information: https://aka.cfx.re/txadmin-env-config',
+            'For more information: https://github.com/MightyX3N/gmAdmin/blob/main/docs/env-config.md',
         ], fromZodError(parsed.error, { prefix: null }));
     }
     return parsed.data;

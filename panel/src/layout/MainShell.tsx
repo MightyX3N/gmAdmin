@@ -1,15 +1,19 @@
 import { useEventListener } from 'usehooks-ts';
 import MainRouter from "./MainRouter";
 import { useExpireAuthData } from '../hooks/auth';
-import { Header } from './Header';
-import { ServerSidebar } from './ServerSidebar/ServerSidebar';
-import { PlayerlistSidebar } from './PlayerlistSidebar/PlayerlistSidebar';
+import { TopBar } from './TopBar';
+import ServerHeader from './ServerHeader';
+import { AppNav, HostNav, ServerNav } from './SideNav';
+import AppHeader from '@/pages/apps/AppHeader';
+import { areaOf } from './navItems';
+import { useLocation } from 'wouter';
 import MainSheets from './MainSheets';
 import WarningBar from './WarningBar';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import PromptDialog from '@/components/PromptDialog';
 import TxToaster from '@/components/TxToaster';
 import AccountDialog from './AccountDialog';
+import AssistantPanel from '@/pages/assistant/AssistantPanel';
 import { useOpenAccountModal } from '@/hooks/dialogs';
 import PlayerModal from './PlayerModal/PlayerModal';
 import { playerModalUrlParam, useOpenPlayerModal } from '@/hooks/playerModal';
@@ -22,7 +26,7 @@ import BreakpointDebugger from './BreakpointDebugger';
 import ActionModal from './ActionModal/ActionModal';
 import { useEffect } from 'react';
 import { useServersList } from '@/pages/gmadmin/ServersPage';
-import { getCurrentServerId } from '@/lib/currentServer';
+import { getCurrentServerId, switchServer } from '@/lib/currentServer';
 import { actionModalUrlParam, useOpenActionModal } from '@/hooks/actionModal';
 
 
@@ -36,6 +40,21 @@ export default function MainShell() {
     const openPlayerModal = useOpenPlayerModal();
     const openActionModal = useOpenActionModal();
     const toggleTheme = useToggleTheme();
+    const [path] = useLocation();
+    const area = areaOf(path);
+
+    //the server this tab remembers is gone (removed, or no longer this account's): open the first one there is
+    useEffect(() => {
+        const list = serversSwr.data?.servers;
+        if (!list?.length || hasServer) return;
+        const first = list[0].id;
+        if (first === currentId) return;
+        //without ?server= (it would pick the missing one again)
+        const params = new URLSearchParams(window.location.search);
+        params.delete('server');
+        const rest = params.toString();
+        switchServer(first, window.location.pathname + (rest ? `?${rest}` : ''));
+    }, [serversSwr.data, hasServer]);
 
     //Listener for messages from child iframes (legacy routes) or other sources
     useEventListener('message', (e: TxMessageEvent) => {
@@ -84,19 +103,23 @@ export default function MainShell() {
 
     return <>
         <TooltipProvider delayDuration={300} disableHoverableContent={true}>
-            <Header />
-            <div className="md:px-3 min-h-full pt-[var(--page-pt)] pb-[var(--page-pb)] w-full max-w-[1920px] mx-auto flex flex-row gap-4">
-                <ServerSidebar hasServer={hasServer} />
-                <main className="flex flex-1 min-h-contentvh min-w-[360px]">
+            <TopBar />
+            <div className="w-full max-w-[1920px] mx-auto flex flex-row items-start">
+                {area === 'server' && hasServer && <ServerNav />}
+                {area === 'host' && <HostNav />}
+                {area === 'app' && <AppNav />}
+                <main className="flex flex-col flex-1 min-w-0 min-h-contentvh px-4 min-[861px]:px-6 pt-[var(--page-pt)] pb-6 gap-5">
+                    {area === 'server' && hasServer && <ServerHeader />}
+                    {area === 'app' && <AppHeader />}
                     <MainRouter />
                 </main>
-                {window.txConsts.isWebInterface && hasServer && <PlayerlistSidebar />}
             </div>
 
             <MainSheets />
             <WarningBar />
             <ConfirmDialog />
             <PromptDialog />
+            <AssistantPanel />
             <TxToaster />
             <AccountDialog />
             <PlayerModal />

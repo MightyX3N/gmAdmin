@@ -90,6 +90,7 @@ export const remoteRouter = () => {
         const server = forThisNode(ctx, ctx.params.uuid);
         if (!server) return;
         const game = getGame(server.game_id)!;
+        const node = ctx.state.node as NodeRow;
         ctx.body = {
             container_image: game.install_container,
             entrypoint: game.install_entrypoint,
@@ -99,6 +100,8 @@ export const remoteRouter = () => {
                 game.install_entrypoint,
                 server.recipe ? JSON.parse(server.recipe) : null,
                 { serverName: server.name },
+                //on gmAdmin's own machine gmAdmin reads and writes the files itself: they must be its own
+                { chownTo: node.local && typeof process.getuid === 'function' ? `${process.getuid()}:${process.getgid!()}` : undefined },
             ),
         };
     });

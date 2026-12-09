@@ -6,9 +6,7 @@ export { default as perfChart } from './perfChart';
 export { default as playerDrops } from './playerDrops';
 export { default as systemLogs } from './systemLogs';
 
-export { default as auth_addMasterPin } from './authentication/addMasterPin.js';
-export { default as auth_addMasterCallback } from './authentication/addMasterCallback.js';
-export { default as auth_addMasterSave } from './authentication/addMasterSave.js';
+export { setupInfo as auth_setupInfo, setupSave as auth_setupSave } from './authentication/setup';
 export { default as auth_providerRedirect } from './authentication/providerRedirect';
 export { default as auth_providerCallback } from './authentication/providerCallback';
 export { default as auth_verifyPassword } from './authentication/verifyPassword';
@@ -80,10 +78,12 @@ export {
     addonsAction as gmadmin_addonsAction,
     workshopGet as gmadmin_workshopGet,
     workshopCollectionGet as gmadmin_workshopCollectionGet,
+    workshopBrowse as gmadmin_workshopBrowse,
     workshopAction as gmadmin_workshopAction,
     pluginsGet as gmadmin_pluginsGet,
     pluginsAction as gmadmin_pluginsAction,
     pluginApi as gmadmin_pluginApi,
+    pluginHook as gmadmin_pluginHook,
     pluginPage as gmadmin_pluginPage,
 } from './gmadmin/index';
 export {
@@ -120,3 +120,110 @@ export {
     filesUpload as gmadmin_filesUpload,
     filesAction as gmadmin_filesAction,
 } from './gmadmin/files';
+export {
+    sourcesGet as gmadmin_sourcesGet,
+    sourcesSet as gmadmin_sourcesSet,
+    listGet as gmadmin_listGet,
+    listAction as gmadmin_listAction,
+} from './gmadmin/playerLists';
+export { serverAdminsGet as gmadmin_serverAdminsGet, serverAdminsSave as gmadmin_serverAdminsSave } from './gmadmin/serverAdmins';
+export { restartsGet as gmadmin_restartsGet, restartsSave as gmadmin_restartsSave } from './gmadmin/restarts';
+export { dashboardGet as gmadmin_dashboardGet } from './gmadmin/dashboard';
+export {
+    billingGet as gmadmin_billingGet,
+    plansGet as gmadmin_plansGet,
+    billingChange as gmadmin_billingChange,
+    sharesGet as gmadmin_sharesGet,
+    sharesInvite as gmadmin_sharesInvite,
+    sharesEdit as gmadmin_sharesEdit,
+    sharesAccept as gmadmin_sharesAccept,
+    sharesRemove as gmadmin_sharesRemove,
+    accountEmail as gmadmin_accountEmail,
+    accountEmailCheck as gmadmin_accountEmailCheck,
+    emailCheckLink as auth_emailCheckLink,
+} from './gmadmin/billing';
+export { pluginsUpload as gmadmin_pluginsUpload } from './gmadmin/index';
+export { discordRedirect as auth_discordRedirect, discordCallback as auth_discordCallback } from './authentication/discord';
+export {
+    storeList as gmadmin_storeList,
+    storeApp as gmadmin_storeApp,
+    storeIcon as gmadmin_storeIcon,
+    composeCheck as gmadmin_composeCheck,
+    appInstall as gmadmin_appInstall,
+    appGet as gmadmin_appGet,
+    appStats as gmadmin_appStats,
+    appStart as gmadmin_appStart,
+    appStop as gmadmin_appStop,
+    appRestart as gmadmin_appRestart,
+    appLogs as gmadmin_appLogs,
+    appOpen as gmadmin_appOpen,
+    appNet as gmadmin_appNet,
+    appLan as gmadmin_appLan,
+    appGpu as gmadmin_appGpu,
+    appFolders as gmadmin_appFolders,
+    appUpdate as gmadmin_appUpdate,
+    appCheck as gmadmin_appCheck,
+    appUndo as gmadmin_appUndo,
+    appDropUndo as gmadmin_appDropUndo,
+    appBackups as gmadmin_appBackups,
+    appBackupMake as gmadmin_appBackupMake,
+    appBackupAuto as gmadmin_appBackupAuto,
+    appBackupRestore as gmadmin_appBackupRestore,
+    appBackupDelete as gmadmin_appBackupDelete,
+    appJob as gmadmin_appJob,
+    appComposeGet as gmadmin_appComposeGet,
+    appComposeSave as gmadmin_appComposeSave,
+    appRename as gmadmin_appRename,
+    appRemove as gmadmin_appRemove,
+    appAdminsGet as gmadmin_appAdminsGet,
+    appAdminsSave as gmadmin_appAdminsSave,
+    folderRoots as gmadmin_folderRoots,
+    folderList as gmadmin_folderList,
+    folderMake as gmadmin_folderMake,
+    storeForAccounts as gmadmin_storeForAccounts,
+    appBackupDownload as gmadmin_appBackupDownload,
+    appBuilds as gmadmin_appBuilds,
+} from './gmadmin/apps';
+export {
+    agentMachines as gmadmin_agentMachines,
+    nasGet as gmadmin_nasGet,
+    nasDiscover as gmadmin_nasDiscover,
+    nasList as gmadmin_nasList,
+    nasAdd as gmadmin_nasAdd,
+    nasRemove as gmadmin_nasRemove,
+    nasReconnect as gmadmin_nasReconnect,
+    nasLogin as gmadmin_nasLogin,
+    nasFilesNas as gmadmin_nasFilesNas,
+    backupsGet as gmadmin_backupsGet,
+    backupsPlan as gmadmin_backupsPlan,
+    backupsRun as gmadmin_backupsRun,
+    backupsDelete as gmadmin_backupsDelete,
+    backupsInstall as gmadmin_backupsInstall,
+    sharingGet as gmadmin_sharingGet,
+    sharingClaim as gmadmin_sharingClaim,
+    sharingClaimPoll as gmadmin_sharingClaimPoll,
+    sharingKey as gmadmin_sharingKey,
+    sharingUnlink as gmadmin_sharingUnlink,
+    sharingRefresh as gmadmin_sharingRefresh,
+    sharingPort as gmadmin_sharingPort,
+    sharingRemove as gmadmin_sharingRemove,
+    routerGet as gmadmin_routerGet,
+    routerForward as gmadmin_routerForward,
+    routerUnforward as gmadmin_routerUnforward,
+    zeroosGet as gmadmin_zeroosGet,
+    zeroosTakeOver as gmadmin_zeroosTakeOver,
+    zeroosBackups as gmadmin_zeroosBackups,
+    zeroosBackupInstall as gmadmin_zeroosBackupInstall,
+} from './gmadmin/homeServer';
+export {
+    assistantInfo as gmadmin_assistantInfo,
+    assistantAsk as gmadmin_assistantAsk,
+    assistantJob as gmadmin_assistantJob,
+    assistantRun as gmadmin_assistantRun,
+    assistantNo as gmadmin_assistantNo,
+    assistantSettingsGet as gmadmin_assistantSettingsGet,
+    assistantSettingsSave as gmadmin_assistantSettingsSave,
+    assistantModels as gmadmin_assistantModels,
+    assistantTest as gmadmin_assistantTest,
+    assistantPlanSave as gmadmin_assistantPlanSave,
+} from './gmadmin/assistant';

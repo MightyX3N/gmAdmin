@@ -17,6 +17,8 @@ export type GameSettingDef = {
     max?: number;
     /** Changing it only takes effect after a restart */
     requiresRestart?: boolean;
+    /** On a node the egg or the node decides it (shown as the egg's variable, or the node's port), so the Settings page hides it there */
+    fromNode?: boolean;
 };
 
 export type GameCapabilities = {
@@ -66,6 +68,18 @@ export type SpawnContext = {
  * which gives it a terminal). ctx has the container's paths. Null keeps the egg's own start command.
  */
 export type ContainerCommandFn = (ctx: SpawnContext) => string | null;
+
+/**
+ * For servers on nodes: the game runs with its egg's own startup command, like every game.
+ * eggVariables are gmAdmin's settings as the egg's variables (they go in the server's environment),
+ * eggExtraArgs are added at the end of the egg's command (things gmAdmin itself needs).
+ */
+export type EggStartupHooks = {
+    eggVariables?(settings: Record<string, any>): Record<string, string>;
+    /** The other way: the egg's variables as gmAdmin's settings (when someone changes them on the Settings page) */
+    settingsFromEgg?(env: Record<string, string>): Record<string, any>;
+    eggExtraArgs?(ctx: SpawnContext): string[];
+};
 
 export type SpawnVariables = {
     bin: string;
@@ -127,8 +141,8 @@ export interface GameAdapter {
     /** Anything to do right before the process starts (install companion addon, write files...) */
     beforeSpawn?(ctx: SpawnContext): Promise<void>;
     getSpawnVariables(ctx: SpawnContext): SpawnVariables;
-    /** For servers on nodes, see ContainerCommandFn */
-    getContainerCommand?: ContainerCommandFn;
+    /** For servers on nodes, see EggStartupHooks */
+    eggStartup?: EggStartupHooks;
 
     /** Cleans raw process output before it goes to the console/log */
     transformOutput?(chunk: string): string;
@@ -146,6 +160,8 @@ export interface GameAdapter {
     healthCheck(endpoint: string, timeoutMs: number): Promise<HealthCheckResult>;
     /** Slower query for name/description once the server is up */
     getServerInfo?(endpoint: string): Promise<ServerInfoResult | undefined>;
+    /** Rows for the Dashboard's "This server" card (live is getServerInfo's answer while the server runs). Without it, the egg's variables show */
+    dashboardInfo?(settings: Record<string, any>, live?: ServerInfoResult): { label: string, value: string }[];
     /** Links players can click to join */
     getJoinLinks?(endpoint: string, publicIp?: string): { joinLink: string | null, joinDeepLink: string | null };
 }

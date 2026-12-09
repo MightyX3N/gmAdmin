@@ -137,7 +137,7 @@ export default function AddonsPage() {
                     Add Workshop addons →
                 </Link>
             </div>
-            <p className="text-sm text-muted-foreground -mt-1">
+            <p className="text-sm text-muted-foreground">
                 Everything in <span className="font-mono">garrysmod/addons</span>. Disabled addons are moved to <span className="font-mono">garrysmod/addons_disabled</span>.
                 Changes apply on the next server restart.
             </p>

@@ -1,3 +1,4 @@
+import { LockIcon } from 'lucide-react';
 import { useEffect, useState } from "react";
 import { DownloadIcon, Loader2Icon, PackageIcon, PlugIcon, SearchIcon, Trash2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,7 +11,9 @@ import { ConfirmButton, Empty, PageTitle } from "@/pages/hosting/bits";
 export type ContentInfo = {
     kinds: { id: 'plugins' | 'mods', label: string, folder: string, loaders: string[] }[];
     mcVersion?: string | null;
-    installed?: Record<string, { file: string, title: string | null, version: string | null, projectId: string | null }[]>;
+    installed?: Record<string, { file: string, title: string | null, version: string | null, projectId: string | null, required?: boolean }[]>;
+    required?: { title: string, versions: string, fits: boolean }[];
+    mcVersion?: string | null;
     canManage?: boolean;
 };
 type Hit = { id: string, slug: string, title: string, description: string, author: string, downloads: number, icon: string | null };
@@ -74,13 +77,18 @@ export default function ContentPage({ kind }: { kind: 'plugins' | 'mods' }) {
             <Card className="p-4 grid gap-2">
                 <div className="font-medium">Installed ({installed.length})</div>
                 {!installed.length && <p className="text-sm text-muted-foreground">Nothing in <span className="font-mono">{k.folder}/</span> yet.</p>}
+                {(info.data?.required ?? []).filter((r) => !r.fits).map((r) => (
+                    <p key={r.title} className="text-sm text-muted-foreground m-0">
+                        <LockIcon className="size-3.5 inline mr-1" />The host requires {r.title} for {r.versions}. This server runs {info.data?.mcVersion ?? 'another version'}, so it doesn't get it.
+                    </p>
+                ))}
                 {installed.map((i) => (
                     <div key={i.file} className="flex items-center gap-3 text-sm border-t pt-2" data-installed={i.file}>
                         <div className="grow min-w-0">
-                            <div className="font-medium truncate">{i.title ?? i.file}</div>
+                            <div className="font-medium truncate">{i.title ?? i.file}{i.required && <span className="ml-2 inline-flex items-center gap-1 text-xs font-semibold px-2 py-[2px] rounded-full bg-amber-950 text-amber-300"><LockIcon className="size-3" />Required by host</span>}</div>
                             <div className="text-xs text-muted-foreground truncate">{i.version ? `${i.version} · ` : ''}{k.folder}/{i.file}</div>
                         </div>
-                        {info.data?.canManage && (
+                        {i.required ? <span className="text-xs text-muted-foreground">Can't be removed</span> : info.data?.canManage && (
                             <ConfirmButton label="Remove" size="sm" icon={<Trash2Icon className="mr-2 h-4 w-4" />}
                                 title={`Remove ${i.title ?? i.file}?`} message="The file is deleted. Restart the server for it to unload."
                                 onConfirm={async () => {

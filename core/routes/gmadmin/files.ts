@@ -10,6 +10,7 @@ import * as tar from 'tar';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import consoleFactory from '@lib/console';
 import * as remote from '@modules/Hosting/remoteFiles';
+import { appNode, appPermsFor, getApp } from '@modules/Hosting/apps';
 import { txEnv } from '@core/globalData';
 const console = consoleFactory(modulename);
 
@@ -46,7 +47,7 @@ const resolveSafe = async (root: string, relPath: unknown, opts: { allowRoot?: b
     const cleaned = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
     const abs = path.resolve(root, cleaned);
     const isInside = (p: string) => p === root || p.startsWith(root + path.sep);
-    if (!isInside(abs)) throw new FilesError('That path is outside the server folder.');
+    if (!isInside(abs)) throw new FilesError('That path is outside this folder.');
     if (abs === root && !opts.allowRoot) throw new FilesError('You can\'t do that to the server folder itself.');
 
     //Check the deepest part of the path that exists, through symlinks.
@@ -55,7 +56,7 @@ const resolveSafe = async (root: string, relPath: unknown, opts: { allowRoot?: b
     while (true) {
         try {
             const real = await fsp.realpath(probe);
-            if (!isInside(real)) throw new FilesError('That path leads outside the server folder.');
+            if (!isInside(real)) throw new FilesError('That path leads outside this folder.');
             break;
         } catch (error) {
             if (error instanceof FilesError) throw error;
@@ -73,7 +74,7 @@ const remoteRel = (relPath: unknown, opts: { allowRoot?: boolean } = {}) => {
     const parts: string[] = [];
     for (const part of relPath.replace(/\\/g, '/').split('/')) {
         if (!part || part === '.') continue;
-        if (part === '..') throw new FilesError('That path is outside the server folder.');
+        if (part === '..') throw new FilesError('That path is outside this folder.');
         parts.push(part);
     }
     if (!parts.length && !opts.allowRoot) throw new FilesError('You can\'t do that to the server folder itself.');
@@ -110,8 +111,20 @@ const sendError = (ctx: AuthedCtx, error: unknown) => {
     return ctx.send({ error: (error as Error)?.message ?? String(error) });
 };
 
-const canView = (ctx: AuthedCtx) => ctx.admin.hasPermission(FILES_VIEW_PERM) || ctx.admin.hasPermission(FILES_WRITE_PERM);
-const canWrite = (ctx: AuthedCtx) => ctx.admin.hasPermission(FILES_WRITE_PERM);
+//an app's files (/gmadmin/app-files/...?app=): its own permission, checked in targetOf
+const isApp = (ctx: AuthedCtx) => ctx.path.startsWith('/gmadmin/app-files/');
+const canView = (ctx: AuthedCtx) => isApp(ctx) || ctx.admin.hasPermission(FILES_VIEW_PERM) || ctx.admin.hasPermission(FILES_WRITE_PERM);
+const canWrite = (ctx: AuthedCtx) => isApp(ctx) || ctx.admin.hasPermission(FILES_WRITE_PERM);
+
+/** Where the files are: an app's (through its agent), a server on another machine (its Wings), or null (on disk here) */
+const targetOf = async (ctx: AuthedCtx) => {
+    if (!isApp(ctx)) return remote.remoteTargetOf();
+    const app = getApp(String(ctx.query.app ?? ''));
+    if (!app) throw new FilesError('No such app.');
+    const perms = await appPermsFor(app, { name: ctx.admin.name, isFullAdmin: ctx.admin.isFullAdmin });
+    if (!perms.includes('app.files')) throw new FilesError('You don\'t have permission for this app\'s files.');
+    return { node: appNode(app), uuid: app.uuid, app: { agentId: app.agent_id } } as remote.RemoteTarget;
+};
 const noViewPerm = (ctx: AuthedCtx) => ctx.send({ error: 'You don\'t have permission to view the server files.' });
 const noWritePerm = (ctx: AuthedCtx) => ctx.send({ error: 'You don\'t have permission to change the server files.' });
 
@@ -139,7 +152,7 @@ const looksBinary = async (absPath: string) => {
 export const filesList = async (ctx: AuthedCtx) => {
     if (!canView(ctx)) return noViewPerm(ctx);
     try {
-        const rt = remote.remoteTargetOf();
+        const rt = await targetOf(ctx);
         if (rt) {
             const dir = remoteRel(ctx.query.path ?? '', { allowRoot: true });
             const list = await remote.remoteList(rt, dir);
@@ -193,7 +206,7 @@ export const filesList = async (ctx: AuthedCtx) => {
 export const filesRead = async (ctx: AuthedCtx) => {
     if (!canView(ctx)) return noViewPerm(ctx);
     try {
-        const rt = remote.remoteTargetOf();
+        const rt = await targetOf(ctx);
         if (rt) {
             const rel = remoteRel(ctx.query.path);
             const st = await remote.remoteStat(rt, rel);
@@ -232,7 +245,7 @@ export const filesDownload = async (ctx: AuthedCtx) => {
         return ctx.body = 'You don\'t have permission to view the server files.';
     }
     try {
-        const rt = remote.remoteTargetOf();
+        const rt = await targetOf(ctx);
         if (rt) return await remoteDownload(ctx, rt);
         const root = await getRoot();
         const rawPaths = ctx.query.path;
@@ -349,7 +362,7 @@ const remoteUploadTmp = (rt: remote.RemoteTarget, rel: string) => {
 export const filesUpload = async (ctx: AuthedCtx) => {
     if (!canWrite(ctx)) return noWritePerm(ctx);
     try {
-        const rt = remote.remoteTargetOf();
+        const rt = await targetOf(ctx);
         if (rt) return await remoteUpload(ctx, rt);
         const root = await getRoot();
         const abs = await resolveSafe(root, ctx.query.path);
@@ -647,7 +660,7 @@ export const filesAction = async (ctx: AuthedCtx) => {
     const action = (ctx as any).params.action as string;
     const body = (ctx.request.body ?? {}) as ActionBody;
     try {
-        const rt = remote.remoteTargetOf();
+        const rt = await targetOf(ctx);
         if (rt) return await remoteAction(ctx, rt, action, body);
         const root = await getRoot();
         const list = async (paths: unknown) => {

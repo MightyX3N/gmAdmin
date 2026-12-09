@@ -66,8 +66,11 @@ export class AuthedAdmin {
     /**
      * Logs an action to the console and the action logger
      */
+    /** set while the assistant does something for this admin (after they said "Do it"): the log says so */
+    public viaAssistant = false;
+
     public logAction(action: string): void {
-        txCore.logger.admin.write(this.name, action);
+        txCore.logger.admin.write(this.name, this.viaAssistant ? `${action} (with the assistant)` : action);
     };
 
     /**
@@ -75,6 +78,7 @@ export class AuthedAdmin {
      */
     public logCommand(data: string): void {
         txCore.logger.admin.write(this.name, data, 'command');
+        if (this.viaAssistant) txCore.logger.admin.writeSystem(this.name, '(that command was sent with the assistant)');
     };
 
     /**
@@ -225,9 +229,11 @@ export const normalAuthLogic = (
             }
             return successResp(vaultAdmin, sessAuth.csrfToken);
         } else if (sessAuth.type === 'cfxre') {
+            //logged in with Steam (citizenfx) or Discord: the account must still have that one linked
+            const provider = sessAuth.identifier.startsWith('discord:') ? vaultAdmin.providers.discord : vaultAdmin.providers.citizenfx;
             if (
-                typeof vaultAdmin.providers.citizenfx !== 'object'
-                || vaultAdmin.providers.citizenfx.identifier !== sessAuth.identifier
+                typeof provider !== 'object'
+                || provider.identifier !== sessAuth.identifier
             ) {
                 return failResp(`Cfxre identifier doesn't match for '${sessAuth.username}'.`);
             }

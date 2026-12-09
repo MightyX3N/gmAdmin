@@ -31,6 +31,8 @@ import { isProxy } from 'node:util/types';
 import serveStaticMw from './middlewares/serveStaticMw';
 import serveRuntimeMw from './middlewares/serveRuntimeMw';
 import consts from '@shared/consts';
+import { hostingReady, renderSitePage, sitePageFor, siteLanding } from '@modules/Hosting/sitePages';
+import { normalAuthLogic } from './authLogic';
 const console = consoleFactory(modulename);
 const nanoid = customAlphabet(dict49, 32);
 
@@ -165,6 +167,22 @@ export default class WebServer {
                     ctx.status = 404;
                     return ctx.send('Not found.');
                 } else {
+                    //the host's public website: its pages for anyone, except / which is the panel once logged in
+                    if (ctx.method === 'GET' && hostingReady()) {
+                        try {
+                            const page = sitePageFor(ctx.path);
+                            const loggedIn = normalAuthLogic(ctx.sessTools).success;
+                            //?site shows the Home page to someone logged in too (View website)
+                            const wantsSite = ctx.query.site !== undefined;
+                            if (page && (page.path !== '/' || wantsSite || (!loggedIn && siteLanding() === 'home'))) {
+                                ctx.type = 'html';
+                                ctx.body = renderSitePage(page, { loggedIn });
+                                return;
+                            }
+                        } catch (error) {
+                            console.verbose.warn(`Website page error: ${(error as Error).message}`);
+                        }
+                    }
                     return ctx.utils.serveReactIndex();
                 }
             }

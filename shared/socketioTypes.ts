@@ -20,6 +20,8 @@ export type GlobalStatusType = {
         health: FxMonitorHealth;
         healthReason: string;
         whitelist: 'disabled' | 'adminOnly' | 'approvedLicense' | 'discordMember' | 'discordRoles';
+        //gmAdmin isn't starting the server by itself until someone acts (eula: accept the game's EULA)
+        hold: { reason: 'eula' | 'crashloop', message: string } | null;
     };
     scheduler: {
         nextRelativeMs: number;

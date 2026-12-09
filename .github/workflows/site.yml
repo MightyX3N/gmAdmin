@@ -1,0 +1,54 @@
+name: Website
+
+# gmAdmin's own website on GitHub Pages (https://mightyx3n.github.io/gmAdmin/): the pages in site/,
+# every file in docs/, and install.sh + docker-compose.yml for the install command.
+# Built by scripts/site/build.mjs. Needs Settings > Pages > Source: GitHub Actions.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - site/**
+      - docs/**
+      - install.sh
+      - docker-compose.yml
+      - scripts/site/**
+      - package.json
+      - .github/workflows/site.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# one deploy at a time; a newer push wins
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # only the root's packages (the Markdown renderer), not the panel's and core's
+      - run: npm ci --workspaces=false --ignore-scripts
+      - run: node scripts/site/build.mjs _site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

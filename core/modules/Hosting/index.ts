@@ -8,7 +8,12 @@ import { hostingConfig } from './config';
 import { autoAddLocalNode, initLocalNode } from './localNode';
 import { resumeInstallWatches } from './installWatch';
 import { startUsageSampling } from './usage';
+import { startNodeHealth } from './nodeHealth';
+import { startBilling } from './billing';
+import { startAppSync } from './apps';
+import { initSitePlans } from './sitePlans';
 import { remoteRouter } from './routes/remote';
+import { joinRouter } from './routes/join';
 import { addRoutes, applicationRouter } from './routes/admin';
 import { clientRouter } from './routes/client';
 import { hostingUserFor } from './accounts';
@@ -28,6 +33,10 @@ export default class Hosting {
                 autoAddLocalNode();
                 resumeInstallWatches();
                 startUsageSampling();
+                startNodeHealth();
+                initSitePlans();
+                startBilling();
+                startAppSync();
             } catch (error) {
                 console.error(`Failed to start hosting: ${(error as Error).message}`);
             }
@@ -55,10 +64,12 @@ export default class Hosting {
         addRoutes(admin);
 
         const remote = remoteRouter();
+        const join = joinRouter();
         const app = applicationRouter();
         const client = clientRouter();
         return [
             remote.routes() as any, remote.allowedMethods() as any,
+            join.routes() as any,
             admin.routes() as any, admin.allowedMethods() as any,
             app.routes() as any, app.allowedMethods() as any,
             client.routes() as any, client.allowedMethods() as any,

@@ -133,7 +133,8 @@ export default class AdminStore {
         //Printing PIN or starting loop
         if (!adminFileExists) {
             if (!txHostConfig.defaults.account) {
-                this.addMasterPin = (Math.random() * 10000).toFixed().padStart(4, '0');
+                //the owner account is made on the setup page, only in the first 15 minutes after gmAdmin started
+                this.setupOpenedAt = Date.now();
                 this.admins = false;
             } else {
                 const { username, fivemId, password } = txHostConfig.defaults.account;
@@ -216,7 +217,7 @@ export default class AdminStore {
             permissions: [],
         };
         this.admins = [newAdmin];
-        this.addMasterPin = undefined;
+        this.setupOpenedAt = undefined;
 
         //Saving admin file
         try {
@@ -727,15 +728,27 @@ export default class AdminStore {
      * Checks if there are admins configured or not.
      * Optionally, prints the master PIN on the console.
      */
-    hasAdmins(printPin = false) {
+    hasAdmins(printNotice = false) {
         if (Array.isArray(this.admins) && this.admins.length) {
             return true;
         } else {
-            if (printPin) {
-                console.warn('Use this PIN to add a new master account: ' + chalkInversePad(this.addMasterPin));
+            if (printNotice) {
+                const left = this.setupMsLeft();
+                console.warn(left
+                    ? `Open gmAdmin in your browser to make the owner account (${Math.ceil(left / 60_000)} minutes left).`
+                    : 'The 15 minutes to make the owner account are over. Restart gmAdmin to get another 15 minutes.');
             }
             return false;
         }
+    }
+
+    /**
+     * How long the owner account can still be made (ms, 0: not anymore). The first 15 minutes after gmAdmin
+     * started without any account, like Portainer: nobody else can claim a forgotten new install later.
+     */
+    setupMsLeft() {
+        if (this.hasAdmins() || !this.setupOpenedAt) return 0;
+        return Math.max(0, this.setupOpenedAt + 15 * 60_000 - Date.now());
     }
 
 

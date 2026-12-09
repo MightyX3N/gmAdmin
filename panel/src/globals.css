@@ -46,8 +46,8 @@
         --popover-foreground: 224 10.2% 9.6%;
 
         /* Primary colors for <Button /> */
-        --primary: 224 10.2% 9.6%;
-        --primary-foreground: 224 10% 96.1%;
+        --primary: 221.2 83.2% 53.3%;
+        --primary-foreground: 0 0% 100%;
 
         /* Secondary colors for <Button /> */
         --secondary: 224 7% 86.1%;
@@ -58,7 +58,7 @@
         --muted-foreground: 224 4.7% 25.1%;
 
         /* Used for accents such as hover effects on <DropdownMenuItem>, <SelectItem>...etc */
-        --accent: 341 92.3% 49%;
+        --accent: 221.2 83.2% 53.3%;
         --accent-foreground: 0 0% 100%;
 
         /* Default border color */
@@ -68,7 +68,7 @@
         --input: 224 7% 86.1%;
 
         /* Used for focus ring */
-        --ring: 224 10.2% 9.6%;
+        --ring: 221.2 83.2% 53.3%;
 
         /* Semantic colors used for button variants and maybe more */
         /* hint and inline generated with the 50 and 600 (respectivelly) variants via https://uicolors.app/create*/
@@ -123,41 +123,41 @@
 
     .dark {
         /* Default background color of <body />...etc */
-        --background: 224 5.7% 10.4%;
+        --background: 240 5.9% 10%;
         --foreground: 224 6.7% 97.1%;
 
         /* Background color for <Card /> */
-        --card: 224 5.6% 14.1%;
+        --card: 240 3.7% 15.9%;
         --card-foreground: 224 6.7% 97.1%;
 
         /* Background color for popovers such as <DropdownMenu />, <HoverCard />, <Popover /> */
-        --popover: 224 5.7% 10.4%;
+        --popover: 240 3.7% 15.9%;
         --popover-foreground: 224 6.7% 97.1%;
 
         /* Primary colors for <Button /> */
-        --primary: 224 6.7% 97.1%;
-        --primary-foreground: 224 7.1% 11%;
+        --primary: 221.2 83.2% 53.3%;
+        --primary-foreground: 0 0% 100%;
 
         /* Secondary colors for <Button /> */
-        --secondary: 224 5.3% 26.1%;
+        --secondary: 240 5.3% 26.1%;
         --secondary-foreground: 224 6.7% 97.1%;
 
         /* Muted backgrounds such as <TabsList />, <Skeleton /> and <Switch /> */
-        --muted: 224 5% 15.7%;
-        --muted-foreground: 224 4.9% 72%;
+        --muted: 240 3.7% 15.9%;
+        --muted-foreground: 240 5% 64.9%;
 
         /* Used for accents such as hover effects on <DropdownMenuItem>, <SelectItem>...etc */
-        --accent: 341 92.3% 49%;
+        --accent: 221.2 83.2% 53.3%;
         --accent-foreground: 0 0% 100%;
 
         /* Default border color */
-        --border: 224 5.6% 21.2%;
+        --border: 240 5.3% 26.1%;
 
         /* Border color for inputs such as <Input />, <Select />, <Textarea /> */
-        --input: 224 5.3% 26.1%;
+        --input: 240 5.2% 33.9%;
 
         /* Used for focus ring */
-        --ring: 224 6.7% 97.1%;
+        --ring: 221.2 83.2% 53.3%;
 
         /* Semantic colors used for button variants and maybe more */
         /* hint generated with the 950 variant via https://uicolors.app/create*/
@@ -195,12 +195,12 @@
             - Header: 3.5rem + 1px = h-14 + border
             - Page Padding: 2rem = py-4
         */
-        --page-pt: 1rem;
+        --page-pt: 1.25rem;
         --page-pb: 0rem;
         @media (min-width: 768px) {
             --page-pb: 1rem;
         }
-        --navbar-vh: calc(3.5rem + 1px); /* h-14 + border */
+        --navbar-vh: calc(4rem + 1px); /* TopBar: h-16 + border */
         --content-offset: calc(var(--navbar-vh) + var(--page-pt)); /* navbar + pt */
         --content-vh: calc(100vh - var(--content-offset) - var(--page-pb)); /* navbar + pt + pb */
     }
@@ -277,4 +277,22 @@
     /* .dark .pattern-dots:hover {
         background-size: 21px 21px;
     } */
+}
+
+/* StackTable: a plain <table> (no classes) gets the panel's table look */
+.gm-stack table:not([class]) { width: 100%; border-collapse: collapse; font-size: 14px; }
+.gm-stack table:not([class]) th { text-align: left; color: hsl(var(--muted-foreground)); font-weight: 500; padding: 8px; border-bottom: 1px solid hsl(var(--border)); white-space: nowrap; }
+.gm-stack table:not([class]) td { padding: 10px 8px; border-bottom: 1px solid hsl(var(--border) / .7); vertical-align: middle; }
+.gm-stack table:not([class]) tbody tr:last-child td { border-bottom: 0; }
+
+/* StackTable: one card per row on narrow screens */
+@media (max-width: 639px) {
+    .gm-stack table:not([class]) td { border-bottom: 0; }
+    .gm-stack table, .gm-stack tbody, .gm-stack tr, .gm-stack td { display: block; width: 100%; }
+    .gm-stack thead { display: none; }
+    .gm-stack tr { border: 1px solid hsl(var(--border)); border-radius: 10px; padding: 6px 12px; margin-bottom: 10px; }
+    .gm-stack td { padding: 5px 0 !important; text-align: left !important; }
+    .gm-stack td[data-label]:not([data-label=""])::before { content: attr(data-label); display: block; font-size: 12px; color: hsl(var(--muted-foreground)); }
+    .gm-stack td:empty { display: none; }
+    .gm-stack td > div.justify-end { justify-content: flex-start; }
 }

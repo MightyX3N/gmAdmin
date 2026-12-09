@@ -128,10 +128,21 @@ export class WingsProcess extends EventEmitter {
                         this.stdout.write(`[node] ${String(arg ?? '')}\n`);
                         this.checkPortConflict(String(arg ?? ''));
                         break;
-                    case 'daemon error':
-                        this.stderr.write(`[node] ${String(arg ?? '')}\n`);
-                        this.checkPortConflict(String(arg ?? ''));
+                    case 'daemon error': {
+                        const text = String(arg ?? '');
+                        //right after a stop, Wings may still be finishing it: the start is sent again once it did
+                        if (this.startIt && !this.wasRunning && !this.ended && /another power action is currently being processed/i.test(text)
+                            && this.startRetries < 20) {
+                            this.startRetries++;
+                            setTimeout(() => {
+                                if (!this.wasRunning && !this.ended) this.send('set state', ['start']);
+                            }, 1000);
+                            break;
+                        }
+                        this.stderr.write(`[node] ${text}\n`);
+                        this.checkPortConflict(text);
                         break;
+                    }
                     case 'status':
                         this.onStatus(String(arg));
                         break;
@@ -154,6 +165,8 @@ export class WingsProcess extends EventEmitter {
             });
         });
     }
+
+    private startRetries = 0;
 
     private onStatus(state: string) {
         this.state = state;
