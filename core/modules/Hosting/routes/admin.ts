@@ -23,6 +23,8 @@ import { checkPlayerAddress, createLocalNode, localNodeState, nodeMachine } from
 import { capacityOf, defaultGroupId, headroomOf, measuredOf, measureNodeNow } from '../nodeHealth';
 import { cleanJoins, joinCommand, newJoinCode, type JoinRow } from './join';
 import { addBillingRoutes } from './billingAdmin';
+import { checkForUpdates, startUpdate, updateStatus } from '../updates';
+import { builtinExtensions, setDiscordStatus } from '../builtinExtensions';
 import { saveSmtp, sendTestMail, smtpSettings } from '../email';
 
 /**
@@ -478,6 +480,11 @@ export const addRoutes = (r: Router) => {
             if (t === 'picture') return { type: t, url: String(b.url ?? '').slice(0, 2000), alt: String(b.alt ?? '').slice(0, 300) };
             if (t === 'button') return { type: t, label: String(b.label ?? '').slice(0, 100), href: String(b.href ?? '').slice(0, 2000) };
             if (t === 'plans' || t === 'games') return { type: t };
+            if (t === 'cards') {
+                const items = (Array.isArray(b.items) ? b.items : []).slice(0, 24)
+                    .map((it: any) => ({ title: String(it?.title ?? '').slice(0, 200), text: String(it?.text ?? '').slice(0, 2000) }));
+                return { type: t, numbered: !!b.numbered, items };
+            }
             throw new UserError(`Unknown block: ${t}`);
         }) as Block[];
     };
@@ -761,6 +768,29 @@ export const addRoutes = (r: Router) => {
         steamApiKeySet: !!getSetting('steam_api_key'),
         smtp: smtpSettings(),
     })));
+    //MARK: Updates (Settings → Check for updates)
+    r.get('/updates', handle(async () => {
+        try {
+            return await checkForUpdates();
+        } catch (error) {
+            throw new UserError(`Couldn't check GitHub: ${(error as Error).message}`);
+        }
+    }));
+    r.post('/updates/run', handle(() => {
+        try {
+            startUpdate();
+        } catch (error) {
+            throw new UserError((error as Error).message);
+        }
+        return { success: true };
+    }));
+    r.get('/updates/status', handle(() => updateStatus()));
+    //MARK: Extensions built into gmAdmin
+    r.get('/extensions/builtin', handle(() => builtinExtensions()));
+    r.post('/extensions/builtin/discord', handle(async (ctx) => {
+        await setDiscordStatus(!!body(ctx).on);
+        return builtinExtensions();
+    }));
     r.post('/settings/test-email', handle(async (ctx) => {
         const to = String(body(ctx).to ?? '').trim();
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new UserError('Give an email address to send the test to.');

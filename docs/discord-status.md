@@ -3,7 +3,7 @@
 The Discord bot can keep a status message in a channel, updated every minute, with the server's status, players, connect command and next restart.
 To add it, type `/status add` in a channel where the bot can send messages. To remove it, use `/status remove`.
 
-To change it, go to *Settings > Discord Bot* and use the two JSON editor buttons.
+Each server has its own bot: its **Settings → Discord** (the bot token, the Discord server ID, a channel for warnings, and the status message's two JSON boxes). The host can turn Discord status off for every server in **Host area → Extensions → Discord status**.
 
 
 ## Placeholders
@@ -30,7 +30,7 @@ The default:
 ```json
 {
     "title": "{{serverName}}",
-    "description": "You can configure this embed in `gmAdmin > Settings > Discord Bot`, and edit everything from it (except footer).",
+    "description": "You can change this message in the server's Settings › Discord, and edit everything from it (except footer).",
     "fields": [
         {
             "name": "> STATUS",

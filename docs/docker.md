@@ -66,6 +66,8 @@ Everything in [env-config.md](env-config.md) works, plus the ones in [hosting.md
 
 ## Updating
 
+**Host area → Settings → Check for updates** shows whether a newer gmAdmin is published, what's new, and **Update now**, which runs the update on the machine (through Docker; with the `gmadmin` command from the install command it is `gmadmin update`, which goes back by itself if the new version doesn't start). By hand, in gmAdmin's folder:
+
 ```bash
 docker compose pull
 docker compose up -d

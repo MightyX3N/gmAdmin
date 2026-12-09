@@ -347,6 +347,17 @@ const migrations: string[] = [
         created_at INTEGER NOT NULL
     );
     CREATE INDEX assistant_use_user ON assistant_use (user_id, created_at);`,
+    //17: what admins did on each server (the server's History page)
+    `CREATE TABLE server_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id TEXT NOT NULL,
+        ts INTEGER NOT NULL,
+        by TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        text TEXT NOT NULL,
+        assistant INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX server_history_server ON server_history (server_id, id);`,
 ];
 
 export const openDb = (dataDir: string) => {

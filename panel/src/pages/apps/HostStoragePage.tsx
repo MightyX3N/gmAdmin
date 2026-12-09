@@ -9,6 +9,7 @@ import { useOpenConfirmDialog } from '@/hooks/dialogs';
 import { act, useApi } from '@/pages/hosting/api';
 import { bytesText, type BackupPlan } from './appsApi';
 import FolderPicker, { type Picked } from './FolderPicker';
+import { AgentOrError } from './AgentCard';
 
 type Usage = { total: number, free: number, used: number };
 type Share = { id: number, name: string, host: string, share: string, username: string, connected: boolean, problem?: string, usage?: Usage, usedBy: string[] | null };
@@ -73,7 +74,7 @@ export default function HostStoragePage() {
         if (p && !plan) setPlan({ root: p.root, path: p.path, when: p.when, hour: p.hour, keep: p.keep, newApps: p.newApps });
     }, [d?.backups.plan]);
     if (!d) return swr.error
-        ? <div className="rounded-xl border bg-card p-6 text-sm">{(swr.error as Error).message}</div>
+        ? <><PageHeading title="NAS & storage" sub="Your NAS for the big files; this machine keeps each app's own data." /><AgentOrError error={swr.error} onInstalled={() => swr.mutate()} /></>
         : <div className="flex justify-center py-16"><Loader2Icon className="size-8 animate-spin text-muted-foreground" /></div>;
 
     const add = async () => {

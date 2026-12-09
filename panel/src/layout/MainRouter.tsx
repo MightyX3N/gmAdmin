@@ -16,7 +16,6 @@ import BanTemplatesPage from "@/pages/BanTemplates/BanTemplatesPage";
 import SystemLogPage from "@/pages/SystemLogPage";
 import AddLegacyBanPage from "@/pages/AddLegacyBanPage";
 import PlayerDropsPage from "@/pages/PlayerDropsPage/PlayerDropsPage";
-import SettingsPage from "@/pages/Settings/SettingsPage";
 import ServerSettingsPage from "@/pages/server/ServerSettingsPage";
 import ServerDashboardPage from "@/pages/server/ServerDashboardPage";
 import UnauthorizedPage from "@/pages/UnauthorizedPage";
@@ -53,7 +52,7 @@ import { AllowlistRoute, BansRoute, PlayersRoute } from "@/pages/server/ListRout
 import { SourcePickPage } from "@/pages/server/SourcePages";
 import HostAccountsPage from "@/pages/host/HostAccountsPage";
 import HostSettingsPage from "@/pages/host/HostSettingsPage";
-import HistoryPage from "@/pages/History/HistoryPage";
+import ServerHistoryPage from "@/pages/server/ServerHistoryPage";
 import HostPlansPage from "@/pages/host/HostPlansPage";
 import HostCreditsPage from "@/pages/host/HostCreditsPage";
 import HostFreePage from "@/pages/host/HostFreePage";
@@ -71,6 +70,7 @@ import HostAppsPage from "@/pages/apps/HostAppsPage";
 import HostStoragePage from "@/pages/apps/HostStoragePage";
 import HostSharePage from "@/pages/apps/HostSharePage";
 import HostAssistantPage from "@/pages/assistant/HostAssistantPage";
+import SteamLinkPage from "@/pages/auth/SteamLinkPage";
 import HostImportPage from "@/pages/apps/HostImportPage";
 
 const OLD_PATHS: [string, string][] = [
@@ -141,6 +141,11 @@ const allRoutes: RouteType[] = [
         Page: <AccountPage />
     },
     {
+        path: '/account/steam',
+        title: 'Link Steam',
+        Page: <SteamLinkPage />
+    },
+    {
         path: '/account/billing',
         title: 'Credits & billing',
         Page: <BillingPage />
@@ -182,7 +187,7 @@ const allRoutes: RouteType[] = [
     {
         path: '/server/history',
         title: 'History',
-        Page: <HistoryPage />
+        Page: <ServerHistoryPage />
     },
     {
         path: '/insights/player-drops',
@@ -203,12 +208,6 @@ const allRoutes: RouteType[] = [
         path: '/server/settings',
         title: 'Settings',
         Page: <ServerSettingsPage />
-    },
-    {
-        path: '/server/settings/advanced',
-        title: 'More settings',
-        permission: 'settings.view',
-        Page: <SettingsPage />
     },
     {
         path: '/system/master-actions',

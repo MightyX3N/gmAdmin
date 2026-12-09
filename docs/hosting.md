@@ -112,11 +112,21 @@ The application API can do the same as the host: `POST /accounts/:id/credits` (`
 
 **Host area → Assistant** turns on an AI that answers questions in the panel (**Ask** in the top bar) and can offer changes the person makes with **Do it**.
 
-- **The AI.** Pick a provider: Anthropic (Claude), OpenAI, OpenRouter, Ollama on your own machine (empty address: this machine, port 11434), or another OpenAI-compatible API (give its address). Give the API key (not needed for Ollama); it stays on this machine. Pick a model from the provider's list and click **Test it**.
+- **The AI.** Ollama on your own machine is the default: free, and questions never leave the machine. Its address is filled in (`http://127.0.0.1:11434`) and it needs no key. When Ollama isn't there, **Install Ollama** installs it as an app (with gmAdmin's agent first if it's missing), downloads a model that fits the machine (the most popular model in Ollama's library that can use tools, at the largest size that fits in about half the free memory) and picks it. **Download another model** takes any name from Ollama's model list. The other providers: Anthropic (Claude), OpenAI, OpenRouter, or another OpenAI-compatible API (give its address); give the API key, it stays on this machine. **Test it** always works and says what's missing (an address that doesn't answer, no model, no key).
 - **Who can use it:** off, only the host, or everyone with an account. "It can make changes, after asking": it shows a card with what it will do, and only does it after **Do it**, with that person's own permissions. "It can read servers' consoles and settings": they are sent to the provider with the question.
 - **Cost:** free questions a day per account, then credits per question, and whether people without enough credits must wait until tomorrow or may ask anyway. 0 credits per question makes it free and unlimited. **Per plan** changes this for accounts with that plan (included or not, free questions or unlimited, credits after). The host's own questions aren't counted.
 - **Use:** questions this month, changes made, and about what it cost at the provider.
 - Every answer says it might not be perfect. Changes made with it show in the server's action log with "(with the assistant)".
+
+## Your website, or a page about gmAdmin
+
+With hosting on, visitors at gmAdmin's address get the host's website (Host area → Website pages). Before the host writes anything, its Home page already says something real: what people get, how it works, the games (only when there are some) and the plans (only when there are some; "See pricing" goes to them). Pages are written with blocks (headings, text, pictures, buttons, cards, the plans, the games), in HTML or in BBCode.
+
+With hosting off there's no website: visitors who aren't logged in get a page about gmAdmin (what it is, how to start) with **Log in**.
+
+## Logging in with Steam
+
+On by default (Host area → Settings). An account links its Steam account in **Your account → Link Steam** (it signs in through Steam once), or by typing its Steam ID under Identifiers. Then it can log in with Steam, its picture in the panel comes from Steam (looked up once a day; with the host's Steam Web API key, or from the public profile), and in-game admin knows its Steam ID.
 
 ## API
 

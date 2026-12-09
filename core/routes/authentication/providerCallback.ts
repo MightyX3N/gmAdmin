@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { ApiOauthCallbackErrorResp, ApiOauthCallbackResp, ReactAuthDataType } from '@shared/authApiTypes';
 import { handleOauthCallback } from './oauthMethods';
 import { getIdFromOauthNameid } from '@lib/player/idUtils';
+import { setSteamPicture } from '@modules/Hosting/steamPictures';
 const console = consoleFactory(modulename);
 
 //Helper functions
@@ -71,6 +72,7 @@ export default async function AuthProviderCallback(ctx: InitializedCtx) {
         //If the user has a picture, save it to the cache
         if (userInfo.picture) {
             txCore.cacheStore.set(`admin:picture:${vaultAdmin.name}`, userInfo.picture);
+            setSteamPicture(vaultAdmin.name, userInfo.picture, userInfo.name);
         }
 
         const authedAdmin = new AuthedAdmin(vaultAdmin, sessData.csrfToken);

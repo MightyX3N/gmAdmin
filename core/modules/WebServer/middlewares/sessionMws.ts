@@ -4,6 +4,7 @@ import { LRUCacheWithDelete } from "mnemonist";
 import { RawKoaCtx } from "../ctxTypes";
 import { Next } from "koa";
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import { Socket } from "socket.io";
 import { parse as cookieParse } from 'cookie';
 import { SetOption as KoaCookieSetOption } from "cookies";
@@ -34,10 +35,25 @@ type StoredSessionType = {
 export class SessionMemoryStorage {
     private readonly sessions = new LRUCacheWithDelete<string, StoredSessionType>(5000);
     public readonly maxAgeMs = 24 * 60 * 60 * 1000;
+    /** Kept on disk too, so restarting or updating gmAdmin doesn't log everyone out */
+    private readonly file?: string;
+    private dirty = false;
 
-    constructor(maxAgeMs?: number) {
+    constructor(maxAgeMs?: number, file?: string) {
         if (maxAgeMs) {
             this.maxAgeMs = maxAgeMs;
+        }
+        if (file) {
+            this.file = file;
+            try {
+                const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as [string, StoredSessionType][];
+                const now = Date.now();
+                for (const [key, sess] of saved) {
+                    if (isValidSessId(key) && sess?.expires > now && sess.data) this.sessions.set(key, sess);
+                }
+            } catch { /* none yet */ }
+            setInterval(() => this.save(), 10_000).unref();
+            process.on('exit', () => this.save());
         }
 
         //Cleanup every 5 mins
@@ -51,6 +67,18 @@ export class SessionMemoryStorage {
         }, 5 * 60_000);
     }
 
+    /** Writes the sessions to disk when they changed (only the account's login, readable by gmAdmin alone) */
+    save() {
+        if (!this.file || !this.dirty) return;
+        this.dirty = false;
+        try {
+            const now = Date.now();
+            const list = [...this.sessions].filter(([, s]) => s.expires > now && s.data?.auth);
+            fs.writeFileSync(this.file + '.tmp', JSON.stringify(list), { mode: 0o600 });
+            fs.renameSync(this.file + '.tmp', this.file);
+        } catch { /* next time */ }
+    }
+
     get(key: string) {
         const stored = this.sessions.get(key);
         if (!stored) return;
@@ -62,6 +90,7 @@ export class SessionMemoryStorage {
     }
 
     set(key: string, sess: ValidSessionType) {
+        this.dirty = true;
         this.sessions.set(key, {
             expires: Date.now() + this.maxAgeMs,
             data: sess,
@@ -71,6 +100,8 @@ export class SessionMemoryStorage {
     refresh(key: string) {
         const stored = this.sessions.get(key);
         if (!stored) return;
+        //on disk it's enough that the time is roughly right
+        if (stored.expires - Date.now() < this.maxAgeMs - 10 * 60_000) this.dirty = true;
         this.sessions.set(key, {
             expires: Date.now() + this.maxAgeMs,
             data: stored.data,
@@ -78,6 +109,7 @@ export class SessionMemoryStorage {
     }
 
     destroy(key: string) {
+        this.dirty = true;
         return this.sessions.delete(key);
     }
 

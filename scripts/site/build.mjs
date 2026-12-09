@@ -123,7 +123,7 @@ const docsIndex = page({
 <li>Put <a href="../docker-compose.yml" class="link"><code>docker-compose.yml</code></a> in <code>/opt/gmadmin</code> and run <code>docker compose up -d</code> there.</li>
 <li>Open <code>http://&lt;this machine&gt;:40120</code> and make your owner account within 15 minutes.</li>
 </ol>
-<p class="xs mut" style="margin:0">Apps, NAS shares and playit.gg need gmAdmin's agent on the machine too: the install command sets it up (<a href="../install.sh" class="link">see how</a>).</p>
+<p class="xs mut" style="margin:0">Apps, NAS shares and playit.gg need gmAdmin's agent on the machine too: the install command sets it up; installed by hand, click <b>Install the agent</b> in the panel.</p>
 <h2 style="margin:12px 0 0;font-size:22px">Docs</h2>
 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:12px">
 ${CARDS.map(([t, d, f, h]) => `<a href="${docLink(f, h)}" class="card" style="display:flex;flex-direction:column;gap:6px"><b>${t}</b><span class="sm mut">${d}</span></a>`).join('\n')}

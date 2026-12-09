@@ -46,7 +46,11 @@ if [ "$(id -u)" = "0" ]; then
     # gmAdmin's agent on this machine (apps, NAS, playit): its token is root's; gmAdmin gets its own copy
     if [ -f /etc/gmadmin/agent.token ]; then
         install -m 600 -o "$PUID" -g "$PGID" /etc/gmadmin/agent.token /data/.agent-token
-        export GMADMIN_AGENT_TOKEN_FILE=/data/.agent-token
+    fi
+    export GMADMIN_AGENT_TOKEN_FILE=/data/.agent-token
+    # "Install the agent" in the panel (for installs made without install.sh): done by this root helper, through Docker
+    if [ -S /var/run/docker.sock ] && [ -f /opt/gmadmin/scripts/agent-installer.js ]; then
+        PUID="$PUID" PGID="$PGID" node /opt/gmadmin/scripts/agent-installer.js >>/data/.agent-installer.log 2>&1 &
     fi
     export HOME=/home/node
     exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups "$@"

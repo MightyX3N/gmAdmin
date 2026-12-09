@@ -17,7 +17,8 @@ type Block =
     | { type: 'picture', url: string, alt?: string }
     | { type: 'button', label: string, href: string }
     | { type: 'plans' }
-    | { type: 'games' };
+    | { type: 'games' }
+    | { type: 'cards', numbered?: boolean, items: { title: string, text: string }[] };
 type PageResp = SitePage & { blocks: Block[], html: string, bbcode: string };
 
 const NEW_BLOCKS: { label: string, make: () => Block }[] = [
@@ -27,8 +28,9 @@ const NEW_BLOCKS: { label: string, make: () => Block }[] = [
     { label: 'Button', make: () => ({ type: 'button', label: '', href: '/login' }) },
     { label: 'Plans & pricing', make: () => ({ type: 'plans' }) },
     { label: 'Game list', make: () => ({ type: 'games' }) },
+    { label: 'Cards', make: () => ({ type: 'cards', numbered: false, items: [{ title: '', text: '' }] }) },
 ];
-const BLOCK_NAMES: Record<Block['type'], string> = { heading: 'Heading', text: 'Text', picture: 'Picture', button: 'Button', plans: 'Plans & pricing · automatic', games: 'Game list · automatic' };
+const BLOCK_NAMES: Record<Block['type'], string> = { heading: 'Heading', text: 'Text', picture: 'Picture', button: 'Button', plans: 'Plans & pricing · automatic', games: 'Game list · automatic', cards: 'Cards' };
 
 function BlockEditor({ block, onChange }: { block: Block, onChange: (b: Block) => void }) {
     if (block.type === 'heading') return <Input aria-label="Heading" className="text-lg font-bold" value={block.text} onChange={(e) => onChange({ ...block, text: e.target.value })} />;
@@ -45,8 +47,26 @@ function BlockEditor({ block, onChange }: { block: Block, onChange: (b: Block) =
             <Input aria-label="Button link" placeholder="/login" value={block.href} onChange={(e) => onChange({ ...block, href: e.target.value })} />
         </div>
     );
-    if (block.type === 'plans') return <div className="text-sm">Shows every plan from Host area → Plans that isn't hidden, with its prices. Nothing to type here.</div>;
-    return <div className="text-sm">Shows every game accounts can make a server of. Nothing to type here.</div>;
+    if (block.type === 'plans') return <div className="text-sm">Shows every plan from Host area → Plans that isn't hidden, with its prices. Nothing to type here. While there are no plans, it and the heading before it aren't shown.</div>;
+    if (block.type === 'cards') {
+        const setItem = (i: number, p: Partial<{ title: string, text: string }>) => onChange({ ...block, items: block.items.map((it, j) => j === i ? { ...it, ...p } : it) });
+        return (
+            <div className="flex flex-col gap-2">
+                {block.items.map((it, i) => (
+                    <div key={i} className="grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))_auto] items-start">
+                        <Input aria-label={`Card ${i + 1} title`} placeholder="Title" value={it.title} onChange={(e) => setItem(i, { title: e.target.value })} />
+                        <Input aria-label={`Card ${i + 1} text`} placeholder="Text" value={it.text} onChange={(e) => setItem(i, { text: e.target.value })} />
+                        <Button type="button" variant="outline" aria-label={`Remove card ${i + 1}`} onClick={() => onChange({ ...block, items: block.items.filter((_, j) => j !== i) })}>Remove</Button>
+                    </div>
+                ))}
+                <div className="flex gap-3 flex-wrap items-center">
+                    <Button type="button" variant="outline" onClick={() => onChange({ ...block, items: [...block.items, { title: '', text: '' }] })}>Add a card</Button>
+                    <label className="flex gap-2 items-center text-sm"><input type="checkbox" className="size-[18px] accent-blue-600" checked={!!block.numbered} onChange={(e) => onChange({ ...block, numbered: e.target.checked })} />Numbered (steps)</label>
+                </div>
+            </div>
+        );
+    }
+    return <div className="text-sm">Shows every game accounts can make a server of. Nothing to type here. While there are none, it and the heading before it aren't shown.</div>;
 }
 
 /**

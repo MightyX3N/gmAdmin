@@ -8,7 +8,7 @@ import { useOpenAccountModal } from '@/hooks/dialogs';
 import { act, useApi } from '@/pages/hosting/api';
 import { Cr, durText, num, PERIOD_ADJ, PERIODS, whenText, type Period, type Prices } from './bits';
 
-type Sub = {
+export type Sub = {
     id: number, plan: { id: number, name: string, locked: boolean, free: boolean }, period: Period | 'free' | 'host' | 'external', price: number,
     billed: 'exists' | 'running', status: 'active' | 'unpaid', graceEnds: number | null, rule: 'remove' | 'grace' | 'keep', next: number | null,
     paidLeft: number | null, servers: { id: string | null, name: string, state: string }[],
@@ -24,9 +24,9 @@ export type BillingResp = {
 
 const PERIOD_NOUN: Record<Period, string> = { hour: 'hour', day: 'day', week: 'week', month: 'month', year: 'year' };
 const subName = (s: Sub) => s.servers.length === 1 ? s.servers[0].name : s.servers.length ? `${s.plan.name} · ${s.servers.length} servers` : `${s.plan.name} (no server yet)`;
-const planText = (s: Sub) => s.period === 'free' ? s.plan.name : s.period === 'host' ? `${s.plan.name} · from the host` : s.period === 'external' ? `${s.plan.name} · paid elsewhere`
+export const planText = (s: Sub) => s.period === 'free' ? s.plan.name : s.period === 'host' ? `${s.plan.name} · from the host` : s.period === 'external' ? `${s.plan.name} · paid elsewhere`
     : `${s.plan.name} · ${PERIOD_ADJ[s.period].toLowerCase()}`;
-const costText = (s: Sub, name: string, free: BillingResp['free']) => {
+export const costText = (s: Sub, name: string, free: BillingResp['free']) => {
     if (s.period === 'free') return free ? `${durText(free.total)} a ${free.per}${free.counts === 'running' ? ' while running' : ''}` : 'Free';
     if (s.period === 'host') return 'Nothing';
     if (s.period === 'external') return 'Paid elsewhere';
@@ -78,7 +78,8 @@ export default function BillingPage() {
     const search = useSearch();
     const owner = new URLSearchParams(search).get('owner');
     const swr = useApi<BillingResp>(`/gmadmin/billing${owner ? `?owner=${owner}` : ''}`, { refreshInterval: 30_000 });
-    const [changing, setChanging] = useState<number | null>(null);
+    //?change=<plan id>: a server's Settings → Change plan opens that plan's change row
+    const [changing, setChanging] = useState<number | null>(() => Number(new URLSearchParams(search).get('change')) || null);
     const openAccount = useOpenAccountModal();
     const d = swr.data;
     if (swr.error) return <><PageHeading title="Credits & billing" /><div className="text-sm text-destructive-inline">{(swr.error as Error).message}</div></>;

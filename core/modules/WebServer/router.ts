@@ -51,6 +51,10 @@ export default () => {
     router.post('/auth/changePassword', apiAuthMw, routes.auth_changePassword);
     router.get('/auth/getIdentifiers', apiAuthMw, routes.auth_getIdentifiers);
     router.post('/auth/changeIdentifiers', apiAuthMw, routes.auth_changeIdentifiers);
+    router.get('/auth/steam', apiAuthMw, routes.auth_steamLinkInfo);
+    router.post('/auth/steam/link', apiAuthMw, routes.auth_steamLinkStart);
+    router.post('/auth/steam/link/callback', apiAuthMw, routes.auth_steamLinkCallback);
+    router.post('/auth/steam/unlink', apiAuthMw, routes.auth_steamUnlink);
 
     //Admin Manager
     router.post('/adminManager/getModal/:modalType', webAuthMw, routes.adminManager_getModal);
@@ -115,6 +119,7 @@ export default () => {
 
     //gmAdmin routes
     router.get('/gmadmin/servers', apiAuthMw, routes.gmadmin_serversList);
+    router.get('/gmadmin/history', apiAuthMw, routes.gmadmin_serverHistory);
     //home server (host): NAS, backups of apps, sharing online, moving from ZeroOS
     router.get('/gmadmin/nas/machines', apiAuthMw, routes.gmadmin_agentMachines);
     router.get('/gmadmin/nas', apiAuthMw, routes.gmadmin_nasGet);
@@ -146,6 +151,8 @@ export default () => {
     router.get('/gmadmin/import/backups', apiAuthMw, routes.gmadmin_zeroosBackups);
     router.post('/gmadmin/import/backups/:app/:file/install', apiAuthMw, routes.gmadmin_zeroosBackupInstall);
     //apps (run by gmAdmin's agent)
+    router.get('/gmadmin/agent', apiAuthMw, routes.gmadmin_agentInfo);
+    router.post('/gmadmin/agent/install', apiAuthMw, routes.gmadmin_agentInstall);
     router.get('/gmadmin/assistant', apiAuthMw, routes.gmadmin_assistantInfo);
     router.post('/gmadmin/assistant/ask', apiAuthMw, routes.gmadmin_assistantAsk);
     router.get('/gmadmin/assistant/jobs/:id', apiAuthMw, routes.gmadmin_assistantJob);
@@ -156,6 +163,9 @@ export default () => {
     router.post('/gmadmin/assistant/models', apiAuthMw, routes.gmadmin_assistantModels);
     router.post('/gmadmin/assistant/test', apiAuthMw, routes.gmadmin_assistantTest);
     router.put('/gmadmin/assistant/plans/:id', apiAuthMw, routes.gmadmin_assistantPlanSave);
+    router.get('/gmadmin/assistant/ollama', apiAuthMw, routes.gmadmin_assistantOllamaGet);
+    router.post('/gmadmin/assistant/ollama/install', apiAuthMw, routes.gmadmin_assistantOllamaInstall);
+    router.post('/gmadmin/assistant/ollama/pull', apiAuthMw, routes.gmadmin_assistantOllamaPull);
     router.get('/gmadmin/store', apiAuthMw, routes.gmadmin_storeList);
     router.post('/gmadmin/store/check', apiAuthMw, routes.gmadmin_composeCheck);
     router.get('/gmadmin/store/:sid', apiAuthMw, routes.gmadmin_storeApp);

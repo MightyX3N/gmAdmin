@@ -1,4 +1,5 @@
 const modulename = 'WebServer:gmAdmin';
+import { discordStatusOn } from '@modules/Hosting/builtinExtensions';
 import { sfs } from '@modules/Hosting/serverFs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -77,6 +78,9 @@ export const gameGet = async (ctx: AuthedCtx) => {
         serverPath: txConfig.server.dataPath,
         cfgPath: txConfig.server.cfgPath,
         startupArgs: txConfig.server.startupArgs,
+        capabilities: adapter.capabilities,
+        //the host's Discord status extension (each server's own bot is in its Settings → Discord)
+        discordStatus: discordStatusOn(),
     });
 };
 

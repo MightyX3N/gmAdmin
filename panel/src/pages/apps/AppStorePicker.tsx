@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Section, Tag } from '@/components/gm/bits';
 import { useApi } from '@/pages/hosting/api';
+import { AgentOrError } from './AgentCard';
 
 export type StoreItem = { id: string, name: string, shortDesc: string, verified: boolean, categories: string[], catalog: string, forAccounts?: boolean };
 export type StoreResp = { apps: StoreItem[], categories: string[], total: number, loading: boolean, isHost: boolean };
@@ -21,7 +22,7 @@ export default function AppStorePicker() {
         <Input aria-label="Search apps" placeholder="Search apps" className="max-w-[420px]" value={search} onChange={(e) => { setSearch(e.target.value); setShown(60); }} />
         <Section title="Apps">
             {swr.error ? (
-                <div className="text-sm text-red-300">{(swr.error as Error).message}</div>
+                <AgentOrError error={swr.error} onInstalled={() => swr.mutate()} />
             ) : !swr.data ? (
                 <Loader2Icon className="size-6 animate-spin text-muted-foreground" />
             ) : swr.data.loading && !apps.length ? (

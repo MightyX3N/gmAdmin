@@ -1,4 +1,5 @@
 const modulename = 'DiscordBot';
+import { discordStatusOn } from '@modules/Hosting/builtinExtensions';
 import Discord, { ActivityType, ChannelType, Client, EmbedBuilder, GatewayIntentBits } from 'discord.js';
 import slashCommands from './slash';
 import interactionCreateHandler from './interactionCreateHandler';
@@ -65,6 +66,11 @@ export default class DiscordBot {
     #lastExplicitStatus = DiscordBotStatus.Disabled;
 
 
+    /** Its settings say on, and the host has the Discord status extension on */
+    get isOn() {
+        return !!txConfig.discordBot.enabled && discordStatusOn();
+    }
+
     constructor() {
         // FIXME: Hacky solution to fix the issue with disallowed intents
         // Remove this when issue below is fixed 
@@ -76,14 +82,14 @@ export default class DiscordBot {
         });
 
         setImmediate(() => {
-            if (txConfig.discordBot.enabled) {
+            if (this.isOn) {
                 this.startBot()?.catch((e) => { });
             }
         });
 
         //Cron
         setInterval(() => {
-            if (txConfig.discordBot.enabled) {
+            if (this.isOn) {
                 this.updateBotStatus().catch((e) => { });
             }
         }, 60_000);
@@ -135,7 +141,7 @@ export default class DiscordBot {
      * Passthrough to discord.js websocket status
      */
     get status(): DiscordBotStatus {
-        if (!txConfig.discordBot.enabled) {
+        if (!this.isOn) {
             return DiscordBotStatus.Disabled;
         } else if (this.#client?.ws.status === Discord.Status.Ready) {
             return DiscordBotStatus.Ready;
@@ -159,7 +165,7 @@ export default class DiscordBot {
      * Send an announcement to the configured channel
      */
     async sendAnnouncement(content: AnnouncementType) {
-        if (!txConfig.discordBot.enabled) return;
+        if (!this.isOn) return;
         if (
             !txConfig.discordBot.warningsChannel
             || !this.#client?.isReady()
@@ -236,7 +242,7 @@ export default class DiscordBot {
     startBot(botCfg?: SpawnConfig) {
         const isConfigSaveAttempt = !!botCfg;
         botCfg ??= {
-            enabled: txConfig.discordBot.enabled,
+            enabled: this.isOn,
             token: txConfig.discordBot.token,
             guild: txConfig.discordBot.guild,
             warningsChannel: txConfig.discordBot.warningsChannel,
@@ -426,7 +432,7 @@ export default class DiscordBot {
      * Refreshes the bot guild member cache
      */
     async refreshMemberCache() {
-        if (!txConfig.discordBot.enabled) throw new Error(`discord bot is disabled`);
+        if (!this.isOn) throw new Error(`discord bot is disabled`);
         if (!this.#client?.isReady()) throw new Error(`discord bot not ready yet`);
         if (!this.guild) throw new Error(`guild not resolved`);
 
@@ -449,7 +455,7 @@ export default class DiscordBot {
      * Return if an ID is a guild member, and their roles
      */
     async resolveMemberRoles(uid: string) {
-        if (!txConfig.discordBot.enabled) throw new Error(`discord bot is disabled`);
+        if (!this.isOn) throw new Error(`discord bot is disabled`);
         if (!this.#client?.isReady()) throw new Error(`discord bot not ready yet`);
         if (!this.guild) throw new Error(`guild not resolved`);
 

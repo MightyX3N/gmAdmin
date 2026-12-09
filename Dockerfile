@@ -72,6 +72,7 @@ RUN cp "/opt/gmadmin/agent/gmadmin-agent-linux-$(dpkg --print-architecture)" /us
 COPY --chmod=755 scripts/docker/entrypoint.sh /usr/local/bin/gmadmin-entrypoint
 # the machine's `gmadmin` command: install.sh and `gmadmin update` take it from here
 COPY --chmod=755 scripts/gmadmin /opt/gmadmin/scripts/gmadmin
+COPY scripts/docker/agent-installer.js /opt/gmadmin/scripts/agent-installer.js
 
 ENV PUID=1000 \
     PGID=1000 \

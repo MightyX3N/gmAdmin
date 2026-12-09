@@ -109,6 +109,8 @@ fs.writeFileSync(path.join(dist, 'package.json'), JSON.stringify({
     version,
     type: 'commonjs',
     private: true,
+    //gmAdmin's own repository (the landing page links to its website and docs)
+    homepage: rootPkg.homepage,
 }, null, 2));
 //Which commit this build is (shown in the panel, so a published image can be checked)
 {

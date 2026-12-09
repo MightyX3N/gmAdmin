@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PageHeading, Section, StackTable, Tag } from '@/components/gm/bits';
-import { act, api, useApi } from '@/pages/hosting/api';
+import { act, api, formatMb, useApi } from '@/pages/hosting/api';
 import { CheckRow, RadioCard, SelectField, num } from '@/pages/billing/bits';
 
 type Settings = {
@@ -12,6 +12,8 @@ type Settings = {
     free: number, cost: number, whenShort: 'stop' | 'allow',
 };
 type PlanA = { id: number, name: string, set: boolean, included: boolean, free: number | null, cost: number };
+type OllamaJob = { state: 'running' | 'done' | 'failed', step: string, pct?: number, model?: string, note?: string, error?: string };
+type OllamaResp = { job: OllamaJob | null, freeMb: number | null };
 type Resp = {
     settings: Settings, hasKey: boolean, providers: { id: string, name: string, url: string, needsKey: boolean }[],
     plans: PlanA[], stats: { questions: number, changes: number, usd: number, unpriced: number }, creditsName: string,
@@ -80,14 +82,25 @@ export default function HostAssistantPage() {
     const [nums, setNums] = useState({ free: '', cost: '' });
     const [models, setModels] = useState<string[] | null>(null);
     const [modelsNote, setModelsNote] = useState('');
+    const [checked, setChecked] = useState(false);
     const [test, setTest] = useState<{ busy: boolean, ok?: boolean, text?: string }>({ busy: false });
     const [editPlan, setEditPlan] = useState<PlanA | null>(null);
+    const [pullName, setPullName] = useState('');
+    const ollamaSwr = useApi<OllamaResp>(s?.provider === 'ollama' ? '/gmadmin/assistant/ollama' : null, { refreshInterval: (d) => d?.job?.state === 'running' ? 1500 : 0 });
+    const ojob = ollamaSwr.data?.job;
 
     useEffect(() => {
         if (!data || s) return;
         setS(data.settings);
         setNums({ free: String(data.settings.free), cost: String(data.settings.cost) });
     }, [data]);
+
+    //Install Ollama or a download finished: the settings it saved (address, model) and its models
+    useEffect(() => {
+        if (ojob?.state !== 'done') return;
+        swr.mutate().then((fresh) => { if (fresh) setS((cur) => cur && ({ ...cur, url: fresh.settings.url, model: fresh.settings.model })); });
+        loadModels();
+    }, [ojob?.state, ojob?.model]);
 
     //the models the provider has (with the key typed in, or the saved one)
     const provider = data?.providers.find((p) => p.id === s?.provider);
@@ -107,6 +120,7 @@ export default function HostAssistantPage() {
             setModels(null);
             setModelsNote((error as Error).message);
         }
+        setChecked(true);
     };
     useEffect(() => {
         const t = setTimeout(loadModels, 500);
@@ -119,6 +133,8 @@ export default function HostAssistantPage() {
     </>;
     const set = (p: Partial<Settings>) => setS({ ...s, ...p });
     const showUrl = s.provider === 'ollama' || s.provider === 'custom';
+    //Ollama answered with its model list (an empty one included)
+    const ollamaUp = s.provider === 'ollama' && models !== null;
 
     const save = async () => {
         const out = await act('PUT', '/gmadmin/assistant/settings', {
@@ -132,7 +148,7 @@ export default function HostAssistantPage() {
     const runTest = async () => {
         setTest({ busy: true });
         try {
-            const out = await api<{ seconds: number }>('POST', '/gmadmin/assistant/test', { provider: s.provider, url: s.url, model: s.model, key: key || undefined });
+            const out = await api<{ seconds: number }>('POST', '/gmadmin/assistant/test', { provider: s.provider, url: s.url || provider?.url || '', model: s.model, key: key || undefined });
             setTest({ busy: false, ok: true, text: `Works · answered in ${out.seconds.toLocaleString('en-US')} s` });
         } catch (error) {
             setTest({ busy: false, ok: false, text: (error as Error).message });
@@ -145,23 +161,28 @@ export default function HostAssistantPage() {
             actions={<Button className="bg-amber-500 hover:bg-amber-400 text-amber-950" onClick={save}>Save</Button>} />
         <Section title="The AI">
             <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
-                <SelectField id="as-provider" label="AI provider" value={s.provider} onChange={(v) => { if (v === s.provider) return; set({ provider: v, url: '', model: '' }); setModels(null); setTest({ busy: false }); }}
+                <SelectField id="as-provider" label="AI provider" value={s.provider} onChange={(v) => { if (v === s.provider) return; set({ provider: v, url: '', model: '' }); setModels(null); setChecked(false); setTest({ busy: false }); }}
                     options={data.providers.map((p) => ({ value: p.id, label: p.name }))} />
                 {showUrl && (
                     <div className="flex flex-col gap-1.5 min-w-0">
                         <label htmlFor="as-url" className="text-sm font-medium">Address</label>
-                        <Input id="as-url" value={s.url} placeholder={provider?.url || 'https://…/v1'} onChange={(e) => set({ url: e.target.value })} />
-                        <span className="text-xs text-muted-foreground">{s.provider === 'ollama' ? 'Empty: Ollama on this machine.' : 'Where the API is.'}</span>
+                        <Input id="as-url" value={s.url || provider?.url || ''} placeholder={provider?.url || 'https://…/v1'} onChange={(e) => set({ url: e.target.value })} />
+                        <span className="text-xs text-muted-foreground">{s.provider === 'ollama' ? 'Ollama on this machine. Change it only if Ollama runs somewhere else.' : 'Where the API is.'}</span>
                     </div>
                 )}
-                <div className="flex flex-col gap-1.5 min-w-0">
-                    <label htmlFor="as-key" className="text-sm font-medium">API key</label>
-                    <Input id="as-key" type="password" autoComplete="off" value={key} placeholder={data.hasKey ? '••••••••••••••••' : ''} onChange={(e) => setKey(e.target.value)} />
-                    <span className="text-xs text-muted-foreground">Kept on this machine. Not needed for Ollama.</span>
-                </div>
-                {models ? (
+                {s.provider !== 'ollama' && (
+                    <div className="flex flex-col gap-1.5 min-w-0">
+                        <label htmlFor="as-key" className="text-sm font-medium">API key</label>
+                        <Input id="as-key" type="password" autoComplete="off" value={key} placeholder={data.hasKey ? '••••••••••••••••' : ''} onChange={(e) => setKey(e.target.value)} />
+                        <span className="text-xs text-muted-foreground">Kept on this machine.{provider?.needsKey ? '' : ' Only if the API needs one.'}</span>
+                    </div>
+                )}
+                {models && models.length ? (
                     <SelectField id="as-model" label="Model" value={s.model} onChange={(v) => set({ model: v })}
                         options={(models.includes(s.model) || !s.model ? models : [s.model, ...models]).map((m) => ({ value: m, label: m }))} />
+                ) : s.provider === 'ollama' ? (
+                    <SelectField id="as-model" label="Model" value="none" onChange={() => { }}
+                        options={[{ value: 'none', label: ollamaUp ? 'Download a model below' : 'Comes with Install Ollama' }]} />
                 ) : (
                     <div className="flex flex-col gap-1.5 min-w-0">
                         <label htmlFor="as-model" className="text-sm font-medium">Model</label>
@@ -170,8 +191,38 @@ export default function HostAssistantPage() {
                     </div>
                 )}
             </div>
+            {s.provider === 'ollama' && <p className="m-0 text-xs text-muted-foreground">Ollama needs no API key, so that field only shows for the other providers.</p>}
+            {s.provider === 'ollama' && (ojob?.state === 'running' || (checked && !ollamaUp)) && (
+                <div className="rounded-xl border border-blue-700 bg-background/40 p-4 flex flex-col gap-2.5">
+                    {ojob?.state === 'running' ? <>
+                        <b className="text-sm">{ojob.step}…</b>
+                        <div className="h-1.5 rounded-full bg-zinc-700 overflow-hidden"><div className={ojob.pct !== undefined ? 'h-full bg-blue-600 transition-[width] duration-700' : 'h-full w-1/3 bg-blue-600 animate-pulse'} style={ojob.pct !== undefined ? { width: `${ojob.pct}%` } : undefined} /></div>
+                        {ojob.note && <div className="text-sm text-muted-foreground">{ojob.note}</div>}
+                    </> : <>
+                        <b className="text-sm">Ollama isn't on this machine</b>
+                        <div className="text-sm text-zinc-300">Ollama runs AI models on your own machine: free, and questions never leave it. gmAdmin installs it as an app and downloads a model that fits this machine, then picks it here.</div>
+                        <div className="flex gap-2 flex-wrap items-center">
+                            <Button onClick={async () => { if (await act('POST', '/gmadmin/assistant/ollama/install', {})) ollamaSwr.mutate(); }}>Install Ollama</Button>
+                            <span className="text-xs text-muted-foreground">Needs gmAdmin's agent (installed with it if missing).</span>
+                        </div>
+                        {ojob?.state === 'failed' && <div className="text-sm text-red-300">It didn't install: {ojob.error}</div>}
+                    </>}
+                </div>
+            )}
+            {s.provider === 'ollama' && ollamaUp && ojob?.state !== 'running' && (
+                <div className="rounded-xl border bg-background/40 p-4 flex flex-col gap-2.5">
+                    <b className="text-sm">{models?.length ? 'Download another model' : 'Download a model'}</b>
+                    <form className="flex gap-2 flex-wrap" onSubmit={async (e) => { e.preventDefault(); if (pullName.trim() && await act('POST', '/gmadmin/assistant/ollama/pull', { model: pullName.trim() })) { setPullName(''); ollamaSwr.mutate(); } }}>
+                        <Input aria-label="Model name" placeholder="llama3.2:3b" value={pullName} onChange={(e) => setPullName(e.target.value)} className="flex-1 min-w-[200px]" />
+                        <Button type="submit" variant="outline" disabled={!pullName.trim()}>Download</Button>
+                    </form>
+                    {ojob?.state === 'done' && ojob.note && <div className="text-sm text-amber-300">{ojob.note}</div>}
+                    {ojob?.state === 'failed' && <div className="text-sm text-red-300">{ojob.error}</div>}
+                    <p className="m-0 text-xs text-muted-foreground">Names come from <a href="https://ollama.com/library" target="_blank" rel="noreferrer" className="text-blue-300 underline">Ollama's model list</a>. Smaller models answer faster{ollamaSwr.data?.freeMb ? `; this machine has ${formatMb(ollamaSwr.data.freeMb)} of RAM free` : ''}.</p>
+                </div>
+            )}
             <div className="flex gap-2 flex-wrap items-center">
-                <Button variant="outline" onClick={runTest} disabled={test.busy || !s.model}>{test.busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}Test it</Button>
+                <Button variant="outline" onClick={runTest} disabled={test.busy}>{test.busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}Test it</Button>
                 {test.text && <span className={test.ok ? 'text-sm text-green-300' : 'text-sm text-red-300'}>{test.text}</span>}
             </div>
         </Section>

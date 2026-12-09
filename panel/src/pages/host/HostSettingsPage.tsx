@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PageHeading, Section } from '@/components/gm/bits';
+import UpdatesDialog from './UpdatesDialog';
 import { useAdminPerms } from '@/hooks/auth';
 import { act, useApi } from '@/pages/hosting/api';
 
@@ -42,6 +43,7 @@ export default function HostSettingsPage() {
     const swr = useApi<HostSettings>('/hosting/settings');
     const [publicUrl, setPublicUrl] = useState('');
     const [loginSteam, setLoginSteam] = useState(false);
+    const [updatesOpen, setUpdatesOpen] = useState(false);
     const [steamKey, setSteamKey] = useState('');
     const [loginDiscord, setLoginDiscord] = useState(false);
     const [discordId, setDiscordId] = useState('');
@@ -152,8 +154,9 @@ export default function HostSettingsPage() {
                 <Button variant="outline" disabled={!hasPerm('txadmin.log.view')} onClick={go('/system/console-log')}>gmAdmin log</Button>
                 <Button variant="outline" disabled={!hasPerm('txadmin.log.view')} onClick={go('/system/action-log')}>Action log</Button>
                 <Button variant="outline" onClick={go('/system/diagnostics')}>Diagnostics report</Button>
-                <Button variant="outline" onClick={go('/system/master-actions')}>Master actions</Button>
+                <Button variant="outline" onClick={() => setUpdatesOpen(true)}>Check for updates</Button>
             </div>
         </Section>
+        <UpdatesDialog open={updatesOpen} onOpenChange={setUpdatesOpen} />
     </>;
 }

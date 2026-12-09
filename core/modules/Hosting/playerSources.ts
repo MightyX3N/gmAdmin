@@ -36,7 +36,7 @@ export type Source =
     | { type: 'query', protocol: string };
 export type Kind = 'players' | 'allowlist' | 'bans';
 export type GameSources = { players?: Source | null, allowlist?: Source | null, bans?: Source | null, ownersCanChange?: boolean };
-export type Entry = { id: string, name: string, reason?: string };
+export type Entry = { id: string, name: string, reason?: string, by?: string, at?: number, ends?: number | false, waiting?: boolean };
 
 /**
  * Compatibility gmAdmin brings for games it knows, picked by what their eggs say about themselves.
@@ -164,7 +164,14 @@ const cache = () => serverContext.current() ? (serverContext.current() as any)._
 export const readList = async (kind: Kind): Promise<{ source: Source | null, entries: Entry[], enabled?: boolean | null, note?: string, max?: number }> => {
     const { sources } = serverSources();
     const src = sources[kind] ?? null;
-    if (!src || src.type === 'builtin') return { source: src, entries: [] };
+    if (!src) return { source: src, entries: [] };
+    //games gmAdmin runs itself: their own database
+    if (src.type === 'builtin') {
+        const b = await import('./builtinLists');
+        if (kind === 'bans') return { source: src, entries: b.readBans() };
+        if (kind === 'allowlist') return { source: src, entries: b.readAllowlist(), enabled: b.allowlistOn() };
+        return { source: src, entries: [] };
+    }
     if (src.type === 'file') {
         const { entries } = await readFile(src);
         let enabled: boolean | null = null;
@@ -205,7 +212,8 @@ export const readList = async (kind: Kind): Promise<{ source: Source | null, ent
 };
 
 /** What the current server's source for this kind can do */
-export const capabilities = (src: Source | null) => {
+export const capabilities = (src: Source | null, kind?: Kind) => {
+    if (src?.type === 'builtin' && (kind === 'allowlist' || kind === 'bans')) return { list: true, add: true, remove: true, toggle: kind === 'allowlist', reason: kind === 'bans' };
     if (!src || src.type === 'builtin') return { list: false, add: false, remove: false, toggle: false, reason: false };
     if (src.type === 'file') return { list: true, add: true, remove: true, toggle: !!src.toggle, reason: !!src.reasonField };
     return { list: true, add: false, remove: false, toggle: false, reason: false };

@@ -27,7 +27,8 @@ export default class PlayersDao {
      * Searches for a player in the database by the license, returns null if not found or false in case of error
      */
     findOne(license: string): DatabasePlayerType | null {
-        if (!/[0-9A-Fa-f]{40}/.test(license)) {
+        //gmAdmin: a player's key is their SteamID64 (FiveM used a 40-character license)
+        if (!/^(?:[0-9A-Fa-f]{40}|7656119\d{10})$/.test(license)) {
             throw new Error('Invalid reference type');
         }
 

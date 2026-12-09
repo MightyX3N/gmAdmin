@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { PageHeading, Section, StackTable, StatusPill } from '@/components/gm/bits';
 import { useOpenConfirmDialog } from '@/hooks/dialogs';
 import { act, api, useApi } from '@/pages/hosting/api';
+import { AgentOrError } from './AgentCard';
 
 type Tunnel = { id: number, kind: string, appId?: string, appName?: string, serverName?: string, name: string, localPort?: number, proto: string, address: string, secure?: string, canRemove: boolean };
 type Forward = { name: string, port: number, proto: string, ok: boolean, error?: string };
@@ -77,7 +78,7 @@ export default function HostSharePage() {
         return () => clearInterval(t);
     }, [claim]);
     if (!d) return swr.error
-        ? <div className="rounded-xl border bg-card p-6 text-sm">{(swr.error as Error).message}</div>
+        ? <><PageHeading title="Sharing online" sub="Apps and servers reachable from anywhere, without touching your router." /><AgentOrError error={swr.error} onInstalled={() => swr.mutate()} /></>
         : <div className="flex justify-center py-16"><Loader2Icon className="size-8 animate-spin text-muted-foreground" /></div>;
 
     const startClaim = async () => {

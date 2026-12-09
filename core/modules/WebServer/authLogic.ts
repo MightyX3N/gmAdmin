@@ -1,4 +1,5 @@
 const modulename = 'WebServer:AuthLogic';
+import { recordHistory } from '@modules/Hosting/serverHistory';
 import { z } from "zod";
 import { txEnv } from '@core/globalData';
 import consoleFactory from '@lib/console';
@@ -6,6 +7,7 @@ import type { SessToolsType } from "./middlewares/sessionMws";
 import { ReactAuthDataType } from "@shared/authApiTypes";
 import { serverContext } from '@lib/serverContext';
 import { GLOBAL_ONLY_PERMS } from '@modules/AdminStore';
+import { steamPictureOf } from '@modules/Hosting/steamPictures';
 const console = consoleFactory(modulename);
 
 
@@ -31,8 +33,10 @@ export class AuthedAdmin {
         this.isTempPassword = (typeof vaultAdmin.password_temporary !== 'undefined');
         this.csrfToken = csrfToken;
 
+        //the picture of the admin's Steam account (linked, or typed in Your account)
+        const steamPic = steamPictureOf(vaultAdmin.name, vaultAdmin.providers?.citizenfx?.identifier);
         const cachedPfp = txCore.cacheStore.get(`admin:picture:${vaultAdmin.name}`);
-        this.profilePicture = typeof cachedPfp === 'string' ? cachedPfp : undefined;
+        this.profilePicture = steamPic ?? (typeof cachedPfp === 'string' ? cachedPfp : undefined);
     }
 
     /** Full admins (master or all permissions) manage gmAdmin itself: servers, nodes, admins... */
@@ -71,6 +75,7 @@ export class AuthedAdmin {
 
     public logAction(action: string): void {
         txCore.logger.admin.write(this.name, this.viaAssistant ? `${action} (with the assistant)` : action);
+        recordHistory(this.name, action, { assistant: this.viaAssistant });
     };
 
     /**
@@ -79,6 +84,7 @@ export class AuthedAdmin {
     public logCommand(data: string): void {
         txCore.logger.admin.write(this.name, data, 'command');
         if (this.viaAssistant) txCore.logger.admin.writeSystem(this.name, '(that command was sent with the assistant)');
+        recordHistory(this.name, data, { command: true, assistant: this.viaAssistant });
     };
 
     /**

@@ -10,6 +10,7 @@ import { RadioCard } from '@/pages/billing/bits';
 import { act, useApi } from '@/pages/hosting/api';
 import type { StoreResp } from './AppStorePicker';
 import JobDialog from './JobDialog';
+import { AgentOrError } from './AgentCard';
 
 /** Library: Games | Apps */
 export function LibraryTabs({ value }: { value: 'games' | 'apps' }) {
@@ -142,7 +143,7 @@ export default function HostAppsPage() {
         <Section title={`Apps · ${swr.data ? (search ? apps.length : swr.data.total) : '…'}`}>
             <Input aria-label="Search apps" placeholder="Search apps" className="max-w-[360px]" value={search} onChange={(e) => { setSearch(e.target.value); setShown(100); }} />
             {!swr.data ? <Loader2Icon className="size-6 animate-spin text-muted-foreground" />
-                : swr.error ? <div className="text-sm text-red-300">{(swr.error as Error).message}</div>
+                : swr.error ? <AgentOrError error={swr.error} onInstalled={() => swr.mutate()} />
                     : <>
                         <StackTable>
                             <table>

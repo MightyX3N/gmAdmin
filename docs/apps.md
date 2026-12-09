@@ -25,6 +25,14 @@ machine itself as a system service, next to Docker, because it does things a con
 shares before Docker starts apps at boot, and gives apps their own address on the home network. `install.sh` installs
 it; machines that join with the command from **Host area → Nodes** get it too.
 
+**Installed gmAdmin with its `docker-compose.yml` instead?** Then the agent isn't there yet: the Apps tab, NAS & storage,
+Sharing online, Import from ZeroOS and the first setup show **Install the agent**. gmAdmin installs it through Docker
+(a root helper in its container, `scripts/docker/agent-installer.js`, runs a short-lived container from gmAdmin's own
+image): it copies the agent and the `gmadmin` command onto the machine, installs what NAS shares need (Debian/Ubuntu),
+and starts the agent as the same systemd service `install.sh` makes. On a machine without systemd the agent runs in
+its own always-restarting container (`gmadmin-agent`) that works on the machine itself. Accounts that aren't the host
+see "Ask the host to install gmAdmin's agent".
+
 - Every app runs from its **docker-compose file as written** (`docker compose up -d`), in its own Compose project.
   gmAdmin adds only what it needs next to it: a label, the folders you picked, the app's address, its limits.
 - gmAdmin speaks to the agent over its API (`127.0.0.1:40121` on gmAdmin's own machine, port 40121 on others) with

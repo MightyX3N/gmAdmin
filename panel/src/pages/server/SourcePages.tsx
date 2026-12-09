@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { PageHeading, Section } from '@/components/gm/bits';
-import { useAdminPerms } from '@/hooks/auth';
+import { useAdminPerms, useAuth } from '@/hooks/auth';
 import { act, useApi } from '@/pages/hosting/api';
 import { txToast } from '@/components/TxToaster';
 import { useOpenConfirmDialog, useOpenPromptDialog } from '@/hooks/dialogs';
@@ -14,14 +14,15 @@ export type Kind = 'players' | 'allowlist' | 'bans';
 type Source = { type: string, path?: string, format?: string, command?: string, pattern?: string, url?: string, protocol?: string, reloadCommand?: string, addCommand?: string, removeCommand?: string, idField?: string, nameField?: string, reasonField?: string, separator?: string };
 type Can = { list: boolean, add: boolean, remove: boolean, toggle: boolean, reason: boolean };
 export type SourcesResp = { builtin: boolean, canChange: boolean, sources: Record<Kind, { source: Source | null, can: Can, own: boolean }> };
-type ListResp = { source: Source | null, entries: { id: string, name: string, reason?: string }[], enabled?: boolean | null, note?: string, can: Can, running: boolean, error?: string };
+type Entry = { id: string, name: string, reason?: string, by?: string, at?: number, ends?: number | false, waiting?: boolean };
+type ListResp = { source: Source | null, entries: Entry[], enabled?: boolean | null, note?: string, can: Can, running: boolean, error?: string };
 
 export const useSources = () => useApi<SourcesResp>('/gmadmin/player-sources');
 
 /** In words: where a list comes from */
 export const describeSource = (s: Source | null, kind: Kind) => {
     if (!s) return <>Nothing is set for this game yet.</>;
-    if (s.type === 'builtin') return <>gmAdmin's own (built into the game's gmAdmin addon).</>;
+    if (s.type === 'builtin') return kind === 'players' ? <>gmAdmin's own (built into the game's gmAdmin addon).</> : <>Kept in <b>this server's gmAdmin database</b>, by Steam ID. The game's gmAdmin addon checks it when someone joins{kind === 'bans' ? ' and kicks banned players' : ''}.</>;
     if (s.type === 'file') return <>Kept in <b><code>{s.path}</code></b> on the server{s.reloadCommand ? <>. Changes are sent with <code>{s.reloadCommand}</code></> : null}{kind === 'bans' && s.addCommand ? <>; while running, <code>{s.addCommand.split(' ')[0]}</code> and <code>{s.removeCommand?.split(' ')[0]}</code> are sent</> : null}.</>;
     if (s.type === 'command') return <>{kind === 'players' ? 'Players' : 'The list'} come{kind === 'players' ? '' : 's'} from <b>the console command <code>{s.command}</code></b>, read with a pattern.</>;
     if (s.type === 'http') return <>Read from <b><code>{s.url}</code></b>.</>;
@@ -88,10 +89,27 @@ export function SourcePlayersPage({ sources }: { sources: SourcesResp }) {
     </>;
 }
 
+/** "5 h ago", "2 days ago" (times are in seconds) */
+const ago = (ts?: number) => {
+    if (!ts) return '';
+    const s = Math.max(0, Date.now() / 1000 - ts);
+    if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return `${Math.round(s / 86400)} days ago`;
+};
+const endsText = (ends?: number | false) => {
+    if (ends === undefined) return '';
+    if (ends === false) return 'Never';
+    const s = ends - Date.now() / 1000;
+    return s < 86400 ? `in ${Math.max(1, Math.round(s / 3600))} h` : `in ${Math.round(s / 86400)} days`;
+};
+
 /** An allowlist or ban list kept in a file (or by commands) */
 export function SourceListPage({ kind, sources }: { kind: 'allowlist' | 'bans', sources: SourcesResp }) {
     const swr = useApi<ListResp>(`/gmadmin/list/${kind}`);
     const { hasPerm } = useAdminPerms();
+    const { authData } = useAuth();
+    const authName = (authData as any)?.name ?? '';
     const openConfirm = useOpenConfirmDialog();
     const openPrompt = useOpenPromptDialog();
     const [name, setName] = useState('');
@@ -100,9 +118,10 @@ export function SourceListPage({ kind, sources }: { kind: 'allowlist' | 'bans', 
     const allowed = hasPerm(kind === 'bans' ? 'players.ban' : 'players.whitelist');
     const entries = swr.data?.entries ?? [];
 
-    const add = async (who: string, reason?: string) => {
+    const builtin = swr.data?.source?.type === 'builtin';
+    const add = async (who: string, reason?: string, duration?: string) => {
         setBusy(true);
-        const out = await act<{ answer?: string | null }>('POST', `/gmadmin/list/${kind}/add`, { name: who, reason });
+        const out = await act<{ answer?: string | null }>('POST', `/gmadmin/list/${kind}/add`, { name: who, reason, duration });
         if (out) {
             setName('');
             //while the game runs it does the change itself: its answer is shown
@@ -122,8 +141,14 @@ export function SourceListPage({ kind, sources }: { kind: 'allowlist' | 'bans', 
     });
     const toggle = async (on: boolean) => { await act('POST', '/gmadmin/list/allowlist/toggle', { on }, on ? 'The allowlist is on.' : 'The allowlist is off.'); swr.mutate(); };
     const banPrompt = () => openPrompt({
-        title: 'Ban a player', message: 'Their name or ID.', placeholder: 'name', submitLabel: 'Next',
-        onSubmit: (who) => openPrompt({ title: `Ban ${who}`, message: 'The reason.', placeholder: 'reason', submitLabel: 'Ban', onSubmit: (reason) => add(who, reason) }),
+        title: 'Ban a player', message: builtin ? 'Their Steam ID, or the name of someone who played here.' : 'Their name or ID.', placeholder: builtin ? '76561198000000000' : 'name', submitLabel: 'Next',
+        onSubmit: (who) => openPrompt({
+            title: `Ban ${who}`, message: 'The reason.', placeholder: 'reason', submitLabel: builtin ? 'Next' : 'Ban',
+            onSubmit: (reason) => builtin ? openPrompt({
+                title: `Ban ${who}`, message: 'For how long? Like "2 days" or "1 week". Empty: forever.', placeholder: 'forever', submitLabel: 'Ban', required: false,
+                onSubmit: (duration) => add(who, reason, duration.trim() || 'permanent'),
+            }) : add(who, reason),
+        }),
     });
 
     return <>
@@ -138,19 +163,29 @@ export function SourceListPage({ kind, sources }: { kind: 'allowlist' | 'bans', 
         <Section title={`${kind === 'bans' ? 'Banned' : 'Players'} · ${entries.length}`}>
             {kind === 'allowlist' && can?.add && allowed && (
                 <form className="flex gap-2 flex-wrap" onSubmit={(e) => { e.preventDefault(); if (name.trim()) add(name.trim()); }}>
-                    <Input aria-label="Name or ID" placeholder="Name or ID" value={name} onChange={(e) => setName(e.target.value)} className="flex-1 min-w-[200px]" />
+                    <Input aria-label={builtin ? 'Steam ID or player name' : 'Name or ID'} placeholder={builtin ? 'Steam ID, or the name of someone who played here' : 'Name or ID'} value={name} onChange={(e) => setName(e.target.value)} className="flex-1 min-w-[200px]" />
                     <Button type="submit" disabled={busy || !name.trim()}>Add</Button>
                 </form>
             )}
             {!swr.data ? <Loader2Icon className="size-5 animate-spin text-muted-foreground" />
                 : swr.data.error ? <p className="m-0 text-sm text-destructive-inline">{swr.data.error}</p>
                     : entries.length ? (
-                        <Table head={kind === 'bans' ? ['Name', 'Reason', ''] : ['Name', 'ID', '']}>
+                        <Table head={kind === 'bans' ? (builtin ? ['Name', 'Reason', 'By', 'Ends', ''] : ['Name', 'Reason', '']) : ['Name', 'ID', '', '']}>
                             {entries.map((e) => (
                                 <tr key={e.id} className="border-b last:border-b-0">
                                     <td className="p-2.5 font-semibold">{e.name}</td>
-                                    <td className={kind === 'bans' ? 'p-2.5' : 'p-2.5 font-mono text-xs'}>{kind === 'bans' ? e.reason ?? '' : e.id}</td>
-                                    <td className="p-2.5 text-right">{can?.remove && allowed && <Button size="sm" variant="outline" onClick={() => remove(e)}>{kind === 'bans' ? 'Unban' : 'Remove'}</Button>}</td>
+                                    {kind === 'bans' ? <>
+                                        <td className="p-2.5">{e.reason ?? ''}</td>
+                                        {builtin && <td className="p-2.5 text-muted-foreground">{[e.by === authName ? 'you' : e.by, ago(e.at)].filter(Boolean).join(' · ')}</td>}
+                                        {builtin && <td className="p-2.5">{endsText(e.ends)}</td>}
+                                    </> : <>
+                                        <td className="p-2.5 font-mono text-xs">{e.waiting ? '' : e.id.replace(/^steam:/, '')}</td>
+                                        <td className="p-2.5 text-muted-foreground">{e.waiting ? `Asked to join ${ago(e.at)}` : e.by ? `Added by ${e.by === authName ? 'you' : e.by}` : ''}</td>
+                                    </>}
+                                    <td className="p-2.5 text-right whitespace-nowrap">
+                                        {e.waiting && allowed && <Button size="sm" className="mr-2" onClick={() => add(e.id)}>Let in</Button>}
+                                        {can?.remove && allowed && <Button size="sm" variant="outline" onClick={() => remove(e)}>{kind === 'bans' ? 'Unban' : e.waiting ? 'Deny' : 'Remove'}</Button>}
+                                    </td>
                                 </tr>
                             ))}
                         </Table>

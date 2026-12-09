@@ -11,7 +11,7 @@ gmAdmin is a web panel that runs game servers (every server a Docker container o
 
 | The person wants | Do this | Read |
 | --- | --- | --- |
-| Help using the panel (make a server, add an admin, allowlist, plugins, ports) | Walk them through the panel's own pages, in its words: Add server, the server's Console/Players/Allowlist/Bans/Admins/Settings, Host area | ai.md › Setting up a server for someone; permissions.md |
+| Help using the panel (make a server, add an admin, allowlist, plugins, ports, the in-game menu, the Discord bot, updating gmAdmin) | Walk them through the panel's own pages, in its words: Add server, the server's Console/Players/Allowlist/Bans/History/Admins/Settings (In-game, Bans and allowlist, Discord sections), Host area (Settings → Check for updates) | ai.md › Setting up a server for someone; permissions.md |
 | A game set up a certain way (a gamemode, plugins, files after install) | Write a **recipe** (YAML) | ai.md › Making a recipe; recipe.md |
 | A new feature in gmAdmin itself (a page, an API, a recipe step, a Lua addon) | Write an **extension** | ai.md › Making an extension; plugins.md; examples/plugins/hello-world |
 | A game that isn't in the library | Add its **egg** (Host area → Library); only write a game adapter if the egg can't do it | ai.md › Adding support for a game |

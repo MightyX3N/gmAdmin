@@ -47,7 +47,7 @@ const agentPath = (app: AppRow, rest = '') => `/api/apps/${encodeURIComponent(ap
 const storeNode = () => {
     const nodes = all<NodeRow>('SELECT * FROM nodes ORDER BY local DESC, id');
     const node = nodes.find((n) => agentOf(n));
-    if (!node) throw new UserError('gmAdmin\'s agent isn\'t installed yet, so there are no apps. Run the install command again: it adds it.');
+    if (!node) throw new UserError('gmAdmin\'s agent isn\'t installed yet, so there are no apps. The host can install it from the panel: Install the agent.');
     return node;
 };
 

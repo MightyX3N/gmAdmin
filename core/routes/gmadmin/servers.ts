@@ -1,4 +1,5 @@
 const modulename = 'WebServer:Servers';
+import { removeServerHistory, readHistory } from '@modules/Hosting/serverHistory';
 import consoleFactory from '@lib/console';
 import { recipesOff } from '@modules/Hosting/recipes';
 import { serverContext, type ServerInstance } from '@lib/serverContext';
@@ -271,9 +272,22 @@ export const serversRemove = async (ctx: AuthedCtx) => {
         //a plan with no servers left ends (nothing to pay for anymore)
         const sub = subId ? getSub(subId) : undefined;
         if (sub && !one('SELECT id FROM servers WHERE subscription_id = ? LIMIT 1', sub.id)) await endSubscription(sub, 'Its last server was removed');
+        removeServerHistory(id);
         ctx.admin.logAction(`Removed server ${id}.`);
         return ctx.send({ success: true });
     } catch (error) {
         return ctx.send({ error: (error as Error).message });
     }
+};
+
+
+/**
+ * GET /gmadmin/history?before=: what admins did on this server, newest first (100 at a time)
+ */
+export const serverHistoryGet = async (ctx: AuthedCtx) => {
+    const srvId = serverContext.current()?.id;
+    if (!srvId) return ctx.send({ error: 'No server.' });
+    const before = Number(ctx.query.before) || undefined;
+    const rows = readHistory(srvId, before, 101);
+    return ctx.send({ rows: rows.slice(0, 100), more: rows.length > 100 });
 };

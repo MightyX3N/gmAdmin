@@ -10,6 +10,7 @@ One gmAdmin runs as many servers as you like, each in its own container with its
 - **Apps and your home server:** hundreds of apps from the Runtipi and CasaOS stores in one click, or any `docker-compose.yml`, run as written. Your NAS (SMB shares, connected before apps start at boot) for the big files, picked with a folder picker. Nightly backups to the NAS you can put back, updates you can undo (and that go back by themselves when the new version doesn't start), apps with their own address on your home network, the GPU for transcoding. Moving from ZeroOS takes your apps over where they are. ([docs/apps.md](docs/apps.md))
 - **Sharing online:** apps and game servers reachable from anywhere through playit.gg (no router setup), port forwarding your router does by itself (UPnP / NAT-PMP), or a web address with HTTPS. Any port can be shared, game servers included.
 - **Assistant:** an AI in the panel (Claude, OpenAI, OpenRouter, or Ollama on your own machine) that answers questions about gmAdmin and your server, and offers changes you make with one click. The host decides who may use it and what it costs.
+- **Updates from the panel:** Check for updates shows what's new and updates gmAdmin with one click (apps and game servers keep running).
 - **Command line:** `sudo gmadmin status`, `doctor`, `update` (with automatic going back), `revert`, `reset-password`, `apps`.
 - **Many servers, any game:** a server picker in the menu, a game library with popular games first, each game's own settings on the server's Settings page, resources, reinstall. ([docs/hosting.md](docs/hosting.md))
 - **Nodes:** more machines join with one command. Each node measures what the machine uses on its own and keeps that free; nodes are put in groups, and a whole node can be given to one account.
@@ -28,7 +29,7 @@ One gmAdmin runs as many servers as you like, each in its own container with its
 - **In-game menu** (`!gmadmin`): players, goto/bring, freeze, heal, slay, noclip, god, spectate, cleanup, warn/kick/ban, announcements.
 - **Server log:** chat, deaths and anything gamemodes log with `GMADMIN.Log`.
 - **Extensions** (plugins): installed once in the Host area, they work on every server (or only servers of chosen games). They add panel pages, API routes, recipe steps, Lua addons and even other games. There's a verified list (OpenRP is the first). ([docs/plugins.md](docs/plugins.md))
-- Discord bot, CFG editor, admin logs and the rest of txAdmin's features.
+- A History page per server (everything admins did, also with the assistant), a Discord status bot per server, CFG editor, admin logs and the rest of txAdmin's features.
 
 ## Quick start
 
@@ -38,7 +39,7 @@ On a fresh Debian or Ubuntu machine (64-bit), one command:
 curl -fsSL https://mightyx3n.github.io/gmAdmin/install.sh | sudo bash
 ```
 
-It installs Docker if it isn't there, installs gmAdmin's agent (apps, NAS shares, playit.gg) as a system service, starts gmAdmin from `/opt/gmadmin` and prints the address to open. You can read [`install.sh`](install.sh) first. The same by hand, on any Linux with Docker and Compose (game servers only: apps need the agent, which the script installs):
+It installs Docker if it isn't there, installs gmAdmin's agent (apps, NAS shares, playit.gg) as a system service, starts gmAdmin from `/opt/gmadmin` and prints the address to open. You can read [`install.sh`](install.sh) first. The same by hand, on any Linux with Docker and Compose (for apps, click **Install the agent** in the panel afterwards: gmAdmin installs it through Docker):
 
 ```bash
 mkdir gmadmin && cd gmadmin

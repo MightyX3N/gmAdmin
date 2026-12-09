@@ -1,4 +1,5 @@
 const modulename = 'WebServer:SettingsPage';
+import { discordStatusOn } from '@modules/Hosting/builtinExtensions';
 import consoleFactory from '@lib/console';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -140,6 +141,12 @@ export default async function SaveSettingsConfigs(ctx: AuthedCtx) {
     //Save the changes
     try {
         const changes = txCore.configStore.saveConfigs(configChanges, ctx.admin.name);
+        //the server's History says it in the words of its Settings page
+        const words: Record<string, string> = {
+            general: 'language', server: 'server folder', bans: 'ban', whitelist: 'allowlist', discord: 'Discord',
+            'game-menu': 'in-game menu', 'game-notifications': 'in-game message',
+        };
+        ctx.admin.logAction(`Changed the ${words[cardId] ?? displayCardName.toLowerCase()} settings.`);
         if (changes.hasMatch(['server.dataPath', 'server.cfgPath'])) {
             txCore.webServer.webSocket.pushRefresh('status');
         }
@@ -301,6 +308,9 @@ const handleDiscordCard: CardHandler = async (inputConfig, sendTypedResp) => {
         }
     }
 
+    if (inputConfig.discordBot?.enabled && !discordStatusOn()) {
+        return sendTypedResp({ type: 'error', msg: 'The host turned the Discord status extension off.' });
+    }
     //If bot disabled, kill the bot and don't validate anything
     if (!inputConfig.discordBot?.enabled) {
         await txCore.discordBot.attemptBotReset(false);

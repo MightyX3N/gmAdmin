@@ -93,6 +93,7 @@ export {
     welcomeGet as gmadmin_welcomeGet,
     welcomeDone as gmadmin_welcomeDone,
     recipesList as gmadmin_recipesList,
+    serverHistoryGet as gmadmin_serverHistory,
 } from './gmadmin/servers';
 export {
     nodeServerGet as gmadmin_nodeServerGet,
@@ -226,4 +227,9 @@ export {
     assistantModels as gmadmin_assistantModels,
     assistantTest as gmadmin_assistantTest,
     assistantPlanSave as gmadmin_assistantPlanSave,
+    assistantOllamaGet as gmadmin_assistantOllamaGet,
+    assistantOllamaInstall as gmadmin_assistantOllamaInstall,
+    assistantOllamaPull as gmadmin_assistantOllamaPull,
 } from './gmadmin/assistant';
+export { steamLinkInfo as auth_steamLinkInfo, steamLinkStart as auth_steamLinkStart, steamLinkCallback as auth_steamLinkCallback, steamUnlink as auth_steamUnlink } from './authentication/steamLink';
+export { agentInfo as gmadmin_agentInfo, agentInstall as gmadmin_agentInstall } from './gmadmin/agentInstall';

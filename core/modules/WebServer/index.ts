@@ -31,7 +31,8 @@ import { isProxy } from 'node:util/types';
 import serveStaticMw from './middlewares/serveStaticMw';
 import serveRuntimeMw from './middlewares/serveRuntimeMw';
 import consts from '@shared/consts';
-import { hostingReady, renderSitePage, sitePageFor, siteLanding } from '@modules/Hosting/sitePages';
+import { hostingReady, renderLanding, renderSitePage, sitePageFor, siteLanding } from '@modules/Hosting/sitePages';
+import { hostingEnabled } from '@modules/Hosting/accounts';
 import { normalAuthLogic } from './authLogic';
 const console = consoleFactory(modulename);
 const nanoid = customAlphabet(dict49, 32);
@@ -140,7 +141,7 @@ export default class WebServer {
         });
 
         //Custom stuff
-        this.sessionStore = new SessionMemoryStorage();
+        this.sessionStore = new SessionMemoryStorage(undefined, path.join(txHostConfig.dataPath, 'sessions.json'));
         this.app.use(cacheControlMw);
         this.app.use(koaSessMw(this.sessionCookieName, this.sessionStore));
         this.app.use(ctxVarsMw);
@@ -170,8 +171,17 @@ export default class WebServer {
                     //the host's public website: its pages for anyone, except / which is the panel once logged in
                     if (ctx.method === 'GET' && hostingReady()) {
                         try {
-                            const page = sitePageFor(ctx.path);
                             const loggedIn = normalAuthLogic(ctx.sessTools).success;
+                            //not hosting other people: no website, but a page about gmAdmin at / for visitors (after the first setup)
+                            if (!hostingEnabled()) {
+                                if (!loggedIn && (ctx.path === '/' || ctx.path === '') && txCore.adminStore.hasAdmins()) {
+                                    ctx.type = 'html';
+                                    ctx.body = renderLanding();
+                                    return;
+                                }
+                                return ctx.utils.serveReactIndex();
+                            }
+                            const page = sitePageFor(ctx.path);
                             //?site shows the Home page to someone logged in too (View website)
                             const wantsSite = ctx.query.site !== undefined;
                             if (page && (page.path !== '/' || wantsSite || (!loggedIn && siteLanding() === 'home'))) {

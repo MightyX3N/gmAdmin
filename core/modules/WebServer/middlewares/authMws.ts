@@ -18,11 +18,13 @@ const SERVERLESS_PATHS = [
     /^\/gmadmin\/admins(\/hosting)?$/,
     /^\/gmadmin\/welcome$/,
     /^\/gmadmin\/recipes$/,
-    /^\/gmadmin\/(billing|plans|shares|assistant)(\/|$)/,
+    /^\/gmadmin\/(billing|plans|shares|assistant|agent)(\/|$)/,
     /^\/gmadmin\/(apps|store|folders|nas|sharing|import|app-backups|app-files)(\/|$)/,
     /^\/(legacy\/)?adminManager(\/|$)/,
     /^\/systemLog\//,
 ];
+/** A request that isn't about the server the panel looks at */
+export const isServerlessPath = (path: string) => SERVERLESS_PATHS.some((re) => re.test(path));
 const lacksServerAccess = (admin: AuthedAdmin, path: string) => {
     if (admin.canAccessServer(serverContext.current()?.id)) return false;
     return !SERVERLESS_PATHS.some((re) => re.test(path));

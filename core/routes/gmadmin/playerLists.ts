@@ -71,7 +71,7 @@ export const listGet = async (ctx: AuthedCtx) => {
     if (!KINDS.includes(kind)) return ctx.send({ error: 'Unknown list.' });
     try {
         const out = await readList(kind);
-        return ctx.send({ ...out, can: capabilities(out.source), running: !!txCore.fxRunner.child?.isAlive });
+        return ctx.send({ ...out, can: capabilities(out.source, kind), running: !!txCore.fxRunner.child?.isAlive });
     } catch (error) {
         return ctx.send({ error: (error as Error).message });
     }
@@ -84,6 +84,33 @@ export const listAction = async (ctx: AuthedCtx) => {
     if (kind !== 'allowlist' && kind !== 'bans') return ctx.send({ error: 'This list can\'t be changed.' });
     if (!ctx.admin.testPermission(PERM[kind]!, modulename)) return ctx.send({ error: 'You don\'t have permission to do that.' });
     const body = ctx.request.body as any;
+    //games gmAdmin runs itself (Garry's Mod): their own database, with Steam IDs
+    if (serverSources().sources[kind]?.type === 'builtin') {
+        const b = await import('@modules/Hosting/builtinLists');
+        try {
+            if (action === 'add' && kind === 'bans') {
+                const who = await b.addBan(ctx.admin.name, { name: String(body?.name ?? ''), reason: typeof body?.reason === 'string' ? body.reason.slice(0, 200) : undefined, duration: typeof body?.duration === 'string' ? body.duration : undefined });
+                ctx.admin.logAction(`Banned: ${who}`);
+            } else if (action === 'add') {
+                const who = await b.addAllowlist(ctx.admin.name, String(body?.name ?? ''));
+                ctx.admin.logAction(`Added to the allowlist: ${who}`);
+            } else if (action === 'remove' && kind === 'bans') {
+                b.removeBan(ctx.admin.name, String(body?.id ?? ''));
+                ctx.admin.logAction(`Unbanned: ${String(body?.name ?? body?.id ?? '')}`);
+            } else if (action === 'remove') {
+                b.removeAllowlist(ctx.admin.name, String(body?.id ?? ''));
+                ctx.admin.logAction(`Removed from the allowlist: ${String(body?.name ?? body?.id ?? '')}`);
+            } else if (action === 'toggle' && kind === 'allowlist') {
+                b.setAllowlistOn(ctx.admin.name, !!body?.on);
+                ctx.admin.logAction(`Turned the allowlist ${body?.on ? 'on' : 'off'}.`);
+            } else {
+                return ctx.send({ error: 'Unknown action.' });
+            }
+            return ctx.send({ success: true, answer: null });
+        } catch (error) {
+            return ctx.send({ error: (error as Error).message });
+        }
+    }
     try {
         let answer: string | void = undefined;
         if (action === 'add') {

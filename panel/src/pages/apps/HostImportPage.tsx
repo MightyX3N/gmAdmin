@@ -8,6 +8,7 @@ import { act, useApi } from '@/pages/hosting/api';
 import { bytesText, dateText, reachText, type Backup } from './appsApi';
 import FolderPicker, { pickedText, useFolderRoots, type Picked } from './FolderPicker';
 import JobDialog from './JobDialog';
+import { AgentOrError } from './AgentCard';
 
 type ZApp = { id: string, storeId: string, catalog: string, name: string, version: string, size: number, folders: string[] | null, net: string, lan: string, tunnels: number, takenOver?: string, problem?: string };
 type ZInfo = { found: boolean, running: boolean, apps: ZApp[], playit: boolean, backups: string, shares: string[], problem?: string };
@@ -27,7 +28,7 @@ export default function HostImportPage() {
     const bswr = useApi<{ apps: Record<string, Backup[]> }>(where ? `/gmadmin/import/backups?${new URLSearchParams({ root: where.root, path: where.path })}` : null);
     const [job, setJob] = useState<{ job: string, id: string, name: string } | null>(null);
     if (!d) return swr.error
-        ? <div className="rounded-xl border bg-card p-6 text-sm">{(swr.error as Error).message}</div>
+        ? <><PageHeading title="Import from ZeroOS" sub="Move your ZeroOS apps to gmAdmin and keep everything they have." /><AgentOrError error={swr.error} onInstalled={() => swr.mutate()} /></>
         : <div className="flex justify-center py-16"><Loader2Icon className="size-8 animate-spin text-muted-foreground" /></div>;
 
     const takeOver = (a: ZApp) => openConfirm({

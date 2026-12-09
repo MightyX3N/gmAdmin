@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'wouter';
 import { navigate } from 'wouter/use-browser-location';
 import { Loader2Icon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -11,12 +10,14 @@ import { act, useApi, type Server } from '@/pages/hosting/api';
 import { SizeInput } from '@/pages/hosting/bits';
 import { getCurrentServerId } from '@/lib/currentServer';
 import { txToast } from '@/components/TxToaster';
+import ServerMoreSettings from './ServerMoreSettings';
+import { costText, planText, type BillingResp } from '@/pages/billing/BillingPage';
 
 type SettingDef = {
     key: string, label: string, type: 'string' | 'number' | 'boolean' | 'secret', default: string | number | boolean,
     description?: string, placeholder?: string, min?: number, max?: number, requiresRestart?: boolean, fromNode?: boolean,
 };
-type GameResp = { settings: SettingDef[], values: Record<string, string | number | boolean>, onNode?: boolean };
+type GameResp = { settings: SettingDef[], values: Record<string, string | number | boolean>, onNode?: boolean, capabilities?: { inGameMenu?: boolean, joinCheck?: boolean }, discordStatus?: boolean };
 type NodeResp = { server: Server | null, canManage?: boolean };
 type RestartsResp = { schedule: string[], canEdit: boolean };
 
@@ -46,6 +47,8 @@ export default function ServerSettingsPage() {
     const nodeSwr = useApi<NodeResp>('/gmadmin/node-server');
     const gameSwr = useApi<GameResp>('/gmadmin/game');
     const restartsSwr = useApi<RestartsResp>('/gmadmin/restarts');
+    //the plan this server is paid with (the owner's billing; others don't see it)
+    const billingSwr = useApi<BillingResp>(nodeSwr.data?.server ? '/gmadmin/billing' : null, { shouldRetryOnError: false });
     const openConfirm = useOpenConfirmDialog();
     const openPrompt = useOpenPromptDialog();
 
@@ -174,6 +177,21 @@ export default function ServerSettingsPage() {
             <p className="text-xs text-muted-foreground m-0">These come from the game's own settings (its egg), so every game shows its own.</p>
             {canSaveGame ? <div><Button onClick={saveGame} disabled={!!saving}>{saving === 'game' && <Loader2Icon className="size-4 mr-2 animate-spin" />}Save</Button></div> : null}
         </Section>
+        {(() => {
+            const d = billingSwr.data;
+            const sub = d?.subs.find((x) => x.servers.some((sv) => sv.id === getCurrentServerId()));
+            if (!d || !sub) return null;
+            const next = sub.status === 'unpaid' ? 'not paid' : sub.next ? `renews ${new Date(sub.next).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : '';
+            return (
+                <Section title="Plan">
+                    <div className="text-sm" data-plan={sub.plan.name}>{[planText(sub), costText(sub, d.name, d.free), next].filter(Boolean).join(' · ')}</div>
+                    <div className="flex gap-2 flex-wrap">
+                        {d.account.mine && d.plans.length > 0 && sub.period !== 'host' && sub.period !== 'external' && <Button variant="outline" onClick={() => navigate(`/account/billing?change=${sub.id}`)}>Change plan</Button>}
+                        <Button variant="outline" onClick={() => navigate('/account/billing')}>Credits &amp; billing</Button>
+                    </div>
+                </Section>
+            );
+        })()}
         {server && (
             <Section title="Resources">
                 <div className={fieldGrid}>
@@ -196,6 +214,8 @@ export default function ServerSettingsPage() {
                 {restartsSwr.data?.canEdit && <> · <button type="button" className="text-blue-300 hover:underline" onClick={changeSchedule}>Change</button></>}
             </div>
         </Section>
+        {hasPerm('settings.view') && <ServerMoreSettings inGame={!!gameSwr.data?.capabilities?.inGameMenu} joinCheck={!!gameSwr.data?.capabilities?.joinCheck}
+            discord={!!gameSwr.data?.discordStatus} canWrite={canWriteSettings} />}
         {(canManage || (!server && hasPerm('all_permissions'))) && (
             <Section title="Danger zone">
                 <div className="flex gap-2 flex-wrap">
@@ -204,6 +224,5 @@ export default function ServerSettingsPage() {
                 </div>
             </Section>
         )}
-        {hasPerm('settings.view') && <p className="text-xs text-muted-foreground m-0"><Link href="/server/settings/advanced" className="hover:underline">More settings</Link> (bans, messages, the server's folder)</p>}
     </>;
 }

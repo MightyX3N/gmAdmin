@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
 import { Link } from 'wouter';
+import { navigate } from 'wouter/use-browser-location';
+import { switchServer } from '@/lib/currentServer';
 import { DownloadIcon, Loader2Icon, PlusIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,6 +12,8 @@ import { act, api, useApi } from '@/pages/hosting/api';
 import { txToast } from '@/components/TxToaster';
 import type { PluginsResp, InstalledPlugin } from '@/pages/gmadmin/PluginsPage';
 
+type BuiltinResp = { credits: { on: boolean }, discord: { on: boolean, servers: { id: string, name: string, setUp: boolean }[] } };
+
 const sourceTag = (p: InstalledPlugin) => p.source?.startsWith('verified:') ? 'Verified'
     : p.source?.startsWith('upload:') ? 'Uploaded' : p.source ? 'From a link' : 'Built in';
 
@@ -18,6 +22,28 @@ const sourceTag = (p: InstalledPlugin) => p.source?.startsWith('verified:') ? 'V
  */
 export default function HostExtensionsPage() {
     const swr = useApi<PluginsResp>('/gmadmin/plugins');
+    const builtinSwr = useApi<BuiltinResp>('/hosting/extensions/builtin');
+    const [discordOpen, setDiscordOpen] = useState(false);
+    const builtin = builtinSwr.data;
+    const toggleDiscord = async () => {
+        if (!builtin) return;
+        setBusy('__discord');
+        const on = !builtin.discord.on;
+        const out = await act<BuiltinResp>('POST', '/hosting/extensions/builtin/discord', { on }, on ? 'Discord status is on.' : 'Discord status is off for every server.');
+        setBusy(null);
+        if (out) builtinSwr.mutate(out, { revalidate: false });
+    };
+    const builtinCard = (key: string, name: string, desc: string, on: boolean, settings: () => void, toggle: React.ReactNode) => (
+        <article className="rounded-xl border bg-card p-4 flex flex-col gap-2 min-w-0" data-ext={key}>
+            <div className="flex gap-2 items-start"><b className="flex-1 min-w-0 [overflow-wrap:anywhere]">{name}</b><Tag tone="blue">Built in</Tag></div>
+            <div className="text-sm text-muted-foreground">{desc}</div>
+            {!on && <div className="text-xs text-muted-foreground">Turned off</div>}
+            <div className="flex gap-2 flex-wrap mt-auto pt-1">
+                <Button size="sm" variant="outline" onClick={settings}>Settings</Button>
+                {toggle}
+            </div>
+        </article>
+    );
     const openConfirm = useOpenConfirmDialog();
     const [getOpen, setGetOpen] = useState(false);
     const [busy, setBusy] = useState<string | null>(null);
@@ -66,6 +92,10 @@ export default function HostExtensionsPage() {
         />
         {!swr.data ? <div className="flex justify-center py-16"><Loader2Icon className="size-6 animate-spin text-muted-foreground" /></div> : (
             <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))]">
+                {builtinCard('credits', 'Credits', 'Credits for every account, and an API other extensions use to add them', true, () => navigate('/host/credits'), <>
+                    <Button size="sm" variant="outline" disabled>Turn off</Button>
+                    <div className="text-xs text-muted-foreground basis-full">Plans are paid with credits, so it stays on.</div>
+                </>)}
                 {installed.map((p) => (
                     <article key={p.id} className="rounded-xl border bg-card p-4 flex flex-col gap-2 min-w-0" data-ext={p.id}>
                         <div className="flex gap-2 items-start"><b className="flex-1 min-w-0 [overflow-wrap:anywhere]">{p.name}</b><Tag tone="blue">{sourceTag(p)}</Tag></div>
@@ -82,9 +112,32 @@ export default function HostExtensionsPage() {
                         </div>
                     </article>
                 ))}
-                {!installed.length && <div className="text-sm text-muted-foreground">No extensions yet. Get some, or upload one.</div>}
+                {builtin && builtinCard('discord-status', 'Discord status', 'Server status in a Discord channel', builtin.discord.on, () => setDiscordOpen(true),
+                    <Button size="sm" variant="outline" disabled={busy === '__discord'} onClick={toggleDiscord}>{busy === '__discord' && <Loader2Icon className="size-4 mr-2 animate-spin" />}{builtin.discord.on ? 'Turn off' : 'Turn on'}</Button>)}
             </div>
         )}
+        <Dialog open={discordOpen} onOpenChange={setDiscordOpen}>
+            <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+                <DialogHeader>
+                    <DialogTitle>Discord status</DialogTitle>
+                    <DialogDescription>Each server can post its status in a Discord channel with its own bot. Its owner sets it up in the server's Settings → Discord. Turned off here, no server has it.</DialogDescription>
+                </DialogHeader>
+                <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                        <thead><tr className="text-left text-muted-foreground"><th className="font-medium p-2 border-b">Server</th><th className="font-medium p-2 border-b">Discord</th><th className="border-b" /></tr></thead>
+                        <tbody>
+                            {(builtin?.discord.servers ?? []).map((sv) => (
+                                <tr key={sv.id} className="border-b last:border-0" data-discord-server={sv.id}>
+                                    <td className="p-2">{sv.name}</td>
+                                    <td className="p-2"><Tag tone={sv.setUp ? 'green' : 'plain'}>{sv.setUp ? 'Set up' : 'Not set up'}</Tag></td>
+                                    <td className="p-2 text-right"><Button size="sm" variant="outline" onClick={() => switchServer(sv.id, '/server/settings')}>Settings</Button></td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </DialogContent>
+        </Dialog>
         <Dialog open={getOpen} onOpenChange={setGetOpen}>
             <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
                 <DialogHeader>

@@ -10,10 +10,10 @@ import { UserError, type UserRow } from './servers';
 import { balanceOf, creditSettings, getPlan, spend, subsOf, type PlanRow } from './billing';
 
 export const PROVIDERS = {
+    ollama: { name: 'Ollama (on your own machine)', url: 'http://127.0.0.1:11434', needsKey: false },
     anthropic: { name: 'Anthropic (Claude)', url: '', needsKey: true },
     openai: { name: 'OpenAI', url: 'https://api.openai.com/v1', needsKey: true },
     openrouter: { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', needsKey: true },
-    ollama: { name: 'Ollama (on your own machine)', url: 'http://127.0.0.1:11434', needsKey: false },
     custom: { name: 'Another OpenAI-compatible API', url: '', needsKey: false },
 } as const;
 export type Provider = keyof typeof PROVIDERS;
@@ -32,7 +32,7 @@ export type AssistantSettings = {
     whenShort: 'stop' | 'allow';
 };
 const DEFAULTS: AssistantSettings = {
-    provider: 'anthropic', url: '', model: '', who: 'off', canChange: true, canRead: true, free: 5, cost: 2, whenShort: 'stop',
+    provider: 'ollama', url: '', model: '', who: 'off', canChange: true, canRead: true, free: 5, cost: 2, whenShort: 'stop',
 };
 const KEY_SETTING = 'assistant_key';
 
@@ -70,7 +70,6 @@ export const saveAssistantSettings = (input: any) => {
         cost: input?.cost === undefined ? cur.cost : wholeNumber(input.cost, 'Credits per question'),
         whenShort: input?.whenShort === 'allow' ? 'allow' : input?.whenShort === 'stop' ? 'stop' : cur.whenShort,
     };
-    if (next.who !== 'off' && !next.model) throw new UserError('Pick a model.');
     if (typeof input?.key === 'string') setSetting(KEY_SETTING, input.key.trim());
     setSetting('assistant_settings', JSON.stringify(next));
     return next;
@@ -369,6 +368,16 @@ export const testAssistant = async (override: Partial<AssistantSettings> & { key
     const started = Date.now();
     //a key typed in but not saved yet is tried as it is
     const s = { ...assistantSettings(), ...override };
+    const key = override.key || keyOf();
+    if (PROVIDERS[s.provider].needsKey && !key) throw new UserError('Give the API key first.');
+    if (s.provider === 'ollama') {
+        const base = (s.url || PROVIDERS.ollama.url).replace(/\/+$/, '').replace(/\/v1$/, '');
+        const tags = await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(5000) }).then((r) => r.ok ? r.json() : null).catch(() => null) as { models?: { name: string }[] } | null;
+        if (!tags) throw new UserError(`Ollama isn't answering at ${base.replace(/^https?:\/\//, '')}. Install it above, or give its address.`);
+        if (!tags.models?.length) throw new UserError('Ollama has no models yet. Download one below.');
+        if (s.model && !tags.models.some((m) => m.name === s.model)) throw new UserError(`Ollama doesn't have ${s.model}. Download it below, or pick another.`);
+    }
+    if (s.provider === 'custom' && !s.url) throw new UserError('Give the address of the API.');
     if (!s.model) throw new UserError('Pick a model.');
     const out = await converse({
         system: ['Answer with the single word: Works'],

@@ -1,4 +1,5 @@
 const modulename = 'WebServer:Assistant';
+import { historyScope } from '@modules/Hosting/serverHistory';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -22,6 +23,8 @@ import { serverSummary, serversAdd } from './servers';
 import { serverAdminsSave } from './serverAdmins';
 import { listAction } from './playerLists';
 import FXServerControls from '../fxserver/controls';
+import { appInstall } from './apps';
+import { installOllama, ollamaJob, pullOllamaModel } from '@modules/Hosting/ollamaSetup';
 
 const wrap = (fn: (ctx: AuthedCtx) => Promise<unknown> | unknown) => async (ctx: AuthedCtx) => {
     try {
@@ -413,7 +416,7 @@ export const assistantRun = wrap(async (ctx) => {
             try {
                 if (o.serverId && !srv) throw new UserError('You can\'t open that server any more.');
                 let message: string | undefined;
-                const inServer = <T>(fn: () => Promise<T>) => srv ? serverContext.run(srv, fn) : fn();
+                const inServer = <T>(fn: () => Promise<T>) => srv ? serverContext.run(srv, () => historyScope.run(true, fn)) : fn();
                 await inServer(async () => {
                     if (o.kind === 'console') {
                         if (!ctx.admin.hasPermission('console.write')) throw new UserError('You may not use the console.');
@@ -497,4 +500,39 @@ export const assistantPlanSave = wrap((ctx) => {
     const out = setPlanAssistant(Number(ctx.params.id), ctx.request.body);
     ctx.admin.logAction(`Changed what plan ${ctx.params.id} gives of the assistant.`);
     return out;
+});
+
+//MARK: Ollama on this machine
+/** GET /gmadmin/assistant/ollama: how far Install Ollama / a download is */
+export const assistantOllamaGet = wrap(async (ctx) => {
+    hostOnly(ctx);
+    //what this machine has free, for picking a model's size
+    const { one: one_ } = await import('@modules/Hosting/db');
+    const { agentOf: agentOf_, agentRequest: agentRequest_ } = await import('@modules/Hosting/agent');
+    const node = one_<any>('SELECT * FROM nodes WHERE local = 1');
+    let freeMb: number | null = null;
+    if (node && agentOf_(node)) {
+        const sys = await agentRequest_<any>(node, 'GET', '/api/system', undefined, 5000).catch(() => null);
+        if (sys?.memTotal) freeMb = Math.floor((sys.memTotal - (sys.memUsed ?? 0)) / 1024 / 1024);
+    }
+    return { job: ollamaJob(), freeMb };
+});
+/** POST /gmadmin/assistant/ollama/install */
+export const assistantOllamaInstall = wrap((ctx) => {
+    hostOnly(ctx);
+    installOllama(async (storeId) => {
+        const out = await callRoute(ctx, appInstall as any, { storeId, name: 'Ollama', net: 'home' });
+        return { id: out?.id, job: out?.job };
+    });
+    ctx.admin.logAction('Installing Ollama for the assistant.');
+    return { job: ollamaJob() };
+});
+/** POST /gmadmin/assistant/ollama/pull { model } */
+export const assistantOllamaPull = wrap((ctx) => {
+    hostOnly(ctx);
+    const model = String((ctx.request.body as any)?.model ?? '').trim();
+    if (!/^[a-z0-9][a-z0-9._\/-]*(:[a-z0-9._-]+)?$/i.test(model)) throw new UserError('Type a model name from Ollama\'s list, like llama3.2:3b.');
+    pullOllamaModel(model);
+    ctx.admin.logAction(`Downloading the model ${model} into Ollama.`);
+    return { job: ollamaJob() };
 });

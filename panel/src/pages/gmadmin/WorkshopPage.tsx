@@ -251,7 +251,7 @@ export default function WorkshopPage() {
                     <CardTitle className="text-lg">Workshop collection (the normal Garry's Mod way)</CardTitle>
                     <p className="text-sm text-muted-foreground">
                         The server downloads the collection itself with <span className="font-mono">+host_workshop_collection</span> and players get it automatically.
-                        Set the collection ID and Steam Web API key in <Link href="/settings#tab-game" className="text-accent hover:underline">Settings › Game</Link>.
+                        Set the collection ID in <Link href="/server/settings" className="text-accent hover:underline">Settings › Game</Link>, and the Steam Web API key in Host area › Settings.
                     </p>
                 </CardHeader>
                 <CardContent>

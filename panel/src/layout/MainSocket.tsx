@@ -50,8 +50,9 @@ export default function MainSocket() {
         socket.on('refreshToUpdate', function () {
             expireSession('main socketio', 'got refreshToUpdate', LogoutReasonHash.UPDATED);
         });
+        //gmAdmin restarts (or updates): logins are kept, so the page waits for it to come back
         socket.on('txAdminShuttingDown', function () {
-            expireSession('main socketio', 'got txAdminShuttingDown', LogoutReasonHash.SHUTDOWN);
+            setIsSocketOffline(true);
         });
         socket.on('status', function (status) {
             setGlobalStatus(status);

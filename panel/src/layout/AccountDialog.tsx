@@ -18,7 +18,8 @@ import consts from "@shared/consts";
 import { txToast } from "@/components/TxToaster";
 import useSWR from 'swr';
 import TxAnchor from "@/components/TxAnchor";
-import { act, useApi } from "@/pages/hosting/api";
+import { act, api, useApi } from "@/pages/hosting/api";
+import Avatar from "@/components/Avatar";
 
 
 /**
@@ -403,6 +404,7 @@ export default function AccountDialog() {
                         {authData.isTempPassword ? 'Welcome to gmAdmin!' : `Your Account - ${authData.name}`}
                     </DialogTitle>
                 </DialogHeader>
+                {!authData.isTempPassword && <SteamBlock name={authData.name} />}
                 <Tabs
                     defaultValue="password"
                     value={accountModalTab}
@@ -419,5 +421,53 @@ export default function AccountDialog() {
                 </Tabs>
             </DialogContent>
         </Dialog>
+    );
+}
+
+
+/** Your account: the Steam account it's linked to (its picture, logging in with Steam), or Link Steam */
+function SteamBlock({ name }: { name: string }) {
+    const swr = useApi<{ linked: string | null, picture: string | null, name: string | null }>('/auth/steam');
+    const [busy, setBusy] = useState(false);
+    const link = async () => {
+        setBusy(true);
+        try {
+            const out = await api<{ authUrl: string }>('POST', '/auth/steam/link', { origin: window.location.origin });
+            window.location.href = out.authUrl;
+        } catch (error) {
+            txToast.error({ title: 'Error', msg: (error as Error).message });
+            setBusy(false);
+        }
+    };
+    const unlink = async () => {
+        if (await act('POST', '/auth/steam/unlink', {}, 'Steam is unlinked.')) swr.mutate();
+    };
+    const linked = swr.data?.linked;
+    return (
+        <div className="flex flex-col gap-4 mb-2">
+            <div className="flex gap-3.5 items-center">
+                {swr.data?.picture
+                    ? <img src={swr.data.picture} alt="" className="size-16 rounded-xl object-cover" />
+                    : <Avatar className="size-16 rounded-xl text-3xl" username={name} />}
+                <div className="min-w-0">
+                    <b>{name}</b>
+                    <div className="text-sm text-muted-foreground">{swr.data?.picture ? 'Your picture comes from Steam.' : linked ? 'Your Steam picture shows here soon.' : 'Link Steam to use your Steam picture.'}</div>
+                </div>
+            </div>
+            <div className="flex flex-col gap-2">
+                <b className="text-sm">Steam</b>
+                {linked ? (
+                    <div className="flex gap-2 items-center flex-wrap text-sm">
+                        <span className="flex-1 min-w-[200px]">Linked: {swr.data?.name ? <><b>{swr.data.name}</b> ({linked})</> : <b>{linked}</b>}. You can log in with Steam.</span>
+                        <Button variant="outline" onClick={unlink}>Unlink</Button>
+                    </div>
+                ) : (
+                    <div className="flex flex-col gap-2">
+                        <div><Button onClick={link} disabled={busy || !swr.data}>Link Steam</Button></div>
+                        <p className="m-0 text-xs text-muted-foreground">Link Steam signs you in through Steam once. Then you can log in with it, your picture comes from Steam, and in-game admin works with your Steam ID.</p>
+                    </div>
+                )}
+            </div>
+        </div>
     );
 }
