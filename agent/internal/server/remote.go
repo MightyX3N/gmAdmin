@@ -133,7 +133,7 @@ func (s *Server) guardRemote(h http.Handler) http.Handler {
 			if strings.EqualFold(host, x.Host) {
 				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 				w.WriteHeader(http.StatusForbidden)
-				_, _ = w.Write([]byte("Reaching gmAdmin from outside is turned off.\n\nTurn it on at home: Settings > Sharing online > Reach gmAdmin from outside.\n"))
+				_, _ = w.Write([]byte("Reaching gmAdmin from outside is turned off.\n\nTurn it on from the local network: Settings > Sharing online > Reach gmAdmin from outside.\n"))
 				return
 			}
 		}

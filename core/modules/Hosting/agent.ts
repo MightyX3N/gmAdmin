@@ -58,7 +58,7 @@ export const agentRequest = async <T = any>(node: NodeRow, method: string, path:
     const agent = agentOf(node);
     if (!agent) {
         throw new UserError(node.local
-            ? 'gmAdmin\'s agent isn\'t installed on this machine yet (apps, NAS shares and sharing online need it). The host can install it from the panel: Install the agent.'
+            ? 'gmAdmin\'s agent isn\'t installed on this machine yet (apps, network folders and sharing online need it). The host can install it from the panel: Install the agent.'
             : `${node.name} has no gmAdmin agent. Join it again with the command from Host area → Nodes → Add a machine.`);
     }
     let resp: Response;

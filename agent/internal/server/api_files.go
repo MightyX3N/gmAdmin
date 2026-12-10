@@ -21,9 +21,9 @@ import (
 // An app's files, for gmAdmin's file manager. The API is the same as Wings' file
 // API for game servers (gmAdmin's file manager speaks both): paths are relative
 // to the app's own folder, and the folders picked on the NAS show as folders at
-// the top ("NAS - Films") when the host turned that on.
+// the top ("Network - Films") when the host turned that on.
 
-const nasPrefix = "NAS - "
+const nasPrefix = "Network - "
 
 // fileRoot is where one app's files are.
 type fileRoot struct {

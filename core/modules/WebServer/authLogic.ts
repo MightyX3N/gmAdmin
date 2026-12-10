@@ -8,6 +8,7 @@ import { ReactAuthDataType } from "@shared/authApiTypes";
 import { serverContext } from '@lib/serverContext';
 import { GLOBAL_ONLY_PERMS } from '@modules/AdminStore';
 import { steamPictureOf } from '@modules/Hosting/steamPictures';
+import { ingameAdminOf, LEVEL_PERMS } from '@modules/Hosting/builtinLists';
 const console = consoleFactory(modulename);
 
 
@@ -46,13 +47,17 @@ export class AuthedAdmin {
 
     /** If this admin can see a server at all */
     public canAccessServer(serverId: string | undefined) {
-        if (this.isFullAdmin || !this.serverPermissions) return true;
+        if (this.isFullAdmin) return true;
+        //the same permissions on every server: only when there are permissions for servers at all (an account with none
+        //sees no servers, instead of every server with nothing to do on it)
+        if (!this.serverPermissions) return this.globalPermissions.some((p) => !GLOBAL_ONLY_PERMS.includes(p));
         return !!serverId && Object.hasOwn(this.serverPermissions, serverId);
     }
 
     /** The servers this admin can see (undefined: all of them) */
     public get accessibleServerIds() {
-        if (this.isFullAdmin || !this.serverPermissions) return undefined;
+        if (this.isFullAdmin) return undefined;
+        if (!this.serverPermissions) return this.globalPermissions.some((p) => !GLOBAL_ONLY_PERMS.includes(p)) ? undefined : [];
         return Object.keys(this.serverPermissions);
     }
 
@@ -255,6 +260,25 @@ export const normalAuthLogic = (
 
 
 /**
+ * A player on a server's Admins page (no gmAdmin login of their own): an admin on that server only, with what their
+ * level allows in the in-game menu
+ */
+const ingameVaultAdmin = (srvId: string, identifiers: string[]) => {
+    try {
+        const row = ingameAdminOf(srvId, identifiers);
+        if (!row) return undefined;
+        const level = LEVEL_PERMS[row.level];
+        //"everything in the in-game menu": what the menu can do with players and the map
+        const menuPerms = Object.keys((txCore.adminStore as any).registeredPermissions ?? {})
+            .filter((p) => p.startsWith('players.') || p.startsWith('menu.') || p === 'announcement');
+        const perms = level === 'all' ? menuPerms : (level ?? []);
+        return { name: `${row.name} (in-game admin)`, master: false, permissions: [], servers: { [srvId]: perms }, providers: {} };
+    } catch {
+        return undefined;
+    }
+};
+
+/**
  * Autentication & authorization logic used in for nui requests
  */
 export const nuiAuthLogic = (
@@ -306,8 +330,10 @@ export const nuiAuthLogic = (
             return failResp('Unauthorized: empty identifier array');
         }
 
-        // Searching for admin in AdminStore
-        const vaultAdmin = txCore.adminStore.getAdminByIdentifiers(identifiers);
+        // Searching for admin in AdminStore, then in the server's own in-game admins (its Admins page)
+        let vaultAdmin = txCore.adminStore.getAdminByIdentifiers(identifiers);
+        const srvId = serverContext.current()?.id;
+        if (!vaultAdmin && srvId) vaultAdmin = ingameVaultAdmin(srvId, identifiers);
         if (!vaultAdmin) {
             if(!reqHeader['x-txadmin-identifiers'].includes('steam:')) {
                 return failResp('Unauthorized: you do not have a Steam identifier, which means the server probably has sv_lan enabled. Please disable sv_lan and restart the server to use the in-game menu.');

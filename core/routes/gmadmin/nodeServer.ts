@@ -111,7 +111,15 @@ export const nodeServerUpdate = async (ctx: AuthedCtx) => {
         if (fresh.name !== txConfig.general.serverName) {
             txCore.configStore.saveConfigs({ general: { serverName: fresh.name } }, ctx.admin.name);
         }
-        ctx.admin.logAction(`Changed the node settings of server ${serverContext.current()?.id}.`);
+        //what changed, in the History's words ("Max Players to 32")
+        const vars: any[] = serverPublic(hosted.id)?.variables ?? [];
+        const what = [
+            ...(b.environment && typeof b.environment === 'object' ? Object.entries(b.environment).map(([k, v]) => `${vars.find((x) => x.env === k)?.name ?? k} to ${String(v).slice(0, 60)}`) : []),
+            ...(b.name !== undefined ? [`the name to ${String(b.name).slice(0, 60)}`] : []),
+            ...(b.memory !== undefined ? ['the RAM'] : []), ...(b.disk !== undefined ? ['the disk'] : []), ...(b.cpu !== undefined ? ['the CPU'] : []),
+            ...(b.image !== undefined ? ['the Docker image'] : []), ...(b.ports !== undefined ? ['the ports'] : []),
+        ];
+        ctx.admin.logAction(what.length ? `Changed ${what.join(', ')}.` : `Changed the node settings of server ${serverContext.current()?.id}.`);
         return ctx.send({ success: true, server: serverPublic(hosted.id) });
     } catch (error) {
         if (error instanceof UserError) return ctx.send({ error: error.message });

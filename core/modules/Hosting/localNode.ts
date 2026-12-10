@@ -11,7 +11,7 @@ const console = consoleFactory('Hosting');
 import { randomToken } from './auth';
 import { hostingConfig } from './config';
 import { UserError } from './servers';
-import { buildNodeConfig, wingsRequest, type NodeRow } from './wings';
+import { buildNodeConfig, DEFAULT_WINGS_PORT, wingsRequest, type NodeRow } from './wings';
 
 /**
  * This machine as a node: the gmAdmin image has Wings in it, started by the container's entrypoint.
@@ -67,6 +67,8 @@ const udpFree = (port: number) => new Promise<boolean>((resolve) => {
 });
 /** Whether a port is free on this machine right now (TCP and UDP, games use both) */
 export const portFree = async (port: number) => (await tcpFree(port)) && (await udpFree(port));
+/** gmAdmin's agent on this machine */
+const AGENT_PORT = Number(new URL(process.env.GMADMIN_AGENT_URL || 'http://127.0.0.1:40121').port) || 40121;
 const firstFreePort = async (from: number, avoid: number[] = []) => {
     for (let p = from; p < from + 200; p++) {
         if (!avoid.includes(p) && await tcpFree(p)) return p;
@@ -122,7 +124,7 @@ export const initLocalNode = async () => {
         let id = getIdentity();
         if (!id) {
             //Wings isn't running yet (it waits for this config), so free ports now are free for Wings
-            const daemonPort = await firstFreePort(8080, [hostingConfig.port]);
+            const daemonPort = await firstFreePort(DEFAULT_WINGS_PORT, [hostingConfig.port, AGENT_PORT]);
             const sftpPort = await firstFreePort(2022, [hostingConfig.port, daemonPort]);
             id = {
                 uuid: crypto.randomUUID(),
@@ -133,8 +135,32 @@ export const initLocalNode = async () => {
             };
             setSetting('local_node', JSON.stringify(id));
         }
+        //Wings used to take 8080 and up, which apps want: it moves next to gmAdmin's ports, and is restarted for it
+        if (id.daemonPort < DEFAULT_WINGS_PORT) {
+            const old = id.daemonPort;
+            id = { ...id, daemonPort: await firstFreePort(DEFAULT_WINGS_PORT, [hostingConfig.port, AGENT_PORT, id.sftpPort]) };
+            setSetting('local_node', JSON.stringify(id));
+            run('UPDATE nodes SET daemon_port = ? WHERE local = 1', id.daemonPort);
+            writeConfig(id);
+            fs.writeFileSync(path.join(configDir, '.restart'), String(Date.now()));
+            console.log(`[local node] Wings moves from port ${old} to ${id.daemonPort}, so apps can have the common ports.`);
+        }
         writeConfig(id);
         console.log(`[local node] Wings config written to ${path.join(configDir, 'config.yml')} (Wings port ${id.daemonPort})`);
+        //Wings writes its config back when it starts: one that started before this saw the old port, so it is
+        //written again and Wings restarted until Wings runs with it
+        const want = id;
+        for (const wait of [5_000, 15_000, 30_000, 60_000, 120_000]) {
+            setTimeout(() => {
+                try {
+                    const doc: any = yaml.load(fs.readFileSync(path.join(configDir, 'config.yml'), 'utf8'));
+                    if (Number(doc?.api?.port) === want.daemonPort) return;
+                    writeConfig(want);
+                    fs.writeFileSync(path.join(configDir, '.restart'), String(Date.now()));
+                    console.log(`[local node] Wings had port ${doc?.api?.port}: restarting it on ${want.daemonPort}.`);
+                } catch { }
+            }, wait).unref?.();
+        }
     } catch (error) {
         console.error(`[local node] Could not write the Wings config into ${configDir}: ${(error as Error).message}`);
     }
@@ -144,7 +170,7 @@ export const initLocalNode = async () => {
 export const checkPlayerAddress = (address: string) => {
     if (!/^[A-Za-z0-9.:\[\]-]+$/.test(address)) throw new UserError('The address for players must be an IP or a domain.');
     if (/\.(local|lan|home|internal|localdomain|localhost)\.?$/i.test(address) || !address.includes('.') && !address.includes(':')) {
-        throw new UserError(`"${address}" only works inside a home network, so players can't join on it. Use your public IP or a domain.`);
+        throw new UserError(`"${address}" only works inside a local network, so players can't join on it. Use your public IP or a domain.`);
     }
 };
 

@@ -38,7 +38,7 @@ const PILLS = {
     installing: ['Installing', 'bg-blue-950 text-blue-300'],
     suspended: ['Suspended', 'bg-amber-950 text-amber-300'],
     notset: ['Not set up', 'bg-secondary text-muted-foreground'],
-    waiting: ['Waiting for the NAS', 'bg-amber-950 text-amber-300'],
+    waiting: ['Waiting for its network folder', 'bg-amber-950 text-amber-300'],
     crashed: ['Stopped unexpectedly', 'bg-red-950 text-red-300'],
     updating: ['Updating', 'bg-blue-950 text-blue-300'],
     backup: ['Backing up', 'bg-blue-950 text-blue-300'],

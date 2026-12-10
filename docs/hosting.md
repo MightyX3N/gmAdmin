@@ -45,7 +45,7 @@ Wings runs inside the gmAdmin container as root (it needs Docker's socket); gmAd
 curl -fsSL https://<gmAdmin's address>/join/<code> | sudo bash
 ```
 
-It installs Docker if it isn't there, joins gmAdmin (which gives it its Wings config) and runs Wings in a container (`gmadmin-wings`). The machine shows up on the Nodes page by itself. The command works once and for one hour; if the script stopped after joining (Docker trouble, say), running the same command again finishes it. gmAdmin's public address (Host area → Settings) must be reachable from the new machine, and gmAdmin reaches the machine on the address it called from, on port 8080 (Wings) and 2022 (SFTP). The address players use can be changed on the node's settings.
+It installs Docker if it isn't there, joins gmAdmin (which gives it its Wings config) and runs Wings in a container (`gmadmin-wings`). The machine shows up on the Nodes page by itself. The command works once and for one hour; if the script stopped after joining (Docker trouble, say), running the same command again finishes it. gmAdmin's public address (Host area → Settings) must be reachable from the new machine, and gmAdmin reaches the machine on the address it called from, on port 40122 (Wings) and 2022 (SFTP). The address players use can be changed on the node's settings.
 
 **What a node keeps free for itself.** Every minute gmAdmin asks each node's Wings what the machine has and uses. What the machine uses on its own (the system, Docker, Wings, and gmAdmin on the first machine) is everything it uses minus what its game servers use; gmAdmin keeps that much free (its highest, and for CPU its highest 5-minute average), plus a quarter, and for storage also a tenth of the disk for images and updates. Servers get the rest, and it follows the machine (more RAM, a bigger disk). A node's settings can turn this off ("Don't keep anything free on this node"); then the machine can run out of memory and stop servers when it does. Machines that don't tell Wings how big their disk is get a "Storage for servers" field instead.
 
@@ -77,7 +77,11 @@ Servers on a node have **Node settings** in their menu: name, RAM, storage, CPU,
 
 ## Admins and their servers
 
-On the **Admins** page each admin either has the same permissions on **every server**, or **only some servers**, each with its own permissions. Admins with all permissions manage gmAdmin itself (servers, nodes, the game library, admins). An admin only sees the servers they have, and is only an admin in game on those.
+A gmAdmin login either has the same permissions on **every server**, or **only some servers**, each with its own permissions. Admins with all permissions manage gmAdmin itself (servers, nodes, the game library, admins). A login only sees the servers it has; an account with no server permissions sees none. Owners let others manage their servers under their account → **Shared with others** (for some servers and apps only, if they want).
+
+A server's own **Admins** page is about admins **inside the game**, like Allowlist and Bans: Garry's Mod keeps them in the server's gmAdmin database by Steam ID, with a level (Admin: everything in the in-game menu; Moderator: message, warn, kick, ban, spectate), and they get gmAdmin's in-game menu without a gmAdmin login. Other games use a source the host sets per game in the Library (Minecraft: `ops.json`, `op`/`deop` while it runs, levels 1 to 4).
+
+**Host area → Overview** lists every server **and app** of every account, with their owner; the host can open, start and stop any of them and use all their pages. What the host changes on another account's server shows in its History as "hostadmin (the host)".
 
 ## Hosting: accounts with their own servers
 
@@ -99,7 +103,7 @@ Without plans, accounts make servers in their pool (above). With plans (**Host a
 - **Billing** runs every minute. Plans billed **while the server exists** are paid ahead for each period. Plans billed **only while it runs** pay for running time: a period when a server starts, and the next when it's used up. Removing a plan's last server ends the plan.
 - **When credits run out** (Host area → Credits & payments, or per plan): remove the servers right away; stop them and remove them after a grace period; or keep them but they can't start. Credits that come in later pay the plan right away. Accounts see a warning on **Credits & billing** a set number of days before a renewal they can't pay.
 - **Changing plans** (Credits & billing → Change): the new plan is paid now, the unused part of the old one comes back as credits.
-- **Credits**: the host gives (or takes) them on the Accounts page, or on a schedule (every day, a day of the week, a date of the month, or once) for every account, the accounts on a plan, or one account. Given credits are kept apart from paid ones and spent first, so a refund only ever covers what was paid. The rate (credits per 1 USD, EUR...) is used by payment extensions; a currency without a rate goes to **Unmatched payments**, or is converted with today's rate (ECB rates through frankfurter.dev).
+- **Credits**: the host gives (or takes) them on the Accounts page, or on a schedule (every day, a day of the week, a date of the month, or once) for every account, the accounts on a plan, or one account. Given credits are kept apart from paid ones and spent first, so a refund only ever covers what was paid. **Currency and rate** (Credits & payments) is the one currency every page shows money in: it starts as the host browser's country's currency, and the rate is credits per 1 of it. Payment extensions use it; a payment in another currency goes to **Unmatched payments**, or is converted with today's rate (ECB rates through frankfurter.dev) and shown as both ("£5.00 (DKK 44.81)").
 - **Payment extensions** turn money into credits. The **Ko-fi** extension ([plugins/kofi](../plugins/kofi)) takes Ko-fi's webhook: donations, shop items and membership tiers give credits (or a plan, while the membership runs), and the account is found by its email, its linked Discord or an account code (like `GM-7K2Q`) in the Ko-fi message, in the order the host picks. Payments it can't match go to Unmatched payments, where the host gives them to an account.
 - **Free servers** (Host area → Free servers): every account can get a server on a plan (usually a small, locked one) for free time per day, week or month, counted while it runs or while it exists, with unused time reset or carried over. When it's used up the server stops (or goes on with credits, at the plan's shortest price). The host can ask for a checked email or a linked Steam/Discord, keep free servers for accounts that don't pay, limit the games, and remove free servers not started for some days.
 - **Sharing** (top right → Shared with others): an account invites another account (by name or email) to use and manage some of its servers, make new servers on its plans (the owner pays), delete its servers, see its billing, or invite others. The invited account accepts on the same page.
@@ -112,7 +116,7 @@ The application API can do the same as the host: `POST /accounts/:id/credits` (`
 
 **Host area → Assistant** turns on an AI that answers questions in the panel (**Ask** in the top bar) and can offer changes the person makes with **Do it**.
 
-- **The AI.** Ollama on your own machine is the default: free, and questions never leave the machine. Its address is filled in (`http://127.0.0.1:11434`) and it needs no key. When Ollama isn't there, **Install Ollama** installs it as an app (with gmAdmin's agent first if it's missing), downloads a model that fits the machine (the most popular model in Ollama's library that can use tools, at the largest size that fits in about half the free memory) and picks it. **Download another model** takes any name from Ollama's model list. The other providers: Anthropic (Claude), OpenAI, OpenRouter, or another OpenAI-compatible API (give its address); give the API key, it stays on this machine. **Test it** always works and says what's missing (an address that doesn't answer, no model, no key).
+- **The AI.** Ollama on your own machine is the default: free, and questions never leave the machine. Its address is filled in (`http://127.0.0.1:11434`) and it needs no key. When Ollama isn't there, **Install Ollama** installs it as an app (with gmAdmin's agent first if it's missing), and picks a model for this machine: it times a small model, tries a few popular kinds that can use tools (each at the biggest size that still writes about 15 words a second, and the next size up, within about half the free memory), asks each a few questions where it has to use gmAdmin's tools, and keeps the one that gets them right; the others are deleted. The page says what it picked and why ("Picked qwen2.5:1.5b: it used gmAdmin's tools right in 3 of 3 questions…"). **Download another model** takes any name from Ollama's model list. The other providers: Anthropic (Claude), OpenAI, OpenRouter, or another OpenAI-compatible API (give its address); give the API key, it stays on this machine. **Test it** always works and says what's missing (an address that doesn't answer, no model, no key).
 - **Who can use it:** off, only the host, or everyone with an account. "It can make changes, after asking": it shows a card with what it will do, and only does it after **Do it**, with that person's own permissions. "It can read servers' consoles and settings": they are sent to the provider with the question.
 - **Cost:** free questions a day per account, then credits per question, and whether people without enough credits must wait until tomorrow or may ask anyway. 0 credits per question makes it free and unlimited. **Per plan** changes this for accounts with that plan (included or not, free questions or unlimited, credits after). The host's own questions aren't counted.
 - **Use:** questions this month, changes made, and about what it cost at the provider.
@@ -165,11 +169,29 @@ if (!crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers['x-gm
 - Backups and moving servers between nodes.
 - Workshop for Steam games other than Garry's Mod: each of them installs Workshop items its own way, so gmAdmin only does it where it knows how.
 
-## Sharing game servers online
+## How players reach a server: its Address page
 
-**Host area → Sharing online** shares a game server's ports through playit.gg (players join from anywhere, no router
-setup), or asks your router to forward them (UPnP / NAT-PMP). Each port gets its own tunnel. See
+Every server on a node has an **Address** page (its owner and the host):
+
+- **From anywhere:** the local network, **playit.gg** (a tunnel per port, no router setup) or **port forwarding**
+  (the router is asked with UPnP / NAT-PMP; if it doesn't answer, the page says what to set up). The host decides
+  which ways each machine offers (**Host area → Nodes → a node → How servers and apps on it can be reached**; new
+  nodes start with **Settings → New machines can be reached by**).
+- **Ports:** the game's port and extra ones (for plugins: voice chat, a web map), as extra allocations. A new port
+  is checked free on the machine (a taken one says what has it), and a free one is filled in. They count against
+  the account's ports.
+- **Name:** a name on one of the host's domains, or the owner's own domain. **Settings → Domains** holds the host's
+  domains with a Cloudflare API token each ("Edit zone DNS" for that domain), who may use them (everyone, only the
+  host, accounts on certain plans) and what names start with. gmAdmin makes the DNS records (an A record to the
+  machine, or a CNAME to the playit address; for Minecraft also an SRV record so players type only the name) and
+  removes them when the name changes or the server goes. An own domain is checked to point to the machine, and the
+  page says which records to make.
+
+**Host area → Sharing online** still shares any port or game server by hand. See
 [Apps and your home server](apps.md#sharing-online-playitgg-and-port-forwarding).
 
-Still to come: one playit tunnel per node covering a range of ports (fewer tunnels on accounts with many servers),
-and sharing set per server on its own Settings page.
+## Support
+
+**Settings → Support:** where accounts get help (a link like a Discord invite, or an email). Accounts see it as
+**Support** in their menu and on error messages ("For help, contact the host: …"). Without one, accounts get no
+Support link. gmAdmin's GitHub is only shown to the host (Support in the host's menu, and when gmAdmin itself crashes).

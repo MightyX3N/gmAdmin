@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from "@/components/ui/button";
 import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -18,6 +18,21 @@ export default function Signup() {
     const [password2, setPassword2] = useState('');
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
+    const [steamOn, setSteamOn] = useState(false);
+    useEffect(() => { fetch('/auth/signup').then((r) => r.json()).then((d) => setSteamOn(!!d?.steam)).catch(() => { }); }, []);
+    //Steam signs in once; gmAdmin makes the account from it (its name, picture and link) and logs you in
+    const steam = async () => {
+        setBusy(true);
+        setError('');
+        try {
+            const data = await (await fetch(`/auth/cfxre/redirect?origin=${encodeURIComponent(window.location.origin)}`)).json();
+            if (data?.authUrl) window.location.href = data.authUrl;
+            else { setError(data?.errorMessage ?? data?.error ?? 'Could not reach Steam.'); setBusy(false); }
+        } catch {
+            setError('Could not reach gmAdmin.');
+            setBusy(false);
+        }
+    };
 
     const submit = async () => {
         if (password !== password2) return setError('The passwords are not the same.');
@@ -63,6 +78,10 @@ export default function Signup() {
                 <Button variant="outline" disabled={busy} data-testid="signup-submit">
                     {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UserPlusIcon className="mr-2 h-4 w-4" />} Create account
                 </Button>
+                {steamOn && <>
+                    <div className="text-xs text-muted-foreground text-center">or</div>
+                    <Button type="button" variant="outline" disabled={busy} onClick={steam} data-testid="signup-steam">Sign up with Steam</Button>
+                </>}
                 <button type="button" className="text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={() => setLocation('/login')}>
                     Already have an account? Log in
                 </button>

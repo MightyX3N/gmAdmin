@@ -64,7 +64,8 @@ exports.register = (api) => {
         const s = settings();
         const amount = Number(p.amount);
         const currency = String(p.currency ?? '').toUpperCase();
-        const money = `${amount.toFixed(2)} ${currency}`;
+        //"£5.00 (DKK 44.60)": in the host's currency too, when it's another one
+        const money = pay.money ? await pay.money(amount, currency) : `${amount.toFixed(2)} ${currency}`;
         const label = p.type === 'Subscription' ? `${p.tier_name || 'Membership'} (tier)` : p.type === 'Shop Order' ? 'Shop order' : (p.type || 'Payment');
         const contact = [p.email, p.discord_username ? `Discord ${p.discord_username}` : ''].filter(Boolean).join(' · ');
         const ref = String(p.kofi_transaction_id || p.message_id || '');
@@ -105,7 +106,7 @@ exports.register = (api) => {
         if (!account || unknownCurrency) {
             const reason = !account
                 ? `No account has this email${p.discord_userid ? ' or Discord' : ''}, no code`
-                : `${currency} has no rate`;
+                : `Paid in ${currency}: payments in other currencies go here (Credits & payments → Currency and rate)`;
             pay.unmatched({ from: p.from_name || 'Anonymous', contact, paid: `${money} · ${label}`, reason, gives, ref });
             result = `Put in Unmatched payments: ${reason}.`;
         } else if (planId) {

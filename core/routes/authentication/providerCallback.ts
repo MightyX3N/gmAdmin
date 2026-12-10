@@ -7,7 +7,21 @@ import { ApiOauthCallbackErrorResp, ApiOauthCallbackResp, ReactAuthDataType } fr
 import { handleOauthCallback } from './oauthMethods';
 import { getIdFromOauthNameid } from '@lib/player/idUtils';
 import { setSteamPicture } from '@modules/Hosting/steamPictures';
+import { hostingUserFor, signupAllowed } from '@modules/Hosting/accounts';
+import consts from '@shared/consts';
+import crypto from 'node:crypto';
 const console = consoleFactory(modulename);
+
+/** An account name from the Steam name: its letters and numbers, and a number after it when it's taken */
+const freeUsernameFrom = (steamName: string | undefined, identifier: string) => {
+    let base = String(steamName ?? '').normalize('NFKD').replace(/[^\w.-]+/g, '').replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '').slice(0, 16);
+    if (base.length < 3) base = `steam${identifier.slice(-6)}`;
+    for (let n = 1; n < 1000; n++) {
+        const name = n === 1 ? base : `${base.slice(0, 16)}${n}`;
+        if (consts.regexValidFivemUsername.test(name) && !txCore.adminStore.getAdminByName(name)) return name;
+    }
+    return `steam${identifier.slice(-10)}`;
+};
 
 //Helper functions
 const bodySchema = z.object({
@@ -46,17 +60,27 @@ export default async function AuthProviderCallback(ctx: InitializedCtx) {
 
     //Check & Login user
     try {
-        const vaultAdmin = txCore.adminStore.getAdminByIdentifiers([fivemIdentifier]);
+        let vaultAdmin = txCore.adminStore.getAdminByIdentifiers([fivemIdentifier]);
+        let signedUp = false;
         if (!vaultAdmin) {
-            ctx.sessTools.destroy();
-            return ctx.send<ApiOauthCallbackResp>({
-                errorCode: 'not_admin',
-                errorContext: {
-                    identifier: fivemIdentifier,
-                    name: userInfo.name,
-                    profile: userInfo.profile
-                }
-            });
+            //sign up with Steam: when people can make their own account here, this Steam account gets one
+            if (!signupAllowed()) {
+                ctx.sessTools.destroy();
+                return ctx.send<ApiOauthCallbackResp>({
+                    errorCode: 'not_admin',
+                    errorContext: {
+                        identifier: fivemIdentifier,
+                        name: userInfo.name,
+                        profile: userInfo.profile
+                    }
+                });
+            }
+            const name = freeUsernameFrom(userInfo.name, fivemIdentifier);
+            //it logs in with Steam; a password can be set later in Your account
+            await txCore.adminStore.addAdmin(name, { id: fivemIdentifier.replace(/^steam:/, ''), identifier: fivemIdentifier }, false, crypto.randomBytes(24).toString('base64url'), [], {});
+            hostingUserFor(name, false);
+            vaultAdmin = txCore.adminStore.getAdminByName(name);
+            signedUp = true;
         }
 
         //Setting session
@@ -76,7 +100,7 @@ export default async function AuthProviderCallback(ctx: InitializedCtx) {
         }
 
         const authedAdmin = new AuthedAdmin(vaultAdmin, sessData.csrfToken);
-        authedAdmin.logAction(`logged in from ${ctx.ip} via Steam`);
+        authedAdmin.logAction(signedUp ? `signed up with Steam from ${ctx.ip}` : `logged in from ${ctx.ip} via Steam`);
         txCore.metrics.txRuntime.loginOrigins.count(ctx.txVars.hostType);
         txCore.metrics.txRuntime.loginMethods.count('citizenfx');
         return ctx.send<ReactAuthDataType>(authedAdmin.getAuthData());

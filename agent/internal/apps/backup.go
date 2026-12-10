@@ -61,7 +61,7 @@ type BackupFolder struct {
 type BackupPlan struct {
 	Root      string `json:"root"`
 	Path      string `json:"path"`
-	Label     string `json:"label"`     // "Media (NAS) / gmAdmin backups"
+	Label     string `json:"label"`     // "Media (network folder) / gmAdmin backups"
 	Set       bool   `json:"set"`       // a place was chosen
 	Connected bool   `json:"connected"` // and it can be reached now
 	OnSSD     bool   `json:"onSsd"`     // the place is on this machine itself
@@ -112,7 +112,7 @@ func (m *Manager) SetPlan(root, path, when string, hour, keep int) error {
 		return errors.New("Choose a folder for the backups.")
 	}
 	if !m.st.RootConnected(root) {
-		return errors.New("That NAS share isn't connected right now.")
+		return errors.New("That network folder isn't connected right now.")
 	}
 	if when != "off" && when != "daily" && when != "weekly" {
 		return errors.New("Choose how often backups are made.")
@@ -708,11 +708,11 @@ func (m *Manager) InstallBackupFrom(root, appID, file string, userID int64) (*Jo
 	}
 	folders, missing := m.foldersFrom(bk)
 	if missing != "" {
-		return nil, fmt.Errorf("This app keeps files on \"%s\", which isn't added to gmAdmin. Add that NAS share first, with the same name.", missing)
+		return nil, fmt.Errorf("This app keeps files on \"%s\", which isn't added to gmAdmin. Add that network folder first, with the same name.", missing)
 	}
 	for _, p := range folders {
 		if !m.st.RootConnected(p.Root) {
-			return nil, errors.New("A NAS share this app uses isn't connected right now.")
+			return nil, errors.New("A network folder this app uses isn't connected right now.")
 		}
 	}
 	if free := freeSpace(m.c.Cfg.DataDir); free < bk.DataSize+bk.DataSize/10+200<<20 {

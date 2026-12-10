@@ -1,3 +1,4 @@
+export { serverAddressGet as gmadmin_serverAddressGet, serverAddressSave as gmadmin_serverAddressSave, portCheck as gmadmin_portCheck } from './gmadmin/serverAddress';
 export { default as diagnostics_sendReport } from './diagnostics/sendReport';
 export { default as diagnostics_getDiagnostics } from './diagnostics/getDiagnostics';
 export { default as intercom } from './intercom.js';
@@ -79,6 +80,7 @@ export {
     workshopGet as gmadmin_workshopGet,
     workshopCollectionGet as gmadmin_workshopCollectionGet,
     workshopBrowse as gmadmin_workshopBrowse,
+    workshopItemInfo as gmadmin_workshopItemInfo,
     workshopAction as gmadmin_workshopAction,
     pluginsGet as gmadmin_pluginsGet,
     pluginsAction as gmadmin_pluginsAction,
@@ -151,6 +153,10 @@ export {
     storeIcon as gmadmin_storeIcon,
     composeCheck as gmadmin_composeCheck,
     appInstall as gmadmin_appInstall,
+    readyApps as gmadmin_readyApps,
+    appPorts as gmadmin_appPorts,
+    ownAppSet as gmadmin_ownAppSet,
+    ownAppGet as gmadmin_ownAppGet,
     appGet as gmadmin_appGet,
     appStats as gmadmin_appStats,
     appStart as gmadmin_appStart,
@@ -222,6 +228,7 @@ export {
     assistantJob as gmadmin_assistantJob,
     assistantRun as gmadmin_assistantRun,
     assistantNo as gmadmin_assistantNo,
+    assistantStop as gmadmin_assistantStop,
     assistantSettingsGet as gmadmin_assistantSettingsGet,
     assistantSettingsSave as gmadmin_assistantSettingsSave,
     assistantModels as gmadmin_assistantModels,

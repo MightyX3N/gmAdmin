@@ -308,7 +308,7 @@ func convertCasa(raw []byte) (*casaConfig, []byte, error) {
 	for _, f := range chk.Folders {
 		hint := hints[f.Key]
 		if hint == "" {
-			hint = "Pick a folder on your NAS. The app sees it as a normal folder."
+			hint = "Pick a network folder. The app sees it as a normal folder."
 		} else {
 			hint = strings.TrimSuffix(hint, ".") + ". Pick a folder on your NAS, or leave it to keep these files on the machine."
 		}

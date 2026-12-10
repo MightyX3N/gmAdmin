@@ -1,4 +1,6 @@
 const modulename = 'WebServer:Apps';
+import { checkWay, domainPublic, domainsFor, nameOf, namePublic, nodeIpOf, nodeWays, removeName, setHostName, setOwnName } from '@modules/Hosting/domains';
+import { finishAppRecipe, getOwnApp, keepOwnApp, listAppRecipes, listOwnApps, prepareAppRecipe } from '@modules/Hosting/appRecipes';
 import { nanoid } from 'nanoid';
 import consoleFactory from '@lib/console';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
@@ -74,7 +76,7 @@ export const storeApp = wrap(async (ctx) => {
     const d = await agentRequest<any>(node, 'GET', `/api/store/${encodeURIComponent(sid)}`);
     //folders on the host's NAS are for the host's own apps
     if (!ctx.admin.isFullAdmin) d.app.folders = (d.app.folders ?? []).map((f: any) => ({ ...f, nasOnly: false }));
-    return { ...d, node: { id: node.id, name: node.local ? 'This machine' : node.name }, nodes: nodes.map((n) => ({ id: n.id, name: n.local ? 'This machine' : n.name, groupId: n.group_id })), isHost: ctx.admin.isFullAdmin };
+    return { ...d, node: { id: node.id, name: node.local ? 'This machine' : node.name }, nodes: nodes.map((n) => ({ id: n.id, name: n.local ? 'This machine' : n.name, groupId: n.group_id })), isHost: ctx.admin.isFullAdmin, ways: nodeWays(node) };
 });
 
 /** GET /gmadmin/store/:sid/icon */
@@ -94,7 +96,8 @@ export const storeIcon = async (ctx: AuthedCtx) => {
 export const composeCheck = wrap(async (ctx) => {
     if (!ctx.admin.isFullAdmin) throw new UserError('Only the host can add apps from a compose file.');
     const node = ctx.query.node ? agentNode(Number(ctx.query.node)) : storeNode();
-    return agentRequest(node, 'POST', '/api/custom/check', { compose: String(body(ctx).compose ?? '') });
+    const out = await agentRequest<any>(node, 'POST', '/api/custom/check', { compose: String(body(ctx).compose ?? '') });
+    return { ...out, ways: nodeWays(node) };
 });
 
 //MARK: Installing
@@ -113,8 +116,27 @@ export const appInstall = wrap(async (ctx) => {
         if (!other || !shareAllows(other.id, me.id, 'create')) throw new UserError('You can\'t make apps for that account.');
         owner = other;
     }
+    //one of the host's own apps (a kept compose file): accounts may add it when the host lets them
+    if (b.ownAppId) {
+        const own = getOwnApp(Number(b.ownAppId));
+        if (!own || (!isHost && !own.for_accounts)) throw new UserError('That app isn\'t offered here.');
+        b.compose = own.compose;
+        //as the host kept it: the person adding it gives only its name, settings, ports and how it is reached
+        b.page = JSON.parse(own.page || '{}');
+        b.files = {};
+        b.tell = [];
+        b.name = b.name || own.name;
+        b.keep = false;
+    }
     const custom = typeof b.compose === 'string' && b.compose.trim() !== '';
-    if (custom && !isHost) throw new UserError('Only the host can add apps from a compose file.');
+    if (custom && !isHost && !b.ownAppId) throw new UserError('Only the host can add apps from a compose file.');
+    //an app recipe (Jellyfin with your media): its store app, the folders it makes, its setup after
+    const recipe = b.recipeId ? (await listAppRecipes()).find((r) => r.id === String(b.recipeId)) : undefined;
+    if (b.recipeId && !recipe) throw new UserError('That recipe isn\'t here.');
+    if (recipe) {
+        if (!isHost && Object.keys(recipe.appFolders ?? {}).length) throw new UserError('Only the host can add that app: it uses folders on this machine.');
+        b.storeId = recipe.app;
+    }
     if (!custom && !isHost && !one('SELECT 1 FROM app_store WHERE store_id = ? AND for_accounts = 1', String(b.storeId ?? ''))) {
         throw new UserError('That app isn\'t offered here.');
     }
@@ -164,13 +186,17 @@ export const appInstall = wrap(async (ctx) => {
         const node = pickAppNode(b.nodeId ? Number(b.nodeId) : undefined, { groupId: plan?.group_id, wholeNodeId: plan?.whole ? sub?.node_id : null, ownerId: owner.id });
         const limits = size.memory || size.cpu ? { memoryMb: size.memory || 0, cpuPercent: size.cpu || 0 } : undefined;
         const name = String(b.name ?? '').trim().slice(0, 64);
+        //the way it is reached must be one its machine offers
+        checkWay(node, String(b.net ?? 'home'));
+        if (recipe) Object.assign(folders, await prepareAppRecipe(node, recipe, b.recipe ?? { folders: {} }));
+        const ports = b.ports && typeof b.ports === 'object' ? Object.fromEntries(Object.entries(b.ports).map(([k, v]) => [k, Number(v)])) : undefined;
         const out = custom
             ? await agentRequest<{ job: string, appId: string }>(node, 'POST', '/api/custom', {
                 name, compose: b.compose, page: b.page ?? {}, folders, env: b.env ?? {}, files: b.files ?? {}, net: b.net ?? 'home',
-                tell: b.tell ?? [], outside: b.outside ?? [], limits, domain: b.domain,
+                tell: b.tell ?? [], outside: b.outside ?? [], limits, domain: b.domain, ports,
             }, 120_000)
             : await agentRequest<{ job: string, appId: string }>(node, 'POST', '/api/apps', {
-                storeId: b.storeId, env: b.env ?? {}, folders, gpu: !!b.gpu, net: b.net ?? 'home', outside: b.outside ?? [], name, limits, domain: b.domain,
+                storeId: b.storeId, env: b.env ?? {}, folders, gpu: !!b.gpu, net: b.net ?? 'home', outside: b.outside ?? [], name, limits, domain: b.domain, ports,
             }, 120_000);
         const kindName = await fetchKindName(node, out.appId);
         const app = saveApp({
@@ -181,7 +207,10 @@ export const appInstall = wrap(async (ctx) => {
             const { addServerToShare } = await import('@modules/Hosting/shares');
             await addServerToShare(owner.id, me.id, `app-${app.uuid}`);
         }
-        ctx.admin.logAction(`Added the app ${app.name}.`);
+        //a pasted compose file the host keeps in the Library
+        if (custom && isHost && b.keep) keepOwnApp(app.name, String(b.compose), b.page ?? {});
+        if (recipe) finishAppRecipe(node, out.appId, out.job, recipe, b.recipe ?? { folders: {} }, { userId: owner.id, appId: app.id }).catch(() => { });
+        ctx.admin.logAction(`Added the app ${app.name}${recipe ? ` (recipe: ${recipe.name})` : ''}.`);
         return { success: true, id: app.uuid, job: out.job };
     } catch (error) {
         if (newSubId) cancelNewSub(newSubId);
@@ -204,6 +233,10 @@ export const appGet = wrap(async (ctx) => {
             plan: plan ? { name: plan.name, locked: !!plan.locked, free: sub?.period === 'free' } : null,
             perms, isHost: ctx.admin.isFullAdmin, isOwner: ctx.admin.isFullAdmin || one<{ id: number }>('SELECT id FROM users WHERE username = ? COLLATE NOCASE', ctx.admin.name)?.id === app.owner_id,
             limits: { memory: app.memory, disk: app.disk, cpu: app.cpu },
+            //how it may be reached on its machine, and its name
+            ways: nodeWays(node),
+            dnsName: namePublic(nameOf(`app:${app.uuid}`)),
+            domains: domainsFor({ isHost: ctx.admin.isFullAdmin, planIds: all<{ plan_id: number }>('SELECT DISTINCT plan_id FROM subscriptions WHERE user_id = ?', app.owner_id).map((r) => r.plan_id) }).map(domainPublic),
         },
     };
 });
@@ -241,7 +274,7 @@ export const appOpen = wrap(async (ctx) => {
     const d = await agentRequest<any>(node, 'GET', agentPath(app));
     const url: string | undefined = d?.net?.address?.url;
     if (d?.net?.way !== 'home' && url && url.includes('://')) return { url: url + (d.app?.urlSuffix ?? ''), frameable: false, remote: true, noGui: d.app?.noGui };
-    throw new UserError(`${app.name} is only reached at home. To open it from outside, pick another way on its Address page.`);
+    throw new UserError(`${app.name} is only reached on the local network. To open it from outside, pick another way on its Address page.`);
 });
 
 /** GET /gmadmin/apps/:id/backups/:file/download */
@@ -265,11 +298,44 @@ export const appBackupDownload = async (ctx: AuthedCtx) => {
         ctx.body = (error as Error).message;
     }
 };
-export const appNet = action('app.settings', 'PUT', '/net', { log: 'Changed how people reach', timeout: 180_000 });
+/**
+ * PUT /gmadmin/apps/:id/net { way, domain?, name?: { kind: 'host' | 'own', domainId?, label?, fqdn? } }: how people
+ * reach it, as its machine offers; a web address with HTTPS can be a name on the host's domains (gmAdmin makes the
+ * DNS record) or the owner's own (checked that it points here)
+ */
+export const appNet = wrap(async (ctx) => {
+    const { app, node } = await appFor(ctx, 'app.settings');
+    const b = body(ctx);
+    const way = String(b.way ?? '');
+    checkWay(node, way);
+    const target = `app:${app.uuid}`;
+    let domain = typeof b.domain === 'string' ? b.domain : undefined;
+    if (way === 'domain' && b.name?.kind) {
+        const ways = nodeWays(node);
+        const ip = await nodeIpOf(node);
+        if (!ip) throw new UserError('The machine\'s address isn\'t known yet (Host area → Nodes).');
+        if (b.name.kind === 'host') {
+            if (!ways.hostDomains) throw new UserError('Names on the host\'s domains aren\'t offered on this machine.');
+            const allowed = domainsFor({ isHost: ctx.admin.isFullAdmin, planIds: all<{ plan_id: number }>('SELECT DISTINCT plan_id FROM subscriptions WHERE user_id = ?', app.owner_id).map((r) => r.plan_id) });
+            if (!allowed.some((d) => d.id === Number(b.name.domainId))) throw new UserError('That domain isn\'t offered to you.');
+            domain = await setHostName(target, Number(b.name.domainId), b.name.label, { ip, port: 443 });
+        } else {
+            if (!ways.ownDomains) throw new UserError('Own domains aren\'t offered on this machine.');
+            domain = await setOwnName(target, b.name.fqdn, { ip, port: 443 });
+        }
+    }
+    const out = await agentRequest(node, 'PUT', agentPath(app, '/net'), { way, domain }, 180_000);
+    //a name is only for the web address
+    if (way !== 'domain') await removeName(target);
+    ctx.admin.logAction(`Changed how people reach ${app.name}${domain && way === 'domain' ? ` (${domain})` : ''}.`);
+    return out ?? { success: true };
+});
+/** PUT /gmadmin/apps/:id/ports { changes: {"8096/tcp": 8097}, add: [{service, container, host, proto}], remove: ["7359/udp"] } */
+export const appPorts = action('app.settings', 'PUT', '/ports', { log: 'Changed the ports of', timeout: 180_000 });
 export const appLan = action('app.settings', 'PUT', '/lan', { log: 'Changed the home address of', timeout: 180_000 });
 export const appGpu = action('app.settings', 'PUT', '/gpu', { log: 'Changed the GPU of', timeout: 180_000 });
 export const appFolders = wrap(async (ctx) => {
-    if (!ctx.admin.isFullAdmin) throw new UserError('Only the host picks folders on the NAS.');
+    if (!ctx.admin.isFullAdmin) throw new UserError('Only the host picks network folders.');
     const { app, node } = await appFor(ctx, 'app.settings');
     return agentRequest(node, 'PUT', agentPath(app, '/folders'), body(ctx), 180_000);
 });
@@ -403,5 +469,44 @@ export const storeForAccounts = wrap(async (ctx) => {
     const on = !!body(ctx).on;
     run('INSERT INTO app_store (store_id, for_accounts) VALUES (?, ?) ON CONFLICT(store_id) DO UPDATE SET for_accounts = excluded.for_accounts', sid, on ? 1 : 0);
     ctx.admin.logAction(`${on ? 'Turned on' : 'Turned off'} the app ${sid} for accounts.`);
+    return { success: true };
+});
+
+
+//MARK: Ready-made apps
+/** GET /gmadmin/ready-apps: app recipes and the host's own apps this person may add */
+export const readyApps = wrap(async (ctx) => {
+    const isHost = ctx.admin.isFullAdmin;
+    const recipes = (await listAppRecipes()).filter((r) => isHost || !Object.keys(r.appFolders ?? {}).length);
+    return {
+        recipes: recipes.map((r) => ({
+            id: r.id, name: r.name, description: r.description, app: r.app,
+            folders: Object.entries(r.appFolders ?? {}).map(([key, f]) => ({ key, ask: f.ask, make: f.make })),
+            setup: r.setup?.jellyfin ? { kind: 'jellyfin', libraries: r.setup.jellyfin.libraries.map((l) => l.name) } : null,
+        })),
+        own: listOwnApps().filter((o) => isHost || o.for_accounts).map((o) => ({ id: o.id, name: o.name, created: o.created_at, forAccounts: !!o.for_accounts })),
+    };
+});
+/** GET /gmadmin/own-apps/:id: one of the host's own apps, to add it (what it asks for and its taken ports; never the file itself) */
+export const ownAppGet = wrap(async (ctx) => {
+    const own = getOwnApp(Number(ctx.params.id));
+    if (!own || (!ctx.admin.isFullAdmin && !own.for_accounts)) throw new UserError('That app isn\'t offered here.');
+    const node = ctx.query.node ? agentNode(Number(ctx.query.node)) : storeNode();
+    const out = await agentRequest<any>(node, 'POST', '/api/custom/check', { compose: own.compose });
+    return {
+        id: own.id, name: own.name, vars: out.check?.vars ?? [], clashes: out.check?.clashes ?? [], services: out.check?.services ?? [],
+        playitLinked: !!out.playitLinked, isHost: ctx.admin.isFullAdmin, ways: nodeWays(node),
+    };
+});
+/** PUT /gmadmin/own-apps/:id {forAccounts} · DELETE: the host's own apps in the Library */
+export const ownAppSet = wrap(async (ctx) => {
+    if (!ctx.admin.isFullAdmin) throw new UserError('Only the host changes the Library.');
+    const id = Number(ctx.params.id);
+    if (ctx.method === 'DELETE') {
+        run('DELETE FROM own_apps WHERE id = ?', id);
+        ctx.admin.logAction(`Removed an own app from the Library (${id}).`);
+        return { success: true };
+    }
+    run('UPDATE own_apps SET for_accounts = ? WHERE id = ?', body(ctx).forAccounts ? 1 : 0, id);
     return { success: true };
 });

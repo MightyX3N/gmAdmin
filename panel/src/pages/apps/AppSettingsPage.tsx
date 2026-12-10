@@ -13,7 +13,7 @@ import { can, useApp, useAppId } from './appsApi';
 import FolderPicker, { pickedText, useFolderRoots, type Picked } from './FolderPicker';
 import JobDialog from './JobDialog';
 
-/** An app's name, its GPU, its folders on the NAS, its compose file (your own apps) and removing it */
+/** An app's name, its GPU, its network folders, its compose file (your own apps) and removing it */
 export default function AppSettingsPage() {
     const id = useAppId();
     const swr = useApp(id, 15_000);
@@ -45,8 +45,8 @@ export default function AppSettingsPage() {
     const remove = () => openConfirm({
         title: `Remove ${d.gm.name}?`,
         message: removeData
-            ? 'The app and its own data (settings, database) are deleted. Its folders on the NAS stay as they are. This can\'t be undone.'
-            : 'The app is removed. Its own data stays on this machine, and its folders on the NAS stay as they are.',
+            ? 'The app and its own data (settings, database) are deleted. Its network folders stay as they are. This can\'t be undone.'
+            : 'The app is removed. Its own data stays on this machine, and its network folders stay as they are.',
         actionLabel: 'Remove',
         confirmBtnVariant: 'destructive',
         onConfirm: async () => {
@@ -81,7 +81,7 @@ export default function AppSettingsPage() {
             </Section>
         )}
         {d.gm.isHost && d.folders.length > 0 && (
-            <Section title="Folders on your NAS">
+            <Section title="Network folders">
                 <div className="flex flex-col gap-2.5">
                     {d.folders.map((f) => (
                         <div key={f.key} className="flex flex-col gap-2">
@@ -109,7 +109,7 @@ export default function AppSettingsPage() {
         )}
         {(d.gm.isOwner || d.gm.isHost) && (
             <Section title="Remove the app">
-                <CheckRow checked={removeData} onChange={setRemoveData} title="Delete its own data too" hint="Its settings and database on this machine. Folders on the NAS are never deleted." />
+                <CheckRow checked={removeData} onChange={setRemoveData} title="Delete its own data too" hint="Its settings and database on this machine. Network folders are never deleted." />
                 <div><Button variant="destructive" onClick={remove}>Remove {d.gm.name}</Button></div>
             </Section>
         )}

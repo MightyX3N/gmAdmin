@@ -10,6 +10,8 @@ export type NodeMeasured = {
     ownMemoryPeak: number, ownCpuPeak: number, ownDisk: number, os?: string, online: boolean, error?: string,
 };
 export type HostNode = {
+    ways: import('@/pages/address/bits').Ways;
+    ownPorts: { panel: number | null, agent: number | null, wings: number, sftp: number };
     id: number, name: string, fqdn: string, publicIp: string, local: boolean, memory: number, disk: number, cpu: number,
     usage: { servers: number }, groupId: number | null, groupName: string | null, autoSize: boolean, headroomOff: boolean,
     wholeAllowed: boolean, wholeUser: { id: number, username: string, since: number | null } | null,

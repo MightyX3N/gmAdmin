@@ -1,3 +1,4 @@
+import { supportLink } from '@/lib/support';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -118,7 +119,8 @@ function AuthedHeaderFragment() {
         setAccountModalOpen(true);
     }
     const gotoSupport = () => {
-        openExternalLink('https://github.com/MightyX3N/gmAdmin/issues');
+        const to = supportLink();
+        if (to) openExternalLink(to);
     }
     const doLogout = () => logout();
 

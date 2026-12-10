@@ -73,6 +73,8 @@ export type ServerRow = {
 export const WINGS_VOLUMES = '/var/lib/pelican/volumes';
 export const isGmodGame = (game: GameRow) => /-game\s+garrysmod\b/.test(game.startup);
 
+/** Wings' port on new nodes: off the common ones (80, 443, 8080…) so apps can have them; next to gmAdmin's (40120) and its agent's (40121) */
+export const DEFAULT_WINGS_PORT = 40122;
 export const nodeBaseUrl = (node: NodeRow) => `${node.scheme}://${node.fqdn}:${node.daemon_port}`;
 
 export class WingsError extends Error {

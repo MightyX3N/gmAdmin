@@ -13,10 +13,10 @@ type Settings = {
 };
 type PlanA = { id: number, name: string, set: boolean, included: boolean, free: number | null, cost: number };
 type OllamaJob = { state: 'running' | 'done' | 'failed', step: string, pct?: number, model?: string, note?: string, error?: string };
-type OllamaResp = { job: OllamaJob | null, freeMb: number | null };
+type OllamaResp = { job: OllamaJob | null, freeMb: number | null , pick?: { model: string, passed: number, total: number, words: number, others: { model: string, passed: number }[] } | null };
 type Resp = {
     settings: Settings, hasKey: boolean, providers: { id: string, name: string, url: string, needsKey: boolean }[],
-    plans: PlanA[], stats: { questions: number, changes: number, usd: number, unpriced: number }, creditsName: string,
+    plans: PlanA[], stats: { questions: number, changes: number, usd: number, unpriced: number, cost: { amount: number, currency: string } | null }, creditsName: string,
 };
 
 /** A labelled number box */
@@ -88,6 +88,7 @@ export default function HostAssistantPage() {
     const [pullName, setPullName] = useState('');
     const ollamaSwr = useApi<OllamaResp>(s?.provider === 'ollama' ? '/gmadmin/assistant/ollama' : null, { refreshInterval: (d) => d?.job?.state === 'running' ? 1500 : 0 });
     const ojob = ollamaSwr.data?.job;
+    const pick = ollamaSwr.data?.pick;
 
     useEffect(() => {
         if (!data || s) return;
@@ -148,13 +149,19 @@ export default function HostAssistantPage() {
     const runTest = async () => {
         setTest({ busy: true });
         try {
-            const out = await api<{ seconds: number }>('POST', '/gmadmin/assistant/test', { provider: s.provider, url: s.url || provider?.url || '', model: s.model, key: key || undefined });
-            setTest({ busy: false, ok: true, text: `Works · answered in ${out.seconds.toLocaleString('en-US')} s` });
+            const out = await api<{ seconds: number, wordsPerSecond?: number, runsOn?: 'gpu' | 'cpu', gpuName?: string | null }>('POST', '/gmadmin/assistant/test', { provider: s.provider, url: s.url || provider?.url || '', model: s.model, key: key || undefined });
+            //Ollama: where it runs, and how fast it writes on this machine
+            const where = out.runsOn === 'gpu' ? `on the graphics chip${out.gpuName ? ` (${out.gpuName})` : ''}` : out.runsOn === 'cpu' ? 'on the processor' : '';
+            setTest({ busy: false, ok: true, text: ['Works', `answered in ${out.seconds.toLocaleString()} s`, where, out.wordsPerSecond ? `about ${out.wordsPerSecond} word${out.wordsPerSecond === 1 ? "" : "s"} a second` : ''].filter(Boolean).join(' · ') });
         } catch (error) {
             setTest({ busy: false, ok: false, text: (error as Error).message });
         }
     };
-    const usd = data.stats.usd.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
+    //providers charge in dollars: shown in the host's currency (today's rate), with the dollars when it's another one
+    const usdText = data.stats.usd.toLocaleString(undefined, { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
+    const usd = data.stats.cost && data.stats.cost.currency !== 'USD'
+        ? `${data.stats.cost.amount.toLocaleString(undefined, { style: 'currency', currency: data.stats.cost.currency, minimumFractionDigits: 2 })} (it charges in dollars: ${usdText})`
+        : usdText;
 
     return <>
         <PageHeading title="Assistant" sub="An AI that helps people set up and run their servers, in gmAdmin."
@@ -219,6 +226,13 @@ export default function HostAssistantPage() {
                     {ojob?.state === 'done' && ojob.note && <div className="text-sm text-amber-300">{ojob.note}</div>}
                     {ojob?.state === 'failed' && <div className="text-sm text-red-300">{ojob.error}</div>}
                     <p className="m-0 text-xs text-muted-foreground">Names come from <a href="https://ollama.com/library" target="_blank" rel="noreferrer" className="text-blue-300 underline">Ollama's model list</a>. Smaller models answer faster{ollamaSwr.data?.freeMb ? `; this machine has ${formatMb(ollamaSwr.data.freeMb)} of RAM free` : ''}.</p>
+                </div>
+            )}
+            {s.provider === 'ollama' && ollamaUp && <p className="m-0 text-xs text-muted-foreground">Install Ollama picks the model on this machine: it times a small model, takes the biggest one of a few popular kinds that still writes about 15 words a second or more and the next size up, then asks each a few questions where it has to use gmAdmin's tools (change a setting, find an addon, send a command). The one that does them right wins; the others are deleted. With a graphics chip (AMD, Intel or NVIDIA) Ollama uses it.</p>}
+            {s.provider === 'ollama' && ollamaUp && pick && ojob?.state !== 'running' && (
+                <div className={pick.passed === pick.total ? 'text-sm text-green-300' : 'text-sm text-amber-300'} data-ollama-pick>
+                    Picked {pick.model}: it used gmAdmin's tools right in {pick.passed} of {pick.total} questions{pick.words ? `, about ${pick.words} word${pick.words === 1 ? '' : 's'} a second` : ''}.
+                    {pick.others.length > 0 && ` Also tried: ${pick.others.map((o) => `${o.model} (${o.passed} of ${pick.total})`).join(', ')}.`}
                 </div>
             )}
             <div className="flex gap-2 flex-wrap items-center">

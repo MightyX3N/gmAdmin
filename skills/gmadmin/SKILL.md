@@ -5,7 +5,7 @@ description: Use when working with gmAdmin (the game server and home-server pane
 
 # gmAdmin
 
-gmAdmin is a web panel that runs game servers (every server a Docker container on a node with Wings, games from Pterodactyl/Pelican eggs), is a home server (Docker Compose apps, a NAS, backups, sharing online, run by its agent `gmadmin-agent` on each machine) and can host other people (accounts, plans, credits, a public website). It started as a fork of txAdmin. The full guide is [`docs/ai.md`](../../docs/ai.md): read the part you need before doing anything non-trivial.
+gmAdmin is a web panel that runs game servers (every server a Docker container on a node with Wings, games from Pterodactyl/Pelican eggs), is a home server (Docker Compose apps, network folders, backups, sharing online, run by its agent `gmadmin-agent` on each machine) and can host other people (accounts, plans, credits, a public website). It started as a fork of txAdmin. The full guide is [`docs/ai.md`](../../docs/ai.md): read the part you need before doing anything non-trivial.
 
 ## Pick what the task is
 
@@ -17,7 +17,7 @@ gmAdmin is a web panel that runs game servers (every server a Docker container o
 | A game that isn't in the library | Add its **egg** (Host area → Library); only write a game adapter if the egg can't do it | ai.md › Adding support for a game |
 | Plans, credits, free servers, payments (Ko-fi) | Host area → Plans / Credits & payments / Free servers; a payment service: a global extension | hosting.md › Plans, credits and free servers; plugins.md › Payment extensions |
 | The assistant (AI in the panel) | Host area → Assistant; Ask in the top bar | hosting.md › The assistant; ai.md › The assistant |
-| An app (Jellyfin, Nextcloud...), the NAS, backups, reaching an app from outside, moving from ZeroOS | Add server → Apps; the app's pages; Host area → NAS & storage / Sharing online / Library → Apps / Import from ZeroOS; `sudo gmadmin ...` on the machine | apps.md; ai.md › Apps, the NAS and sharing online |
+| A server's or app's Address (ways, ports, domains), an app (Jellyfin, Nextcloud...), network folders, app recipes, your own compose apps, backups, reaching an app from outside, moving from ZeroOS | Add server → Apps; the app's pages; Host area → Network folders / Sharing online / Library → Apps / Import from ZeroOS; `sudo gmadmin ...` on the machine | apps.md; ai.md › Apps, network folders and sharing online |
 | Garry's Mod Lua that talks to gmAdmin | Use the `GMADMIN` table and `gmAdmin_Event_*` hooks | lua.md |
 | A change to gmAdmin's code | Find the part (core, panel, Hosting, GameAdapters), follow the project rules | ai.md › Part 3 |
 

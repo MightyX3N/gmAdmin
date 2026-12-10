@@ -27,6 +27,8 @@ type deskApp struct {
 	Update  string   `json:"update,omitempty"`  // a newer version in the store, for people who may update it
 	Address string   `json:"address,omitempty"` // where it is reached at home
 	Net     string   `json:"net"`               // how it is reached: home, playit or forward
+	CPU     float64  `json:"cpu"`               // percent of one core, now
+	Mem     uint64   `json:"mem"`               // bytes, now
 }
 
 func (s *Server) visibleApps(u *auth.User) []*apps.App {
@@ -69,11 +71,13 @@ func (s *Server) sharedApps() map[string]bool {
 func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	u := userOf(r)
 	shared := s.sharedApps()
+	usage := s.Apps.Usage()
 	list := []deskApp{}
 	attention := []map[string]string{}
 	for _, a := range s.visibleApps(u) {
 		da := deskApp{ID: a.ID, StoreID: a.StoreID, Name: a.Name, State: a.State, Problem: a.Problem, Perms: s.Auth.AppPermsFor(u, a.ID), Shared: shared[a.ID] || a.NetOf() != apps.NetHome, NoGUI: a.NoGUI, Net: a.NetOf()}
 		da.Address = s.Apps.Network(a).HomeAddress()
+		da.CPU, da.Mem = usage[a.ID].CPU, usage[a.ID].Mem
 		if up := s.Apps.UpdateFor(a); up != nil && s.Auth.CanApp(u, a.ID, "app.update") {
 			da.Update = up.To
 			if up.Build {
@@ -83,7 +87,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		list = append(list, da)
 		switch a.State {
 		case "waiting":
-			attention = append(attention, map[string]string{"appId": a.ID, "storeId": a.StoreID, "name": a.Name, "text": a.Name + " is waiting for your NAS. It starts by itself when the NAS is back."})
+			attention = append(attention, map[string]string{"appId": a.ID, "storeId": a.StoreID, "name": a.Name, "text": a.Name + " is waiting for its network folder. It starts by itself when the folder is back."})
 		case "crashed":
 			attention = append(attention, map[string]string{"appId": a.ID, "storeId": a.StoreID, "name": a.Name, "text": a.Name + " stopped unexpectedly. Try restarting it."})
 		case "failed":
@@ -94,7 +98,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		shares, _ := s.Store.Shares()
 		for _, sh := range shares {
 			if !sh.Connected {
-				attention = append(attention, map[string]string{"share": sh.Name, "text": "The NAS share " + sh.Name + " isn't connected. gmAdmin keeps trying."})
+				attention = append(attention, map[string]string{"share": sh.Name, "text": "The network folder " + sh.Name + " isn't connected. gmAdmin keeps trying."})
 			}
 		}
 	}
@@ -143,7 +147,7 @@ func (s *Server) storeApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lanOn, _, lanWhy := s.Apps.LANStatus()
-	ok(w, map[string]any{"app": a, "gpuAvailable": dirExists("/dev/dri"), "ports": s.Apps.StorePorts(a), "lan": lanOn, "lanWhy": lanWhy, "playitLinked": s.Playit.Linked()})
+	ok(w, map[string]any{"app": a, "gpuAvailable": dirExists("/dev/dri"), "ports": s.Apps.StorePorts(a), "clashes": s.Apps.StoreClashes(a), "lan": lanOn, "lanWhy": lanWhy, "playitLinked": s.Playit.Linked()})
 }
 
 func (s *Server) icon(w http.ResponseWriter, r *http.Request) {
@@ -307,7 +311,7 @@ func (s *Server) appOpen(w http.ResponseWriter, r *http.Request) {
 			ok(w, map[string]any{"url": n.Address.URL + a.URLSuffix, "frameable": false, "remote": true, "noGui": a.NoGUI, "ownCert": a.HTTPS})
 			return
 		}
-		fail(w, 400, a.Name+" is only reached at home. To open it from outside, pick another way on its Address page.")
+		fail(w, 400, a.Name+" is only reached on the local network. To open it from outside, pick another way on its Address page.")
 		return
 	}
 	s.Apps.CheckScheme(a)
@@ -400,7 +404,7 @@ func (s *Server) appLAN(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	err := s.Apps.SetLAN(id, in.On)
-	s.log(r, map[bool]string{true: "put on the home network", false: "took off the home network"}[in.On], id, id, err == nil, errText(err))
+	s.log(r, map[bool]string{true: "put on the local network", false: "took off the local network"}[in.On], id, id, err == nil, errText(err))
 	if err != nil {
 		failErr(w, err)
 		return

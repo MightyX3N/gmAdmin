@@ -27,7 +27,7 @@ var GlobalPerms = []PermInfo{
 	{"apps.install", "Get apps from the Store"},
 	{"apps.custom", "Add own apps from a compose file (such an app can do anything on the machine)"},
 	{"store.repos", "Manage store catalogs"},
-	{"storage.manage", "Manage Space and NAS shares"},
+	{"storage.manage", "Manage space and network folders"},
 	{"playit.account", "Link or unlink playit"},
 	{"playit.tunnels.all", "Share ports online and manage every tunnel"},
 	{"users.manage", "Manage users"},

@@ -43,7 +43,7 @@ export const useAppUpdate = (id: string, onDone: () => void) => {
 const days = (n: number) => n === 7 ? 'a week' : `${n} days`;
 const shortDate = (unix: number) => new Date(unix * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
-/** Updates you can undo, and copies of the app on the NAS */
+/** Updates you can undo, and copies of the app in a network folder */
 export default function AppBackupsPage() {
     const id = useAppId();
     const swr = useApp(id);
@@ -78,7 +78,7 @@ export default function AppBackupsPage() {
     });
 
     return <>
-        <PageHeading title="Backups & updates" sub="Updates you can undo, and copies of the app on your NAS." />
+        <PageHeading title="Backups & updates" sub="Updates you can undo, and copies of the app in a network folder." />
         <Section title="Updates">
             <div className="text-sm"><b>{d.version || 'Your own'}</b> · from {source} · stays on this version until you update it</div>
             {d.update && (
@@ -145,7 +145,7 @@ export default function AppBackupsPage() {
                 </table>
             </StackTable>
             <p className="text-xs text-muted-foreground m-0">
-                A backup holds the app's own data, its compose file and its settings. Its folders on the NAS aren't in it: they are on the NAS already. Putting a backup back can be undone for {days(d.undoDays)}.
+                A backup holds the app's own data, its compose file and its settings. Its network folders aren't in it: they stay where they are. Putting a backup back can be undone for {days(d.undoDays)}.
             </p>
         </Section>
         {upd.dialog}

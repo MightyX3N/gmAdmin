@@ -25,6 +25,7 @@ export const serverNavItems = (opts: { workshop: boolean, contentLabel: string |
         { href: '/server/bans', label: 'Bans', icon: BanIcon },
         { href: '/server/history', label: 'History', icon: HistoryIcon },
         { href: '/server/admins', label: 'Admins', icon: ShieldIcon },
+        { href: '/server/address', label: 'Address', icon: GlobeIcon },
         { href: '/server/files', label: 'Files', icon: FolderIcon },
     ];
     if (opts.workshop) items.push({ href: '/server/workshop', label: 'Workshop & addons', icon: PuzzleIcon, also: ['/server/addons'] });
@@ -59,7 +60,7 @@ export const hostNavItems: NavItem[] = [
     { href: '/host/plans', label: 'Plans', icon: TagIcon },
     { href: '/host/credits', label: 'Credits & payments', icon: CircleDollarSignIcon },
     { href: '/host/free', label: 'Free servers', icon: GiftIcon },
-    { href: '/host/storage', label: 'NAS & storage', icon: FolderIcon },
+    { href: '/host/storage', label: 'Network folders', icon: FolderIcon },
     { href: '/host/sharing', label: 'Sharing online', icon: GlobeIcon },
     { href: '/host/assistant', label: 'Assistant', icon: SparklesIcon },
     { href: '/host/extensions', label: 'Extensions', icon: PlugIcon, also: ['/plugins'] },

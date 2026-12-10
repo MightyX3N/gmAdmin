@@ -120,6 +120,6 @@ export default function SharedPage() {
                 </div>
             )) : <div className="text-sm text-muted-foreground">Nothing is shared with you.</div>}
         </Section>
-        <p className="text-xs text-muted-foreground m-0">Per-server helpers (a moderator on one server) are still added on that server's Admins page.</p>
+        <p className="text-xs text-muted-foreground m-0">An invite can be for some servers and apps only (Which servers). Admins inside a game are on that server's Admins page.</p>
     </>;
 }

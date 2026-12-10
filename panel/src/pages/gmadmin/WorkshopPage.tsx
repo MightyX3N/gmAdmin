@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ExternalLinkIcon, Loader2Icon, PlusIcon, RefreshCwIcon, Trash2Icon, UsersIcon } from "lucide-react";
+import { LockIcon, ExternalLinkIcon, Loader2Icon, PlusIcon, RefreshCwIcon, Trash2Icon, UsersIcon } from "lucide-react";
 import { PageHeading, Segmented } from "@/components/gm/bits";
 import { WorkshopBrowse } from "./WorkshopBrowse";
 import { Input } from "@/components/ui/input";
@@ -26,6 +26,8 @@ type WorkshopItem = {
     sizeBytes?: number;
     previewUrl?: string;
     lastError?: string;
+    /** made mandatory by the host for the game */
+    required?: string;
 };
 type WorkshopResp = {
     items: WorkshopItem[];
@@ -72,19 +74,20 @@ function ItemRow({ item, canManage, onRemove, onToggleClient, onUpdate }: {
                 <Switch
                     checked={item.clientDownload}
                     onCheckedChange={(v) => onToggleClient(item, v)}
-                    disabled={!canManage}
+                    disabled={!canManage || !!item.required}
                 />
                 <UsersIcon className="size-4 opacity-70" />
                 <span className="hidden sm:inline">Send to players</span>
             </label>
+            {item.required && <span className="text-xs text-amber-300 inline-flex items-center gap-1 shrink-0" data-required><LockIcon className="size-3.5" />Mandatory (the host)</span>}
             {canManage && (
                 <div className="flex gap-1 shrink-0">
                     <Button size="xs" variant="ghost" onClick={() => onUpdate(item)} title="Download again">
                         <RefreshCwIcon className="size-4" />
                     </Button>
-                    <Button size="xs" variant="ghost-destructive" onClick={() => onRemove(item)} aria-label="Remove">
+                    {!item.required && <Button size="xs" variant="ghost-destructive" onClick={() => onRemove(item)} aria-label="Remove">
                         <Trash2Icon className="size-4" />
-                    </Button>
+                    </Button>}
                 </div>
             )}
         </div>

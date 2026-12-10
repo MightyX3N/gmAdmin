@@ -1,29 +1,30 @@
 # gmAdmin
 
 A web panel for game servers, made for **Garry's Mod** and built on [txAdmin](https://github.com/tabarra/txAdmin), that is also your **home server**.
-It installs servers for you, keeps them running, and gives you a live console, player management, bans, warnings, a Workshop manager and an in-game admin menu. Next to them it runs apps like Jellyfin, Nextcloud and Immich, with your NAS for the big files: a NAS-like home server and a game server panel in one.
+It installs servers for you, keeps them running, and gives you a live console, player management, bans, warnings, a Workshop manager and an in-game admin menu. Next to them it runs apps like Jellyfin, Nextcloud and Immich, with network folders for the big files: a NAS-like home server and a game server panel in one.
 
 One gmAdmin runs as many servers as you like, each in its own container with its own RAM and storage. Wings (by the Pelican project) is built in, so the machine gmAdmin runs on is a node from the start, and more machines can be added as nodes. Servers can be any game from a library of 261 (Pelican's eggs), with Plugins and Mods pages from Modrinth for Minecraft. Turn on **hosting** and other people can have accounts here with their own servers in a pool of resources, with an API and webhooks for shops. See [docs/hosting.md](docs/hosting.md).
 
 ## Features
 
-- **Apps and your home server:** hundreds of apps from the Runtipi and CasaOS stores in one click, or any `docker-compose.yml`, run as written. Your NAS (SMB shares, connected before apps start at boot) for the big files, picked with a folder picker. Nightly backups to the NAS you can put back, updates you can undo (and that go back by themselves when the new version doesn't start), apps with their own address on your home network, the GPU for transcoding. Moving from ZeroOS takes your apps over where they are. ([docs/apps.md](docs/apps.md))
-- **Sharing online:** apps and game servers reachable from anywhere through playit.gg (no router setup), port forwarding your router does by itself (UPnP / NAT-PMP), or a web address with HTTPS. Any port can be shared, game servers included.
-- **Assistant:** an AI in the panel (Claude, OpenAI, OpenRouter, or Ollama on your own machine) that answers questions about gmAdmin and your server, and offers changes you make with one click. The host decides who may use it and what it costs.
+- **Apps and your home server:** hundreds of apps from the Runtipi and CasaOS stores in one click, or any `docker-compose.yml`, run as written (taken ports get a free one before Install, and kept ones can be added again). Ready-made setups like Jellyfin with your media: Films, Series and Music made in a network folder and Jellyfin set up with them. Network folders (SMB shares on a NAS, a PC or a server, found on your network by themselves and connected before apps start at boot) for the big files, picked with a folder picker. Nightly backups to the NAS you can put back, updates you can undo (and that go back by themselves when the new version doesn't start), your own apps kept in the Library, apps with their own address on your local network, the GPU for transcoding. Moving from ZeroOS takes your apps over where they are. ([docs/apps.md](docs/apps.md))
+- **Sharing online:** apps and game servers reachable from anywhere through playit.gg (no router setup), port forwarding your router does by itself (UPnP / NAT-PMP), or a web address with HTTPS. Any port can be shared, game servers included. The host picks which of these ways each machine offers.
+- **Assistant:** an AI in the panel (Claude, OpenAI, OpenRouter, or Ollama on your own machine, installed for you with the model that works best on it) that answers questions about gmAdmin and your server, and offers changes you make with one click. The host decides who may use it and what it costs.
 - **Updates from the panel:** Check for updates shows what's new and updates gmAdmin with one click (apps and game servers keep running).
 - **Command line:** `sudo gmadmin status`, `doctor`, `update` (with automatic going back), `revert`, `reset-password`, `apps`.
 - **Many servers, any game:** a server picker in the menu, a game library with popular games first, each game's own settings on the server's Settings page, resources, reinstall. ([docs/hosting.md](docs/hosting.md))
 - **Nodes:** more machines join with one command. Each node measures what the machine uses on its own and keeps that free; nodes are put in groups, and a whole node can be given to one account.
-- **Admins per server:** every server the same, or only some servers each with its own permissions.
-- **Hosting:** accounts with pools of RAM, storage, CPU and ports, sign up, API keys and webhooks.
-- **Plans and credits:** plans with prices per hour, day, week, month or year (or a whole node), paid with credits; what happens when credits run out; credits from the host or on a schedule; free servers with free time; sharing servers with other accounts. Payments come in through extensions, like the [Ko-fi](plugins/kofi) one. ([docs/hosting.md](docs/hosting.md#plans-credits-and-free-servers))
+- **Admins per server:** every server the same, or only some servers each with its own permissions. The host sees every account's servers and apps on the Overview, and can open, start and stop them.
+- **Hosting:** accounts with pools of RAM, storage, CPU and ports, sign up (also with Steam), API keys and webhooks. Accounts' Support link and error messages point to your own support, not gmAdmin's GitHub.
+- **Plans and credits:** plans with prices per hour, day, week, month or year (or a whole node), paid with credits, with prices shown in one currency of your choice; what happens when credits run out; credits from the host or on a schedule; free servers with free time; sharing servers with other accounts. Payments come in through extensions, like the [Ko-fi](plugins/kofi) one. ([docs/hosting.md](docs/hosting.md#plans-credits-and-free-servers))
 - **Website pages:** public pages for visitors (a home page, prices, the games you offer), made with a simple editor, HTML or BBCode.
 - **Recipes:** a game set up a certain way (OpenRP, Sandbox, or your own for any game), in one click. Recipes set the game's settings and run steps after its install: downloads from GitHub, files, SteamCMD apps, mounted content (like CS:S) and Workshop items. ([docs/recipe.md](docs/recipe.md))
 - **Server control:** start, stop and restart, scheduled restarts, automatic restart on crash or freeze, resource usage on the dashboard.
 - **Live console** with command history and search.
-- **Players:** player list, history, notes, kicks, warnings (shown in-game until the player acknowledges them), bans (by SteamID, with expiry) and an allowlist.
+- **Address:** how players and visitors reach each server and app (local network, playit.gg, port forwarding, HTTPS for apps), its ports (change them, add extra ones), and a name on your domains (DNS made through Cloudflare) or the owner's own domain.
+- **Players:** player list, history, notes, kicks, warnings (shown in-game until the player acknowledges them), bans (by SteamID, with expiry), an allowlist and admins inside the game (by SteamID, with a level).
 - **Steam and Discord login** for admins, with a backup password. Admins get fine-grained permissions.
-- **Workshop:** browse and search the Workshop in the panel (no Steam key needed), add items or whole collections. They're either downloaded and extracted straight into `addons` (kept up to date on every start), or sent the normal Workshop way with `host_workshop_collection`, or both. Players can be made to download them on join.
+- **Workshop:** browse and search the Workshop in the panel (no Steam key needed), add items or whole collections. They're either downloaded and extracted straight into `addons` (kept up to date on every start), or sent the normal Workshop way with `host_workshop_collection`, or both. For each item, the server's admin decides whether players download it on join (Steam's type for the item is shown as a hint). The host can make addons mandatory for Garry's Mod servers: Workshop items or an addon from a link.
 - **Addons page:** enable, disable or delete anything in `garrysmod/addons`.
 - **Files:** a file manager for the server folder: browse, edit with syntax highlighting, upload files and folders (drag and drop, big files in chunks), download files or folders as zip, rename, move, copy, compress and extract zip/tar archives. It can't reach anything outside the server folder, symlinks included.
 - **In-game menu** (`!gmadmin`): players, goto/bring, freeze, heal, slay, noclip, god, spectate, cleanup, warn/kick/ban, announcements.
@@ -39,7 +40,7 @@ On a fresh Debian or Ubuntu machine (64-bit), one command:
 curl -fsSL https://mightyx3n.github.io/gmAdmin/install.sh | sudo bash
 ```
 
-It installs Docker if it isn't there, installs gmAdmin's agent (apps, NAS shares, playit.gg) as a system service, starts gmAdmin from `/opt/gmadmin` and prints the address to open. You can read [`install.sh`](install.sh) first. The same by hand, on any Linux with Docker and Compose (for apps, click **Install the agent** in the panel afterwards: gmAdmin installs it through Docker):
+It installs Docker if it isn't there, installs gmAdmin's agent (apps, network folders, playit.gg) as a system service, starts gmAdmin from `/opt/gmadmin` and prints the address to open. You can read [`install.sh`](install.sh) first. The same by hand, on any Linux with Docker and Compose (for apps, click **Install the agent** in the panel afterwards: gmAdmin installs it through Docker):
 
 ```bash
 mkdir gmadmin && cd gmadmin
@@ -59,7 +60,7 @@ The docs are also on the website: [mightyx3n.github.io/gmAdmin](https://mightyx3
 
 - [gmAdmin for AI](docs/ai.md): one guide to how gmAdmin works and how to make things for it, for AI assistants and people. Coding AIs start at [AGENTS.md](AGENTS.md); there's also a skill in [skills/gmadmin](skills/gmadmin/SKILL.md).
 - [Servers, nodes, hosting, plans and credits](docs/hosting.md)
-- [Apps and your home server: NAS, backups, addresses, sharing online, moving from ZeroOS, the command line](docs/apps.md)
+- [Apps and your home server: network folders, backups, addresses, sharing online, moving from ZeroOS, the command line](docs/apps.md)
 - [Docker](docs/docker.md)
 - [Recipes](docs/recipe.md)
 - [Extensions (plugins)](docs/plugins.md)
@@ -75,7 +76,7 @@ The docs are also on the website: [mightyx3n.github.io/gmAdmin](https://mightyx3
 - Every server is a container on a node (Wings). gmAdmin starts it with its own start command (for Garry's Mod, `srcds_run` with gmAdmin's settings), follows its console and checks it's alive (for Garry's Mod over the Steam query protocol).
 - On every start, gmAdmin copies its companion addon to `garrysmod/addons/gmadmin`. The addon sends heartbeats, player joins and leaves, logs and admin menu calls to the panel over local HTTP. It also runs gmAdmin's ban and allowlist checks when a player connects. That's why the server is started with `-allowlocalhttp`.
 - Players are identified by their SteamID64 (`steam:7656...`) and IP.
-- Apps are run by gmAdmin's agent (`agent/`, Go), a system service on each machine: Docker Compose apps as written, NAS shares, backups, the home-network addresses, playit.gg and the router. gmAdmin talks to it over its API with a key.
+- Apps are run by gmAdmin's agent (`agent/`, Go), a system service on each machine: Docker Compose apps as written, network folders, backups, the local network addresses, playit.gg and the router. gmAdmin talks to it over its API with a key.
 
 ## Credits and licence
 

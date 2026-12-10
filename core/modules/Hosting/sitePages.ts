@@ -316,7 +316,7 @@ export const renderLanding = () => {
 <main>
 <span class="gm-kicker">This machine runs gmAdmin</span>
 <h1>Game servers and your home server, in one panel.</h1>
-<p>gmAdmin runs game servers for you and your friends, apps like Jellyfin with your NAS for the big files, and can host other people too. Log in to manage what runs here.</p>
+<p>gmAdmin runs game servers for you and your friends, apps like Jellyfin with network folders for the big files, and can host other people too. Log in to manage what runs here.</p>
 <div class="gm-buttons"><a class="gm-btn gm-btn-p" href="/login">Log in</a>${site ? `<a class="gm-btn" href="${esc(site)}docs/">How it works</a>` : ''}</div>
 <div class="gm-cols" style="margin-top:16px">${cols}</div>
 <h2>Getting started</h2>

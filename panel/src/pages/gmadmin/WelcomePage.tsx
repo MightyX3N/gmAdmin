@@ -156,15 +156,15 @@ export default function WelcomePage() {
 }
 
 
-/** First setup: the agent (apps, NAS, playit.gg), when gmAdmin wasn't installed with the install command */
+/** First setup: the agent (apps, network folders, playit.gg), when gmAdmin wasn't installed with the install command */
 function AgentStep() {
     const swr = useAgentInfo();
     if (!swr.data || swr.data.installed) return null;
     return (
         <section className="grid gap-3" data-testid="welcome-agent">
-            <h2 className="text-base font-semibold m-0">Apps and your NAS</h2>
+            <h2 className="text-base font-semibold m-0">Apps and network folders</h2>
             <Card className="p-4 grid gap-3 text-sm">
-                <div>gmAdmin's agent isn't on this machine yet. Apps, NAS shares, backups and playit.gg need it.</div>
+                <div>gmAdmin's agent isn't on this machine yet. Apps, network folders, backups and playit.gg need it.</div>
                 <AgentCard compact onInstalled={() => swr.mutate()} />
                 <p className="m-0 text-xs text-muted-foreground">You can also do it later. With the install command it's already there and this part doesn't show.</p>
             </Card>

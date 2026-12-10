@@ -4,13 +4,15 @@ import { InitializedCtx } from '@modules/WebServer/ctxTypes';
 import consoleFactory from '@lib/console';
 import consts from '@shared/consts';
 import { hostingUserFor, signupAllowed } from '@modules/Hosting/accounts';
+import { steamLoginEnabled } from './loginMethods';
 const console = consoleFactory(modulename);
 
 /**
  * GET /auth/signup: if people can make their own account here (hosting with sign up on)
  */
 export const signupInfo = async (ctx: InitializedCtx) => {
-    return ctx.send({ allowed: signupAllowed() });
+    //Steam: signing up with Steam makes the account from it (providerCallback)
+    return ctx.send({ allowed: signupAllowed(), steam: steamLoginEnabled() });
 };
 
 /**

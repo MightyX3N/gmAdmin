@@ -274,6 +274,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/apps/{id}/limits", s.need("system.manage", s.appLimits))
 	mux.HandleFunc("PUT /api/apps/{id}/share", s.needApp("app.share", s.appShare))
 	mux.HandleFunc("PUT /api/apps/{id}/net", s.needApp("app.share", s.appNet))
+	mux.HandleFunc("PUT /api/apps/{id}/ports", s.needApp("app.settings", s.appPorts))
+	mux.HandleFunc("GET /api/ports/check", s.signedIn(s.portCheck))
 	mux.HandleFunc("POST /api/apps/{id}/update", s.needApp("app.update", s.appUpdate))
 	mux.HandleFunc("POST /api/apps/{id}/check", s.needApp("app.update", s.appCheck))
 	mux.HandleFunc("PUT /api/apps/{id}/builds", s.needApp("app.update", s.appBuilds))

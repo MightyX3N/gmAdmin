@@ -19,6 +19,8 @@ export type FileSource = {
     path: string;
     format: 'lines' | 'json' | 'objects';
     idField?: string; nameField?: string; reasonField?: string;
+    /** admins: the field with their level, and the levels there are (Minecraft's ops.json: 1 to 4) */
+    levelField?: string; levels?: { value: string, label: string }[];
     /** sent after the file changed while the server runs */
     reloadCommand?: string;
     /** while running, these change the list instead of the file ({name}, {id}, {reason}) */
@@ -34,9 +36,16 @@ export type Source =
     | { type: 'http', url: string }
     | { type: 'command', command: string, pattern: string, separator?: string }
     | { type: 'query', protocol: string };
-export type Kind = 'players' | 'allowlist' | 'bans';
-export type GameSources = { players?: Source | null, allowlist?: Source | null, bans?: Source | null, ownersCanChange?: boolean };
-export type Entry = { id: string, name: string, reason?: string, by?: string, at?: number, ends?: number | false, waiting?: boolean };
+export type Kind = 'players' | 'allowlist' | 'bans' | 'admins';
+export const KINDS: Kind[] = ['players', 'allowlist', 'bans', 'admins'];
+export type GameSources = { players?: Source | null, allowlist?: Source | null, bans?: Source | null, admins?: Source | null, ownersCanChange?: boolean };
+export type Entry = { id: string, name: string, reason?: string, level?: string, by?: string, at?: number, ends?: number | false, waiting?: boolean };
+/** Admins inside games gmAdmin runs itself (Garry's Mod): what each level may do in the in-game menu */
+export const BUILTIN_ADMIN_LEVELS = [
+    { value: 'admin', label: 'Admin: everything in the in-game menu' },
+    { value: 'moderator', label: 'Moderator: message, warn, kick, ban, spectate' },
+];
+export const BUILTIN = { players: { type: 'builtin' }, allowlist: { type: 'builtin' }, bans: { type: 'builtin' }, admins: { type: 'builtin' } } as GameSources;
 
 /**
  * Compatibility gmAdmin brings for games it knows, picked by what their eggs say about themselves.
@@ -56,6 +65,12 @@ const PRESETS: { matches: (g: GameRow) => boolean, sources: GameSources }[] = [
             bans: {
                 type: 'file', path: 'banned-players.json', format: 'objects', idField: 'uuid', nameField: 'name', reasonField: 'reason',
                 idLookup: 'mojang', addCommand: 'ban {name} {reason}', removeCommand: 'pardon {name}',
+            },
+            //operators: op gives the server's default level (op-permission-level); a level is written to the file while stopped
+            admins: {
+                type: 'file', path: 'ops.json', format: 'objects', idField: 'uuid', nameField: 'name', levelField: 'level',
+                levels: [{ value: '4', label: 'Level 4' }, { value: '3', label: 'Level 3' }, { value: '2', label: 'Level 2' }, { value: '1', label: 'Level 1' }],
+                idLookup: 'mojang', addCommand: 'op {name}', removeCommand: 'deop {name}',
             },
             ownersCanChange: true,
         },
@@ -84,14 +99,14 @@ export const serverSources = () => {
     const hosted = currentHosted();
     //servers gmAdmin runs with its own game support (Garry's Mod) use gmAdmin's own pages
     const builtin = txCore.gameAdapters.current.id !== 'egg';
-    if (!hosted) return { sources: builtin ? { players: { type: 'builtin' }, allowlist: { type: 'builtin' }, bans: { type: 'builtin' } } as GameSources : {}, own: {} as GameSources, canChange: false, builtin };
+    if (!hosted) return { sources: builtin ? BUILTIN : {}, own: {} as GameSources, canChange: false, builtin };
     const game = one<GameRow>('SELECT * FROM games WHERE id = ?', hosted.game_id)!;
-    const fromGame = builtin ? { players: { type: 'builtin' }, allowlist: { type: 'builtin' }, bans: { type: 'builtin' } } as GameSources : gameSources(game);
+    const fromGame = builtin ? BUILTIN : gameSources(game);
     let own: GameSources = {};
     try { own = hosted.player_sources ? JSON.parse(hosted.player_sources) : {}; } catch { }
     const canChange = fromGame.ownersCanChange !== false;
     const pick = (k: Kind) => (canChange && own[k] !== undefined ? own[k] : fromGame[k]) ?? null;
-    return { sources: { players: pick('players'), allowlist: pick('allowlist'), bans: pick('bans') } as GameSources, own, canChange, builtin };
+    return { sources: { players: pick('players'), allowlist: pick('allowlist'), bans: pick('bans'), admins: pick('admins') } as GameSources, own, canChange, builtin };
 };
 
 export const setServerSource = (kind: Kind, source: Source | null | undefined) => {
@@ -114,6 +129,7 @@ const serverPath = (rel: string) => {
 const running = () => !!txCore.fxRunner.child?.isAlive;
 
 const fill = (tpl: string, e: Partial<Entry>) => tpl
+    .replace(/\{level\}/g, e.level ?? '')
     .replace(/\{name\}/g, e.name ?? '')
     .replace(/\{id\}/g, e.id ?? '')
     .replace(/\{reason\}/g, (e.reason ?? '').replace(/[\r\n]/g, ' '))
@@ -133,9 +149,12 @@ const readFile = async (src: FileSource): Promise<{ entries: Entry[], raw: any }
     try { data = JSON.parse(text || '[]'); } catch { throw new Error(`${src.path} isn't valid JSON.`); }
     if (!Array.isArray(data)) throw new Error(`${src.path} isn't a JSON list.`);
     if (src.format === 'json') return { entries: data.map((v) => ({ id: String(v), name: String(v) })), raw: data };
-    const idF = src.idField || 'id', nameF = src.nameField || 'name', reasonF = src.reasonField;
+    const idF = src.idField || 'id', nameF = src.nameField || 'name', reasonF = src.reasonField, levelF = src.levelField;
     return {
-        entries: data.map((o) => ({ id: String(o?.[idF] ?? ''), name: String(o?.[nameF] ?? o?.[idF] ?? ''), reason: reasonF ? (o?.[reasonF] ?? undefined) : undefined })),
+        entries: data.map((o) => ({
+            id: String(o?.[idF] ?? ''), name: String(o?.[nameF] ?? o?.[idF] ?? ''), reason: reasonF ? (o?.[reasonF] ?? undefined) : undefined,
+            level: levelF && o?.[levelF] !== undefined ? String(o[levelF]) : undefined,
+        })),
         raw: data,
     };
 };
@@ -170,6 +189,7 @@ export const readList = async (kind: Kind): Promise<{ source: Source | null, ent
         const b = await import('./builtinLists');
         if (kind === 'bans') return { source: src, entries: b.readBans() };
         if (kind === 'allowlist') return { source: src, entries: b.readAllowlist(), enabled: b.allowlistOn() };
+        if (kind === 'admins') return { source: src, entries: b.readAdmins() };
         return { source: src, entries: [] };
     }
     if (src.type === 'file') {
@@ -213,10 +233,13 @@ export const readList = async (kind: Kind): Promise<{ source: Source | null, ent
 
 /** What the current server's source for this kind can do */
 export const capabilities = (src: Source | null, kind?: Kind) => {
-    if (src?.type === 'builtin' && (kind === 'allowlist' || kind === 'bans')) return { list: true, add: true, remove: true, toggle: kind === 'allowlist', reason: kind === 'bans' };
-    if (!src || src.type === 'builtin') return { list: false, add: false, remove: false, toggle: false, reason: false };
-    if (src.type === 'file') return { list: true, add: true, remove: true, toggle: !!src.toggle, reason: !!src.reasonField };
-    return { list: true, add: false, remove: false, toggle: false, reason: false };
+    const none = { list: false, add: false, remove: false, toggle: false, reason: false, levels: null as { value: string, label: string }[] | null };
+    if (src?.type === 'builtin' && (kind === 'allowlist' || kind === 'bans' || kind === 'admins')) {
+        return { list: true, add: true, remove: true, toggle: kind === 'allowlist', reason: kind === 'bans', levels: kind === 'admins' ? BUILTIN_ADMIN_LEVELS : null };
+    }
+    if (!src || src.type === 'builtin') return none;
+    if (src.type === 'file') return { list: true, add: true, remove: true, toggle: !!src.toggle, reason: !!src.reasonField, levels: src.levelField ? src.levels ?? null : null };
+    return { ...none, list: true };
 };
 
 /** The game's answer to a command, as a message for the panel (the last line it printed about it) */
@@ -226,12 +249,13 @@ const answerOf = (lines: string[] | null) => {
 };
 
 /** Adds a player to the allowlist or bans */
-export const addEntry = async (kind: 'allowlist' | 'bans', input: { name: string, reason?: string }) => {
+export const addEntry = async (kind: 'allowlist' | 'bans' | 'admins', input: { name: string, reason?: string, level?: string }) => {
     const src = serverSources().sources[kind];
     if (!src || src.type !== 'file') throw new Error('This list can\'t be changed from gmAdmin.');
     const name = input.name.trim();
     if (!name) throw new Error('Type a name or ID.');
-    if (running() && src.addCommand) return answerOf(await txCore.fxRunner.runAndCollect(fill(src.addCommand, { name, reason: input.reason })));
+    //while running the game makes the change (an admin gets the game's default level then)
+    if (running() && src.addCommand) return answerOf(await txCore.fxRunner.runAndCollect(fill(src.addCommand, { name, reason: input.reason, level: input.level })));
     const { raw } = await readFile(src);
     if (src.format === 'lines') return writeFile(src, `${String(raw).replace(/\s*$/, '')}\n${name}\n`.replace(/^\n/, ''));
     if (src.format === 'json') return writeFile(src, [...raw, name]);
@@ -242,10 +266,16 @@ export const addEntry = async (kind: 'allowlist' | 'bans', input: { name: string
         //Minecraft's own fields, so it reads the file like one it wrote
         if (src.idLookup === 'mojang') Object.assign(obj, { created: new Date().toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' +0000'), source: 'gmAdmin', expires: 'forever' });
     }
+    if (src.levelField) {
+        const level = input.level ?? src.levels?.[0]?.value;
+        if (level !== undefined) obj[src.levelField] = /^\d+$/.test(level) ? Number(level) : level;
+        //Minecraft's own field for operators
+        if (src.idLookup === 'mojang') obj.bypassesPlayerLimit = false;
+    }
     return writeFile(src, [...raw.filter((o: any) => String(o?.[src.idField || 'id']) !== id), obj]);
 };
 
-export const removeEntry = async (kind: 'allowlist' | 'bans', entry: { id: string, name: string }) => {
+export const removeEntry = async (kind: 'allowlist' | 'bans' | 'admins', entry: { id: string, name: string }) => {
     const src = serverSources().sources[kind];
     if (!src || src.type !== 'file') throw new Error('This list can\'t be changed from gmAdmin.');
     if (running() && src.removeCommand) return answerOf(await txCore.fxRunner.runAndCollect(fill(src.removeCommand, entry)));

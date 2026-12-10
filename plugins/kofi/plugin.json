@@ -1,7 +1,7 @@
 {
     "id": "kofi",
     "name": "Ko-fi",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Donations, membership tiers and shop orders become credits.",
     "author": "MightyX3N",
     "homepage": "https://github.com/MightyX3N/gmAdmin/tree/main/plugins/kofi",

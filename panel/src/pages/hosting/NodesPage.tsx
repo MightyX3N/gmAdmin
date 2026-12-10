@@ -47,7 +47,7 @@ export function NodeForm({ node, onSaved, submitLabel, machine }: { node?: NodeI
     const [name, setName] = useState(node?.name ?? '');
     const [fqdn, setFqdn] = useState(node?.fqdn ?? '');
     const [scheme, setScheme] = useState(node?.scheme ?? 'http');
-    const [daemonPort, setDaemonPort] = useState(String(node?.daemonPort ?? 8080));
+    const [daemonPort, setDaemonPort] = useState(String(node?.daemonPort ?? 40122));
     const [sftpPort, setSftpPort] = useState(String(node?.sftpPort ?? 2022));
     const [publicIp, setPublicIp] = useState(node?.publicIp ?? '');
     const [memory, setMemory] = useState<number | null>(node?.memory ?? 16384);
@@ -148,7 +148,7 @@ export function LocalNodeDialog({ state, open, onOpenChange, onAdded }: {
                             <Field label="Address for players" hint={d.publicIpSource === 'internet'
                                 ? 'Your public IP, as the internet sees it. Players join servers on it. A domain pointing here works too.'
                                 : d.publicIpSource === 'lan'
-                                    ? "This machine's IP on your home network: only players at home can join on it. Use your public IP or a domain for everyone else."
+                                    ? "This machine's IP on the local network: only players on that network can join on it. Use your public IP or a domain for everyone else."
                                     : 'Players join servers on this address: your public IP or a domain.'}>
                                 <Input value={publicIp} onChange={(e) => setPublicIp(e.target.value)} placeholder="203.0.113.5" />
                             </Field>

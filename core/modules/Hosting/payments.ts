@@ -2,11 +2,12 @@
  * What payment extensions (global extensions, like Ko-fi) can do: find the account a payment is for, give credits
  * or a plan, and put payments gmAdmin can't match in the host's "Unmatched payments" list.
  */
+import { formatMoney } from './currency';
 import { serverContext } from '@lib/serverContext';
 import { one, run } from './db';
 import { UserError, type UserRow } from './servers';
 import {
-    addCredits, creditSettings, creditsForMoney, extendExternal, getPlan, listPlans, subscribe, type SubRow,
+    addCredits, creditSettings, creditsForMoney, extendExternal, getPlan, inHostCurrency, listPlans, subscribe, type SubRow,
 } from './billing';
 
 const userPublicMin = (u: UserRow) => ({ id: u.id, username: u.username });
@@ -83,7 +84,7 @@ export const paymentsApi = (pluginId: string) => Object.freeze({
     /** What credits are called, and the host's rates */
     settings: () => {
         const s = creditSettings();
-        return { name: s.name, rates: { ...s.rates } };
+        return { name: s.name, currency: s.currency, rates: { ...s.rates } };
     },
     /** The host's plans */
     plans: () => listPlans().map((p) => ({ id: p.id, name: p.name })),
@@ -94,6 +95,16 @@ export const paymentsApi = (pluginId: string) => Object.freeze({
     },
     /** Credits for an amount of money, at the host's rate (null: no rate for that currency) */
     creditsFor: (amount: number, currency: string) => creditsForMoney(amount, currency),
+    /** An amount as text: "£5.00", and in the host's currency next to it when it's another one: "£5.00 (DKK 44.60)" */
+    money: async (amount: number, currency: string) => {
+        const text = formatMoney(amount, currency.toUpperCase());
+        const host = creditSettings().currency;
+        if (currency.toUpperCase() === host) return text;
+        const conv = await inHostCurrency(amount, currency);
+        return conv ? `${text} (${formatMoney(conv.amount, host)})` : text;
+    },
+    /** The host's currency */
+    currency: () => creditSettings().currency,
     /**
      * Gives paid credits. ref: the payment's id at the payment service, so the same payment never counts twice
      * (returns false when it already did).

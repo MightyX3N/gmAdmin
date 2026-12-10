@@ -11,12 +11,12 @@ The skill in [`skills/gmadmin/SKILL.md`](../skills/gmadmin/SKILL.md) is the shor
 
 ## Part 1: what gmAdmin is
 
-gmAdmin is a web panel for game servers and a home server (apps, a NAS for the big files). It started as a fork of [txAdmin](https://github.com/tabarra/txAdmin) (the FiveM panel, MIT) and grew into a multi-game panel:
+gmAdmin is a web panel for game servers and a home server (apps, network folders for the big files). It started as a fork of [txAdmin](https://github.com/tabarra/txAdmin) (the FiveM panel, MIT) and grew into a multi-game panel:
 
 - **Servers.** Every game server is a Docker container on a **node**, run by [Wings](https://github.com/pelican/wings) (Pelican, MIT). Wings is built into the gmAdmin image, so the machine gmAdmin runs on is always the first node. More machines join with one command.
 - **Games** come from Pterodactyl/Pelican **eggs** (JSON/YAML files describing an image, a start command, variables and an install script). gmAdmin ships a library of hundreds. Garry's Mod has more built in (an in-game admin menu, the Workshop, addons, a Lua API).
 - **gmAdmin runs each server itself**, the txAdmin way: its own console, start/stop/restart, crash detection, scheduled restarts, players, bans, an allowlist, history, admins. Wings only hosts the container.
-- **Apps.** Docker Compose apps (Runtipi and CasaOS stores, or a compose file) are run by **gmAdmin's agent** (`agent/`, Go, started as ZeroOS), a system service on each machine: it runs the compose files as written, mounts NAS shares (SMB) before Docker starts apps at boot, backs apps up, updates them with undo, gives them their own home-network address, makes playit.gg tunnels, asks the router to forward ports, and runs Caddy for web addresses with HTTPS. Apps have their own pages (`/app/<id>/...`). See [apps.md](apps.md).
+- **Apps.** Docker Compose apps (Runtipi and CasaOS stores, or a compose file) are run by **gmAdmin's agent** (`agent/`, Go, started as ZeroOS), a system service on each machine: it runs the compose files as written, mounts network folders (SMB shares, found on the network by themselves) before Docker starts apps at boot, backs apps up, updates them with undo, gives them their own home-network address, makes playit.gg tunnels, asks the router to forward ports, and runs Caddy for web addresses with HTTPS. Apps have their own pages (`/app/<id>/...`). See [apps.md](apps.md).
 - **Hosting other people (optional):** accounts, plans paid with credits, free servers, sharing between accounts, payment extensions (Ko-fi), a public website with pages, sign-up. The **host** (admins with `all_permissions`) runs the **Host area**; accounts see their own servers.
 - **Extensions** (plugins) add features to gmAdmin itself. **Recipes** make a game set up a certain way. Both can come from the community.
 
@@ -32,7 +32,7 @@ Words used in the panel and in these docs:
 | Extension | A plugin: JavaScript running inside gmAdmin, with pages, API routes, recipe steps, Lua addons, other games. |
 | Server | One game server (a container on a node), with its own gmAdmin modules. |
 | App | A Docker Compose app run by the agent on a node. Not a server: no console or players, its own pages and permissions (`app.open`, `app.power`, `app.logs`, `app.files`, `app.settings`, `app.backups`). |
-| Agent | `gmadmin-agent`, on each machine next to Docker: apps, NAS shares, backups, playit.gg, the router. gmAdmin talks to it with a key. |
+| Agent | `gmadmin-agent`, on each machine next to Docker: apps, network folders, backups, playit.gg, the router. gmAdmin talks to it with a key. |
 | Plan | What accounts buy with credits: resources (or a whole node) on a node group, with prices per period. An account's bought plan is a *subscription*; its servers belong to it. |
 | Credits | What plans are paid with. *Paid* credits (money, through a payment extension) and *given* ones (from the host) are kept apart. |
 
@@ -45,7 +45,7 @@ browser ──► gmAdmin (Node.js, one process)
               ├─ per server: its own runner, monitor, player list, config, database, plugins ...
               ├─ Wings API (HTTP) ──► Wings on each node ──► Docker ──► game server containers
               └─ agent API (HTTP, Bearer key) ──► gmadmin-agent on each machine ──► Docker Compose ──► apps
-                                                     (+ NAS mounts, playit agent, Caddy, the router)
+                                                     (+ network folder mounts, playit agent, Caddy, the router)
 ```
 
 - **One gmAdmin process serves every server.** Code runs "for a server" inside an `AsyncLocalStorage` context (`core/lib/serverContext.ts`). `txCore.fxRunner`, `txConfig` and the other per-server modules resolve to the current server's own instance. The panel sends the server it looks at in the `X-GmAdmin-Server` header (or `?server=<id>`).
@@ -74,7 +74,7 @@ browser ──► gmAdmin (Node.js, one process)
 | Wings config of a joined node | `/etc/pelican/config.yml` on that machine |
 | Installed with `install.sh` | `/opt/gmadmin` (`docker-compose.yml`, `data/`, `versions/` kept by updates), the `gmadmin` command |
 | The agent | `/usr/local/bin/gmadmin-agent` (`gmadmin-agent.service`), its key `/etc/gmadmin/agent.token` |
-| Apps' data, the agent's database | `/var/lib/gmadmin` (`apps/<id>/`, `agent.db`); NAS shares in `/mnt/gmadmin/<share>` |
+| Apps' data, the agent's database | `/var/lib/gmadmin` (`apps/<id>/`, `agent.db`); network folders in `/mnt/gmadmin/<share>` |
 | gmAdmin's list of apps (owner, plan, admins) | `apps`, `app_admins`, `app_store` in `hosting.sqlite` |
 
 
@@ -190,14 +190,14 @@ To test Lua without a real game server, run it with stubbed Garry's Mod function
 
 **Host area → Website pages**: public pages anyone can open without logging in. Written in a simple editor (blocks), HTML, or BBCode. Blocks that fill themselves: Plans & pricing (`<gm-plans></gm-plans>`, `[plans]`), Game list (`<gm-games></gm-games>`, `[games]`). `/` is the Home page for visitors and the panel once logged in (`/?site` shows the site to someone logged in). Addresses gmAdmin uses itself (`/server`, `/host`, `/login`, `/join`...) can't be pages.
 
-### Apps, the NAS and sharing online
+### Apps, network folders and sharing online
 
 Full guide: [apps.md](apps.md). Where it is:
-- **Add server → Apps**: pick an app, its folders on the NAS (the host), how it is reached, a plan (accounts).
+- **Add server → Apps**: pick an app, its network folders (the host), how it is reached, a plan (accounts). Ports already used show before Install with a free one filled in (only that number changes in the compose file: `agent/internal/apps/ports.go`). **Ready-made** has app recipes (`app:` recipes, like Jellyfin with your media: folders made in a picked network folder, Jellyfin's first-time setup through its API: `core/modules/Hosting/appRecipes.ts`) and the host's own apps (pasted compose files kept in the Library, table `own_apps`).
 - An app's pages: Dashboard, Logs, Files, Address, Backups & updates, Admins, Settings.
-- Host: **Library → Apps** (which store apps accounts can add, Paste a docker-compose.yml, Import from ZeroOS), **NAS & storage** (shares, backups of apps, the disk), **Sharing online** (playit.gg, what is shared, share any port or game server, port forwarding).
+- Host: **Library → Apps** (which store apps accounts can add, Paste a docker-compose.yml with Keep it in the Library, Your own apps, Import from ZeroOS), **Network folders** (found on the network by themselves, backups of apps, the disk), **Sharing online** (playit.gg, what is shared, share any port or game server, port forwarding).
 - Command line on the machine: `sudo gmadmin status|doctor|update|revert|reset-password <name>|apps`.
-- Code: `agent/` (Go: `internal/apps` the engine, `internal/server` its API, `internal/storage` NAS shares, `internal/playit`), `core/modules/Hosting/agent.ts` (talking to it), `apps.ts` (gmAdmin's apps: owners, permissions, plans), `core/routes/gmadmin/apps.ts` and `homeServer.ts` (the panel's routes), `panel/src/pages/apps/`, `core/cli.ts` + `scripts/gmadmin` (the command line).
+- Code: `agent/` (Go: `internal/apps` the engine, `internal/server` its API, `internal/storage` network folders (SMB discovery: port 445, NetBIOS names), `internal/playit`), `core/modules/Hosting/agent.ts` (talking to it), `apps.ts` (gmAdmin's apps: owners, permissions, plans), `core/routes/gmadmin/apps.ts` and `homeServer.ts` (the panel's routes), `panel/src/pages/apps/`, `core/cli.ts` + `scripts/gmadmin` (the command line).
 
 ### Plans, credits, free servers, sharing
 
@@ -211,18 +211,30 @@ How it works is in [hosting.md › Plans, credits and free servers](hosting.md#p
 ### The assistant
 
 An AI built into the panel: **Ask** in the top bar opens it (a panel on the right, the whole screen on a phone). On a server's pages it's about that server.
-- Host: **Host area → Assistant**: the provider (Anthropic, OpenAI, OpenRouter, Ollama, or another OpenAI-compatible API, with its address), the API key (kept in the hosting database, never sent to the panel), the model (listed by the provider), **Test it**; who can use it (off, only the host, everyone with an account); whether it may offer changes and read servers' consoles and settings; free questions a day, credits per question after that, and what happens without enough credits; what each plan gives (Included, free questions or unlimited, credits after); this month's questions, changes and the approximate cost at the provider (prices from OpenRouter's public model list; Ollama costs nothing).
-- What it knows: `docs/ai.md` (parts 1 and 2) and `docs/permissions.md`, the person's servers, and for the server it's about: its game, state, players, what the person may do on it, and (if allowed, and the person may see them) its settings and the last 80 console lines. Console text is marked as data, not instructions.
-- Changes: the AI can only call `offer_*` tools (console command, start/stop/restart, add an admin, allowlist, ban, make a server). gmAdmin checks each offer against the person's permissions and writes the card's lines itself. Nothing happens until the person clicks **Do it**; then gmAdmin calls its own routes as that person (same checks), the action log says "(with the assistant)", and the change is counted.
+- Host: **Host area → Assistant**: the provider (Anthropic, OpenAI, OpenRouter, Ollama, or another OpenAI-compatible API, with its address), the API key (kept in the hosting database, never sent to the panel), the model (listed by the provider), **Test it**; who can use it (off, only the host, everyone with an account); whether it may offer changes and read servers' consoles and settings; free questions a day, credits per question after that, and what happens without enough credits; what each plan gives (Included, free questions or unlimited, credits after); this month's questions, changes and the approximate cost at the provider (prices from OpenRouter's public model list, shown in the host's currency; Ollama costs nothing). **Test it** for Ollama says where it runs (the GPU by name, or the processor; read from Ollama's own log line "inference compute", setting `ollama_compute`) and how many words a second it writes. **Install Ollama** times a small model on the machine first, then takes a few popular kinds of model that can use tools (`ollamaFamilies`), of each the biggest that still writes fast enough to read along (`READABLE_TOKENS_PER_SECOND`) and the next size up, and asks each three questions where it must call gmAdmin's tools (`TOOL_TEST`: change a setting, find an addon, send a command). The one that gets most right wins (then: fast enough, then bigger); only the best so far stays downloaded. Host area → Assistant says what was picked and why (setting `ollama_pick`); an AMD/Intel GPU is passed to it (`/dev/dri`, Vulkan).
+- What it knows: the sections of `docs/ai.md` (parts 1 and 2) and `docs/permissions.md` that fit the question (at most 3 plus the overview, about 6000 characters: `docsFor`), the person's servers, and for the server it's about: its game, state, players, what the person may do on it, and (if allowed, and the person may see them) its settings and the last 80 console lines. Console text is marked as data, not instructions.
+- Answers stream in word by word (Anthropic, OpenAI-compatible and Ollama with `keep_alive` 30m); **Stop** ends one (`POST /gmadmin/assistant/jobs/:id/stop`).
+- It can look things up: `search_workshop` (Steam), `search_mods` (Modrinth).
+- Changes: the AI can only call `offer_*` tools (console command, start/stop/restart, add an admin, allowlist, ban, make a server, add a Workshop item, install a mod, change a setting). Workshop and mod cards show the item's picture, details and link; the tools also take a name and search for it. gmAdmin checks each offer against the person's permissions and writes the card's lines itself. Nothing happens until the person clicks **Do it**; then gmAdmin calls its own routes as that person (same checks), the action log says "(with the assistant)", and the change is counted. The result card says DONE or DIDN'T WORK; a console command waits 3 seconds and reads what the game answered (an unknown command is DIDN'T WORK), and the card offers the next step (Restart the server, Workshop & addons, Plugins, Open it).
 - Every answer shows "Answers might not be perfect. Check them before you rely on them."
 - The host isn't counted or charged. Accounts with plans: the best plan that includes it decides; without plans, the host's numbers. A question is charged after it was answered.
 - Code: `core/modules/Hosting/assistant.ts` (settings, allowance, the providers: `@anthropic-ai/sdk`, `openai`, Ollama's own `/api/chat` so the question isn't cut short), `core/routes/gmadmin/assistant.ts` (context, offers, jobs: a question runs as a job and the panel asks `GET /gmadmin/assistant/jobs/:id` for the answer), panel `pages/assistant/`. Table `assistant_use`, `plans.assistant`.
+
+### Addresses, ports, domains; the host's view; support
+
+- **Address page** for game servers (`/server/address`: `core/routes/gmadmin/serverAddress.ts`) and apps (`/app/<id>/address`): the ways a machine offers (`nodes.ways`, `core/modules/Hosting/domains.ts`: local, playit, forward, https, hostDomains, ownDomains; Host area → Nodes and Settings), ports (game servers: allocations; apps: agent `PUT /api/apps/{id}/ports`, `agent/internal/apps/ports.go` `SetPorts`, store recipes keep `*.orig`), and a name: the host's domains (table `domains`, Cloudflare API: `setHostName` makes A/CNAME and, for Minecraft, SRV records; `domain_names` remembers them) or an own domain (`setOwnName` checks DNS). `GET /gmadmin/ports/check` says who has a port (agent `GET /api/ports/check`: Docker's published ports, else the program from `/proc`: `agent/internal/apps/owner.go`) and a free one near it.
+- Wings listens on 40122 (`DEFAULT_WINGS_PORT`), not 8080: `initLocalNode` moves an old local Wings and restarts it (the entrypoint watches `.restart` in the Wings config folder).
+- **Host area → Overview** lists servers and apps of every account; the host opens and runs any. `recordHistory` writes "<name> (the host)" when the host changes another account's server.
+- An account with no server permissions sees no servers (`AuthedAdmin.canAccessServer`).
+- **Support** (`support_contact` setting, Settings → Support): accounts' Support menu item, error toasts and the crash page point to the host's support (`panel/src/lib/support.ts`); gmAdmin's GitHub only for the host.
+- **Admins inside games**: the fourth player list (`admins` in `playerSources.ts`: Minecraft `ops.json` with levels; Garry's Mod table `ingame_admins`, levels in `builtinLists.ts` `LEVEL_PERMS`). `nuiAuthLogic` lets them into the in-game menu without a login. The assistant offers it with `offer_ingame_admin`.
+- **Mandatory addons for Garry's Mod** (Library → the game): Workshop items (with "Players download it") or an addon .zip from a link; `applyMandatoryGmod` before each start puts them on the server's Workshop list as `required` (its owner can't remove them). Subscribing to a Workshop item asks whether players download it, with Steam's type (`gmodTypeOf`) as a hint.
 
 ### Allowlist, bans, the landing page, Steam
 
 - **Allowlist and Bans** have their own pages for every game. For Garry's Mod (the `builtin` source) they are kept in the server's own gmAdmin database (txAdmin's, by Steam ID): `core/modules/Hosting/builtinLists.ts`, used by `routes/gmadmin/playerLists.ts` like a game's file or command lists. A player's database key in gmAdmin is their SteamID64.
 - **Visitors at gmAdmin's address**: hosting on, the host's website (`sitePages.ts`, its Home page has real default text, and empty plans/games blocks hide with their heading); hosting off, `renderLanding()` (what gmAdmin is). Served in `core/modules/WebServer/index.ts`.
-- **Steam**: login is on unless the host turns it off; Link Steam (`routes/authentication/steamLink.ts`, panel `/account/steam`); pictures in `core/modules/Hosting/steamPictures.ts` (hosting database, once a day).
+- **Steam**: login is on unless the host turns it off; with sign-up on, a Steam login with no account makes one (Sign up with Steam), otherwise it says the Steam account isn't linked to an account. Login, sign-up and Steam are limited by failed tries only (`authLimiter` in `router.ts`), and the message says until when; Link Steam (`routes/authentication/steamLink.ts`, panel `/account/steam`); pictures in `core/modules/Hosting/steamPictures.ts` (hosting database, once a day).
 - **Install the agent** (compose installs): `routes/gmadmin/agentInstall.ts` asks the root helper `scripts/docker/agent-installer.js` (started by the entrypoint) through `/data/.agent-install/`. **Install Ollama**: `core/modules/Hosting/ollamaSetup.ts`.
 
 ### A server's Settings, History; updates; built-in extensions
@@ -254,7 +266,7 @@ Two ways to talk to gmAdmin from outside:
 | `core/modules/Hosting` | Nodes, games, servers on nodes, accounts, recipes, website pages, node measuring, the join command. `routes/admin.ts` is `/hosting/...`. |
 | `core/modules/GameAdapters` | `gmod` and `egg`, and the `GameAdapter` type. |
 | `core/modules/PluginManager` | Extensions. |
-| `agent` | gmAdmin's agent (Go 1.26): `cmd/gmadmin-agent` (serve, status, doctor, apps, revert...), `internal/apps` (compose apps, backups, updates, LAN, the router, Caddy, ZeroOS takeover), `internal/server` (its API; `api_files.go` is Wings' file API for apps), `internal/storage` (NAS shares), `internal/playit`. |
+| `agent` | gmAdmin's agent (Go 1.26): `cmd/gmadmin-agent` (serve, status, doctor, apps, revert...), `internal/apps` (compose apps, backups, updates, LAN, the router, Caddy, ZeroOS takeover), `internal/server` (its API; `api_files.go` is Wings' file API for apps), `internal/storage` (network folders), `internal/playit`. |
 | `scripts/gmadmin`, `core/cli.ts` | The machine's `gmadmin` command, and the part of it that runs inside gmAdmin's container. |
 | `panel` | The web panel (React, Vite, Tailwind, shadcn/ui, wouter, jotai, swr). `src/layout` (top bar, side menus, router), `src/pages/host` (Host area), `src/pages/server` (a server's pages), `src/components/gm/bits.tsx` (PageHeading, Section, StatusPill, Meter, Segmented, Tag). |
 | `gmod/gmadmin` | The Garry's Mod companion addon. |
@@ -305,5 +317,5 @@ How to test, the way this project expects:
 - The agent's SQLite connections are limited to one: finish reading rows (`rows.Close()`) before another query, or it waits forever.
 - An app's Docker Compose project is `gmadmin-<id>`, or `zeroos-<id>` for one taken over from ZeroOS (`Settings.Project`); compatibility names stay ZeroOS's (`zeroos-lan` network, the MAC seed, `ZEROOS_*` variables next to `GMADMIN_*`).
 - gmAdmin decides "home or outside" for opening an app from the address the browser uses for gmAdmin (the agent only sees 127.0.0.1).
-- Some machines' kernels have no SMB (CIFS) support: NAS shares need it (`mount.cifs`, `cifs-utils`).
+- Some machines' kernels have no SMB (CIFS) support: network folders need it (`mount.cifs`, `cifs-utils`), and the agent says so when adding one.
 - Type checks: use `npx tsc -p core/tsconfig.check.json` and `npx tsc -p panel/tsconfig.check.json` (the normal tsconfigs use project references and stop at those).

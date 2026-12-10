@@ -1,4 +1,5 @@
 import MarkdownProse from "@/components/MarkdownProse";
+import { supportHref, supportInfo, supportText } from '@/lib/support';
 import { cn } from "@/lib/utils";
 import { handleExternalLinkClick } from "@/lib/navigation";
 import { cva } from "class-variance-authority";
@@ -108,17 +109,18 @@ export const CustomToast = ({ t, type, data }: CustomToastProps) => {
                         <span className="block whitespace-pre-line">{data.msg}</span>
                     </>
                 )}
-                {type === 'error' && (
+                {/* accounts: the host's support (when the host set one); never gmAdmin's GitHub, the error is rarely gmAdmin's */}
+                {type === 'error' && !supportInfo().isHost && supportInfo().contact && (
                     <small className="block text-xs tracking-wide text-muted-foreground">
-                        For support, visit&nbsp;
+                        For help, contact the host:&nbsp;
                         <a
-                            href="https://github.com/MightyX3N/gmAdmin/issues"
+                            href={supportHref(supportInfo().contact!)}
                             target="_blank"
                             onClick={handleExternalLinkClick}
                             className="font-semibold no-underline hover:underline m-0"
                         >
-                            github.com/MightyX3N/gmAdmin/issues
-                        </a>.
+                            {supportText(supportInfo().contact!)}
+                        </a>
                     </small>
                 )}
             </div>

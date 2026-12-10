@@ -50,11 +50,11 @@ export const nasGet = host(async (ctx, node) => {
 });
 export const nasDiscover = pass('POST', '/api/storage/discover', undefined, 30_000);
 export const nasList = pass('POST', '/api/storage/list', undefined, 30_000);
-export const nasAdd = pass('POST', '/api/storage/shares', 'Added a NAS share.', 60_000);
-export const nasRemove = pass('DELETE', (ctx) => `/api/storage/shares/${param(ctx, 'sid')}`, 'Removed a NAS share.', 60_000);
+export const nasAdd = pass('POST', '/api/storage/shares', 'Added a network folder.', 60_000);
+export const nasRemove = pass('DELETE', (ctx) => `/api/storage/shares/${param(ctx, 'sid')}`, 'Removed a network folder.', 60_000);
 export const nasReconnect = pass('POST', (ctx) => `/api/storage/shares/${param(ctx, 'sid')}/reconnect`, undefined, 60_000);
 export const nasFilesNas = pass('PUT', '/api/storage/files-nas', 'Changed whether apps\' Files pages show their NAS folders.');
-export const nasLogin = pass('PUT', (ctx) => `/api/storage/shares/${param(ctx, 'sid')}/login`, 'Changed a NAS share\'s login.', 60_000);
+export const nasLogin = pass('PUT', (ctx) => `/api/storage/shares/${param(ctx, 'sid')}/login`, 'Changed a network folder\'s login.', 60_000);
 
 //MARK: Backups of all apps
 export const backupsGet = pass('GET', '/api/backups');

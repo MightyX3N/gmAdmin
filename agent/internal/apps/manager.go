@@ -84,6 +84,12 @@ type AppSettings struct {
 	TunnelPorts map[string]int `json:"tunnelPorts,omitempty"`
 	// Off lists the ports left off the machine because another app has them there.
 	Off []string `json:"off,omitempty"`
+	// Ports: published ports given another number ("8090/tcp": 8091), by the number in the app's recipe
+	Ports map[string]int `json:"ports,omitempty"`
+	// AddPorts: ports added to the app on its Address page
+	AddPorts []AddPort `json:"addPorts,omitempty"`
+	// DropPorts: ports of the recipe taken off the machine ("7359/udp")
+	DropPorts []string `json:"dropPorts,omitempty"`
 	// Forward is how the router forwards the app's ports.
 	Forward *Forwarding `json:"forward,omitempty"`
 	// Outside lists the ports (part/port/protocol) reached from outside; nil: all of them.
@@ -340,6 +346,7 @@ type InstallRequest struct {
 	Name    string            `json:"name"`    // what it is called (empty: the store's name)
 	Domain  string            `json:"domain"`  // its web address, when Net is "domain"
 	Limits  *Limits           `json:"limits"`  // memory and CPU it may use
+	Ports   map[string]int    `json:"ports"`   // taken ports of an app run as written, given another number
 }
 
 var idRe = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -440,7 +447,21 @@ func (m *Manager) Install(req InstallRequest, userID int64) (*Job, error) {
 			return nil, err
 		}
 	}
-	settings, _ := json.Marshal(AppSettings{Env: env, GPU: req.GPU, Desired: "running", Net: req.Net, Outside: req.Outside, Limits: req.Limits, Domain: req.Domain, NoBackup: m.c.Setting("backup.newApps") == "off"})
+	//an app run as written: its taken ports get the numbers the person gave, and then none may be taken
+	if _, casa := readCustom(sa.dir); casa {
+		if b, err := os.ReadFile(filepath.Join(sa.dir, "docker-compose.yml")); err == nil {
+			out, err := RemapPorts(string(b), req.Ports)
+			if err != nil {
+				return nil, err
+			}
+			if err := m.checkNoClash(out, id); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		req.Ports = nil
+	}
+	settings, _ := json.Marshal(AppSettings{Env: env, GPU: req.GPU, Desired: "running", Net: req.Net, Outside: req.Outside, Limits: req.Limits, Domain: req.Domain, Ports: req.Ports, NoBackup: m.c.Setting("backup.newApps") == "off"})
 	fj, _ := json.Marshal(folders)
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
@@ -631,6 +652,9 @@ func (m *Manager) writeCompose(id string, firstTime bool) error {
 	// The app runs from its own copy of the catalog entry, so it stays on its
 	// version until it is updated.
 	if err := m.ensureRecipe(a); err != nil {
+		return err
+	}
+	if err := m.applyStorePorts(a); err != nil {
 		return err
 	}
 	plan, err := loadCompose(m.recipeDir(id))

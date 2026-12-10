@@ -12,5 +12,12 @@
         "description": "Garry's Mod with the OpenRP roleplay gamemode, and Counter-Strike: Source content mounted (most RP maps need it).",
         "url": "builtin:openrp.yaml",
         "game": "games-steamcmd/gmod/egg-garrys-mod.yaml"
+    },
+    {
+        "id": "jellyfin-media",
+        "name": "Jellyfin with your media",
+        "description": "Films, Series and Music in a network folder, ready as Jellyfin's libraries.",
+        "url": "builtin:jellyfin-media.yaml",
+        "app": "jellyfin"
     }
 ]

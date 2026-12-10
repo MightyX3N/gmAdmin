@@ -280,6 +280,19 @@ export const workshopBrowse = async (ctx: AuthedCtx) => {
         return sendError(ctx, error);
     }
 };
+/** GET /gmadmin/workshop/item?id=: one Workshop item (a link or number), with Steam's type for it */
+export const workshopItemInfo = async (ctx: AuthedCtx) => {
+    const id = /(\d{6,12})/.exec(String((ctx.query as any).id ?? ''))?.[1];
+    if (!id) return ctx.send({ error: 'Give a Workshop link or number.' });
+    try {
+        const [d] = await fetchItemDetails([id]);
+        if (!d?.found) return ctx.send({ error: 'There is no public Workshop item with that number.' });
+        if (d.appId && d.appId !== GMOD_APPID) return ctx.send({ error: 'That isn\'t a Garry\'s Mod item.' });
+        return ctx.send({ id: d.id, title: d.title, previewUrl: d.previewUrl, sizeBytes: d.sizeBytes, type: d.type ?? null, collection: !!d.isCollection });
+    } catch (error) {
+        return sendError(ctx, error);
+    }
+};
 /** The results in a Workshop browse page: its server-rendered data, the query named workshop_browse */
 const workshopBrowseData = (html: string): any => {
     const m = /<script type="application\/json" id="valve-ssr-data"[^>]*>([\s\S]*?)<\/script>/.exec(html);
@@ -302,7 +315,7 @@ export const workshopAction = async (ctx: AuthedCtx) => {
         if (action === 'add') {
             const inputs = typeof body.input === 'string' ? body.input.split(/[\s,]+/).filter(Boolean) : [];
             const added = await txCore.workshop.addItems(inputs, body.clientDownload !== false, ctx.admin.name);
-            ctx.admin.logAction(`Added ${added.length} Workshop item(s): ${added.map((a) => a.id).join(', ')}`);
+            if (added.length) ctx.admin.logAction(`Added ${added.length} Workshop item(s): ${added.map((a) => a.id).join(', ')}`);
             if (added.length && body.download !== false) {
                 txCore.workshop.downloadItems({ ids: added.map((a) => a.id) }).catch((error) => {
                     console.error(`Workshop download failed: ${(error as Error).message}`);

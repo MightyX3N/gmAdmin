@@ -37,6 +37,9 @@ export type AppSummary = ServerSummary & {
     appId: string;
     kindName: string;
     appState: string;
+    owner?: string | null;
+    live?: { cpu: number, memoryUsed: number } | null;
+    resources?: { memory: number, disk: number, cpu: number };
 };
 export type ServersResp = {
     servers: ServerSummary[];

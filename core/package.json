@@ -23,6 +23,7 @@
     "boxen": "^7.1.1",
     "bytes": "^3.1.2",
     "cookie": "^0.7.0",
+    "country-to-currency": "^3.0.2",
     "d3-array": "^3.2.4",
     "dateformat": "^5.0.3",
     "discord.js": "14.11.0",

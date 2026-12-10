@@ -132,7 +132,7 @@ exports.register = (api) => {
 };
 ```
 
-`api.payments` also has `givePlan(accountId, planId, { until, ref })` (a plan paid elsewhere until a time; the same `ref` extends it), `plans()` and `settings()` (what credits are called, the rates).
+`api.payments` also has `givePlan(accountId, planId, { until, ref })` (a plan paid elsewhere until a time; the same `ref` extends it), `plans()`, `settings()` (what credits are called, the currency and rate), `currency()` (the host's currency) and `money(amount, currency)` (a payment as text, with the host's currency next to it when it differs: "£5.00 (DKK 44.81)").
 
 ## Pages
 

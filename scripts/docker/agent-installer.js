@@ -52,7 +52,7 @@ const ownContainerId = () => {
 };
 
 const UNIT = `[Unit]
-Description=gmAdmin agent (apps, NAS shares, playit.gg)
+Description=gmAdmin agent (apps, network folders, playit.gg)
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service
@@ -75,12 +75,12 @@ echo "STEP Copying the agent"
 cp /usr/local/bin/gmadmin-agent /host/usr/local/bin/gmadmin-agent.new && chmod 755 /host/usr/local/bin/gmadmin-agent.new && mv /host/usr/local/bin/gmadmin-agent.new /host/usr/local/bin/gmadmin-agent
 cp /opt/gmadmin/scripts/gmadmin /host/usr/local/bin/gmadmin.new && chmod 755 /host/usr/local/bin/gmadmin.new && mv /host/usr/local/bin/gmadmin.new /host/usr/local/bin/gmadmin
 mkdir -p /host/etc/gmadmin
-echo "STEP Installing what NAS shares need"
+echo "STEP Installing what network folders need"
 if [ -x /host/usr/bin/dpkg ]; then
     NEED=""
     for p in cifs-utils avahi-daemon python3; do chroot /host dpkg -s "$p" >/dev/null 2>&1 || NEED="$NEED $p"; done
     if [ -n "$NEED" ]; then
-        (chroot /host apt-get update -qq && chroot /host env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $NEED) >/dev/null 2>&1 || echo "NOTE Could not install:$NEED (NAS shares may not work)"
+        (chroot /host apt-get update -qq && chroot /host env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $NEED) >/dev/null 2>&1 || echo "NOTE Could not install:$NEED (network folders may not work)"
     fi
 fi
 echo "STEP Starting the agent"

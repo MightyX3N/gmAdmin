@@ -65,12 +65,11 @@ export function AuthError({ error }: AuthErrorProps) {
             Please go back to the login page to continue. <br />
         </ErrorText>
     } else if (error.errorCode === 'not_admin') {
-        const fivemId = error.errorContext?.identifier ?? 'unknown';
-        const fivemName = error.errorContext?.name ?? 'unknown';
-        titleNode = `The Steam account '${fivemName}' is not an admin.`;
+        const steamName = error.errorContext?.name ?? 'This Steam account';
+        titleNode = `${steamName} isn't linked to an account here.`;
         bodyNode = <ErrorText>
-            The account above with identifier <InlineCode>{fivemId}</InlineCode> is not linked to any admin registered on gmAdmin. <br />
-            You can also try to login using your username and backup password.
+            Log in with your name and password, then use <b>Link Steam</b> in Your account. After that you can log in with Steam. <br />
+            Making a new account here isn't open, so Steam can't make one.
         </ErrorText>
     } else {
         titleNode = 'Unknown Error:';

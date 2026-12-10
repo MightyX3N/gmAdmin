@@ -1,5 +1,8 @@
 const modulename = 'WebServer:Content';
 import path from 'node:path';
+import os from 'node:os';
+import fsp from 'node:fs/promises';
+import StreamZip from 'node-stream-zip';
 import consoleFactory from '@lib/console';
 import { serverContext } from '@lib/serverContext';
 import { txEnv } from '@core/globalData';
@@ -46,7 +49,10 @@ const KINDS_BY_EGG: [RegExp, Kind[]][] = [
     [/^(mohistmc|magma|ketting)/i, [mods(['forge']), plugins(['spigot', 'bukkit'])]],
 ];
 
-const kindsForServer = () => {
+/** What content a game takes: Modrinth plugins/mods (by its server software), or nothing */
+export const kindsForGame = (game: { name: string }) => KINDS_BY_EGG.find(([re]) => re.test(game.name.trim()))?.[1] ?? [];
+
+export const kindsForServer = () => {
     const srv = serverContext.current();
     if (!srv || srv.runner !== 'wings') return [];
     const hosted = hostedOf(srv.id);
@@ -108,7 +114,13 @@ const listInstalled = async (kind: Kind) => {
  * Plugins/mods the host made mandatory for a game (Library > the game): every server of it gets them when it starts,
  * if its version is one they are listed for, and its owner can't remove them
  */
-export type Mandatory = { id: string, title: string, from: 'modrinth' | 'link', ref: string, kind: 'plugins' | 'mods', versions: string };
+export type Mandatory = {
+    id: string, title: string, from: 'modrinth' | 'link' | 'workshop', ref: string, kind: 'plugins' | 'mods' | 'addons', versions: string,
+    /** Garry's Mod: players download it from the Workshop when they join */
+    clientDownload?: boolean,
+    /** Steam's type for a Workshop item, in words */
+    type?: string,
+};
 
 /** "1.20.4 – 1.21.4", "1.21.x", "1.20.1, 1.20.4" or empty (any version) */
 export const versionFits = (spec: string, version: string | null) => {
@@ -142,7 +154,7 @@ export const mandatoryForServer = () => {
  * Modrinth ones are the newest release for the version and server software; links are downloaded once.
  */
 export const applyMandatory = async () => {
-    const list = mandatoryForServer();
+    const list = mandatoryForServer().filter((m) => m.from !== 'workshop' && m.kind !== 'addons');
     if (!list.length || !txConfig.server.dataPath) return;
     const kinds = kindsForServer();
     const version = await detectMcVersion();
@@ -332,5 +344,49 @@ export const contentRemove = async (ctx: AuthedCtx) => {
         return ctx.send({ success: true, restartNeeded: !txCore.fxRunner.isIdle });
     } catch (error) {
         return ctx.send({ error: (error as Error).message });
+    }
+};
+
+/**
+ * Garry's Mod: the addons the host made mandatory, before the server starts. Workshop items go on its Workshop list
+ * (it downloads them); a link is an addon .zip, unpacked into garrysmod/addons once.
+ */
+export const applyMandatoryGmod = async () => {
+    const list = mandatoryForServer();
+    if (!txConfig.server.dataPath) return;
+    if (txCore.workshop) {
+        await txCore.workshop.applyMandatory(list.filter((m) => m.from === 'workshop').map((m) => ({ id: m.id, ref: m.ref, clientDownload: !!m.clientDownload })));
+    }
+    for (const m of list.filter((x) => x.from === 'link' && x.kind === 'addons')) {
+        const folder = `gmadmin_required_${m.id.replace(/[^\w-]/g, '')}`;
+        const dest = path.join(txConfig.server.dataPath, 'garrysmod', 'addons', folder);
+        if (await sfs.exists(dest)) continue;
+        try {
+            const resp = await fetch(m.ref, { headers: { 'User-Agent': `MightyX3N/gmAdmin/${txEnv.txaVersion}` }, signal: AbortSignal.timeout(120_000) });
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const buf = Buffer.from(await resp.arrayBuffer());
+            if (buf.length > MAX_FILE) throw new Error('it is too big');
+            const tmp = path.join(os.tmpdir(), `gmadmin-addon-${process.pid}-${Date.now()}.zip`);
+            await fsp.writeFile(tmp, buf);
+            const zip = new StreamZip.async({ file: tmp });
+            try {
+                const entries = Object.values(await zip.entries()).filter((e) => !e.isDirectory && !e.name.startsWith('__MACOSX'));
+                //the addon's own folder inside the zip (lua/, materials/…), or its root
+                const top = new Set(entries.map((e) => e.name.split('/')[0]));
+                const [first] = [...top];
+                const single = top.size === 1 && entries.every((e) => e.name.includes('/')) && !['lua', 'materials', 'models', 'sound', 'maps', 'resource', 'gamemodes'].includes(first) ? `${first}/` : '';
+                for (const e of entries) {
+                    const rel = e.name.slice(single.length);
+                    if (!rel || rel.split('/').includes('..') || path.isAbsolute(rel)) continue;
+                    await sfs.writeFile(path.join(dest, rel), await zip.entryData(e.name));
+                }
+            } finally {
+                await zip.close().catch(() => { });
+                await fsp.rm(tmp, { force: true });
+            }
+            txCore.logger.fxserver.logInformational(`[gmAdmin] Required by the host: ${m.title}`);
+        } catch (error) {
+            txCore.logger.fxserver.logInformational(`[gmAdmin] Could not get ${m.title}, required by the host: ${(error as Error).message}`);
+        }
     }
 };

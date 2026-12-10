@@ -37,7 +37,14 @@ if [ "$(id -u)" = "0" ]; then
         (
             while true; do
                 if [ -f "$GMADMIN_LOCAL_NODE_DIR/config.yml" ] && [ -S /var/run/docker.sock ]; then
-                    /usr/bin/wings --config "$GMADMIN_LOCAL_NODE_DIR/config.yml" >/dev/null 2>&1 || true
+                    rm -f "$GMADMIN_LOCAL_NODE_DIR/.restart"
+                    /usr/bin/wings --config "$GMADMIN_LOCAL_NODE_DIR/config.yml" >/dev/null 2>&1 &
+                    WINGS_PID=$!
+                    # gmAdmin asks for a restart (a new port in its config) with a .restart file
+                    while kill -0 "$WINGS_PID" 2>/dev/null; do
+                        if [ -f "$GMADMIN_LOCAL_NODE_DIR/.restart" ]; then kill "$WINGS_PID" 2>/dev/null; wait "$WINGS_PID" 2>/dev/null; break; fi
+                        sleep 2
+                    done
                 fi
                 sleep 3
             done

@@ -358,6 +358,47 @@ const migrations: string[] = [
         assistant INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX server_history_server ON server_history (server_id, id);`,
+    //18: the host's own apps (pasted compose files kept in the Library)
+    `CREATE TABLE own_apps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        compose TEXT NOT NULL,
+        page TEXT NOT NULL DEFAULT '{}',
+        for_accounts INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );`,
+    //19: admins inside games gmAdmin runs itself (Garry's Mod), per server, by Steam ID
+    `CREATE TABLE ingame_admins (
+        server_id TEXT NOT NULL,
+        steam TEXT NOT NULL,
+        name TEXT NOT NULL,
+        level TEXT NOT NULL,
+        added_by TEXT,
+        added_at INTEGER NOT NULL,
+        PRIMARY KEY (server_id, steam)
+    );`,
+    //20: how servers and apps are reached: the ways each machine offers, a game server's way, and domains
+    `ALTER TABLE nodes ADD COLUMN ways TEXT;
+    ALTER TABLE servers ADD COLUMN net TEXT NOT NULL DEFAULT 'local';
+    CREATE TABLE domains (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        domain TEXT NOT NULL UNIQUE,
+        prefix TEXT NOT NULL DEFAULT '',
+        who TEXT NOT NULL DEFAULT 'everyone',
+        plan_ids TEXT NOT NULL DEFAULT '[]',
+        provider TEXT NOT NULL DEFAULT 'cloudflare',
+        token TEXT NOT NULL,
+        zone_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE domain_names (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        fqdn TEXT NOT NULL UNIQUE,
+        domain_id INTEGER REFERENCES domains(id) ON DELETE CASCADE,
+        target TEXT NOT NULL,
+        record_ids TEXT NOT NULL DEFAULT '[]',
+        created_at INTEGER NOT NULL
+    );`,
 ];
 
 export const openDb = (dataDir: string) => {

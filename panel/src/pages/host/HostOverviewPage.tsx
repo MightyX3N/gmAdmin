@@ -7,6 +7,8 @@ import { PageHeading, Section, StatusPill, Meter, pillKindOf } from '@/component
 import { useApi, formatMb } from '@/pages/hosting/api';
 import { useServersList, type ServerSummary } from '@/pages/gmadmin/ServersPage';
 import { openServer } from '@/pages/home/HomePage';
+import { api } from '@/pages/hosting/api';
+import { txToast } from '@/components/TxToaster';
 
 type OverviewNode = {
     id: number; name: string; publicIp: string; local: boolean; online: boolean;
@@ -58,6 +60,10 @@ export default function HostOverviewPage() {
     const players = rows.reduce((acc, r) => acc + (r.p?.running ? r.p.players : 0), 0);
     const withPlayers = rows.filter((r) => r.p?.running && r.p.players > 0).length;
     const onlineNodes = nodes.filter((n) => n.online).length;
+    //apps count and list with the servers (every account's: the host can open and run them all)
+    const apps = listSwr.data?.apps ?? [];
+    const appsRunning = apps.filter((a) => a.appState === 'running').length;
+    const appsBroken = apps.filter((a) => ['crashed', 'failed'].includes(a.appState)).length;
 
     //what needs someone
     const attention: { text: string, who: string, act: () => void, button: string, red?: boolean }[] = [];
@@ -74,11 +80,24 @@ export default function HostOverviewPage() {
 
     const q = search.trim().toLowerCase();
     const shown = rows.filter(({ s }) => !q || [s.name, s.game?.name, s.owner?.username, s.node?.name].some((v) => v?.toLowerCase().includes(q)));
+    const shownApps = apps.filter((a) => !q || [a.name, a.kindName, a.owner ?? '', a.node ?? '', 'app'].some((v) => v.toLowerCase().includes(q)));
+    //the request goes to that server (or app), whichever server the tab looks at
+    const power = async (id: string, action: 'start' | 'stop', appId?: string) => {
+        try {
+            const resp = appId ? await api<{ msg?: string }>('POST', `/gmadmin/apps/${appId}/${action}`, {})
+                : await api<{ msg?: string }>('POST', '/fxserver/controls', { action }, { server: id });
+            txToast.success(resp?.msg ?? (action === 'start' ? 'Started.' : 'Stopped.'));
+        } catch (error) {
+            txToast.error({ title: 'Error', msg: (error as Error).message });
+        }
+        listSwr.mutate();
+    };
 
     return <>
         <PageHeading title="Overview" sub="Everything running on your machines, live." />
         <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))]">
-            <Tile label="Servers" value={String(servers.length)} sub={[`${running} running`, waiting && `${waiting} waiting`, failed && `${failed} failed`].filter(Boolean).join(' · ')} />
+            <Tile label="Servers and apps" value={String(servers.length + apps.length)}
+                sub={[`${servers.length} game server${servers.length === 1 ? '' : 's'}`, `${apps.length} app${apps.length === 1 ? '' : 's'}`, `${running + appsRunning} running`, waiting && `${waiting} waiting`, (failed + appsBroken) > 0 && `${failed + appsBroken} failed`].filter(Boolean).join(' · ')} />
             <Tile label="Players online" value={String(players)} sub={`across ${withPlayers} server${withPlayers === 1 ? '' : 's'}`} />
             <Tile label="Nodes" value={`${onlineNodes} of ${nodes.length} online`} sub={nodes.map((n) => n.name).join(', ')} />
             <Tile label="Accounts" value={String(accounts)} sub="that can log in" />
@@ -111,11 +130,11 @@ export default function HostOverviewPage() {
             </div>
         </Section>
 
-        <Section title="All servers" extra={<Input aria-label="Search servers" placeholder="Search servers" value={search} onChange={(e) => setSearch(e.target.value)} className="w-[220px]" />}>
+        <Section title="All servers and apps" extra={<Input aria-label="Search servers and apps" placeholder="Search servers and apps" value={search} onChange={(e) => setSearch(e.target.value)} className="w-[240px]" />}>
             <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                     <thead><tr className="text-left text-muted-foreground">
-                        {['Server', 'Game', 'Owner', 'Node', 'Status', 'Players', 'CPU', 'RAM', 'Storage', 'Port'].map((h) => <th key={h} className="font-medium p-2 border-b whitespace-nowrap">{h}</th>)}
+                        {['Server or app', 'Game or app', 'Owner', 'Node', 'Status', 'Players', 'CPU', 'RAM', 'Storage', 'Port', ''].map((h) => <th key={h} className="font-medium p-2 border-b whitespace-nowrap">{h}</th>)}
                     </tr></thead>
                     <tbody>
                         {shown.map(({ s, p }) => (
@@ -133,11 +152,37 @@ export default function HostOverviewPage() {
                                 </td>
                                 <td className="p-2.5 whitespace-nowrap">{formatMb(s.live?.diskUsed ?? 0)} / {s.disk ? formatMb(s.disk) : '∞'}</td>
                                 <td className="p-2.5 font-mono text-[12.5px]">{s.ports.join(', ') || '—'}</td>
+                                <td className="p-2.5">{p && <div className="flex gap-1.5">
+                                    <Button size="sm" variant="outline" onClick={() => openServer(p.id)}>Open</Button>
+                                    <Button size="sm" variant="outline" onClick={() => power(p.id, p.running ? 'stop' : 'start')}>{p.running ? 'Stop' : 'Start'}</Button>
+                                </div>}</td>
+                            </tr>
+                        ))}
+                        {shownApps.map((a) => (
+                            <tr key={a.id} className="border-b last:border-b-0" data-overview-app={a.name}>
+                                <td className="p-2.5"><button className="font-semibold hover:underline text-left" onClick={() => navigate(`/app/${a.appId}`)}>{a.name}</button></td>
+                                <td className="p-2.5">App · {a.kindName}</td>
+                                <td className="p-2.5">{a.owner ?? '—'}</td>
+                                <td className="p-2.5">{a.node ?? '—'}</td>
+                                <td className="p-2.5"><StatusPill kind={pillKindOf(a)} /></td>
+                                <td className="p-2.5">—</td>
+                                <td className="p-2.5">{a.live ? `${Math.round(a.live.cpu)}%` : '—'}</td>
+                                <td className="p-2.5 min-w-[120px]">
+                                    <div className="text-xs text-muted-foreground mb-1">{formatMb(a.live?.memoryUsed ?? 0)} / {a.resources?.memory ? formatMb(a.resources.memory) : '∞'}</div>
+                                    <Meter pct={a.resources?.memory ? pct(a.live?.memoryUsed ?? 0, a.resources.memory) : 0} />
+                                </td>
+                                <td className="p-2.5">—</td>
+                                <td className="p-2.5 font-mono text-[12.5px]">{a.address?.split(':').pop() ?? '—'}</td>
+                                <td className="p-2.5"><div className="flex gap-1.5">
+                                    <Button size="sm" variant="outline" onClick={() => navigate(`/app/${a.appId}`)}>Open</Button>
+                                    <Button size="sm" variant="outline" onClick={() => power(a.id, a.running ? 'stop' : 'start', a.appId)}>{a.running ? 'Stop' : 'Start'}</Button>
+                                </div></td>
                             </tr>
                         ))}
                     </tbody>
                 </table>
             </div>
         </Section>
+        <p className="text-xs text-muted-foreground m-0">Open shows every page of it, also another account's; what the host changes there is in its History as "by the host".</p>
     </>;
 }

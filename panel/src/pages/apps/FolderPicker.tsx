@@ -7,10 +7,10 @@ import { act, useApi } from '@/pages/hosting/api';
 export type Picked = { root: string, path: string };
 type Root = { id: string, label: string, connected: boolean };
 
-/** "UGREEN NAS / Media / Films" for a picked folder */
+/** "Media / Films" for a picked folder */
 export const pickedText = (p: Picked | null | undefined, roots: Root[] | undefined) => {
     if (!p || !p.root) return 'Not picked';
-    const root = roots?.find((r) => r.id === p.root)?.label.replace(/ \(NAS\)$/, '') ?? p.root;
+    const root = roots?.find((r) => r.id === p.root)?.label.replace(/ \((NAS|network folder)\)$/, '') ?? p.root;
     const parts = p.path.split('/').filter(Boolean);
     return [root, ...parts].join(' / ');
 };
@@ -18,7 +18,7 @@ export const pickedText = (p: Picked | null | undefined, roots: Root[] | undefin
 export const useFolderRoots = (node?: number | null) => useApi<Root[]>(`/gmadmin/folders/roots${node ? `?node=${node}` : ''}`, { revalidateOnFocus: false });
 
 /**
- * Picking a folder on this machine or a NAS share: one folder level at a time, with "New folder" and "Use <folder>"
+ * Picking a folder on this machine or a network folder: one folder level at a time, with "New folder" and "Use <folder>"
  */
 export default function FolderPicker({ node, start, onPick, onCancel }: {
     node?: number | null, start?: Picked | null, onPick: (p: Picked) => void, onCancel?: () => void,
@@ -30,7 +30,7 @@ export default function FolderPicker({ node, start, onPick, onCancel }: {
     const list = useApi<{ name: string, items: number }[]>(at ? `/gmadmin/folders?${q(at)}` : null);
     const openPrompt = useOpenPromptDialog();
     const parts = at?.path.split('/').filter(Boolean) ?? [];
-    const here = parts.length ? parts[parts.length - 1] : roots.data?.find((r) => r.id === at?.root)?.label.replace(/ \(NAS\)$/, '');
+    const here = parts.length ? parts[parts.length - 1] : roots.data?.find((r) => r.id === at?.root)?.label.replace(/ \((NAS|network folder)\)$/, '');
     const up = () => {
         if (!at) return;
         if (!parts.length) return setAt(null);

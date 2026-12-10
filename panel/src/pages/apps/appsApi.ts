@@ -39,6 +39,9 @@ export type AppDetail = {
         plan: { name: string; locked: boolean; free: boolean } | null;
         perms: string[]; isHost: boolean; isOwner: boolean;
         limits: { memory: number; disk: number; cpu: number };
+        ways: import('@/pages/address/bits').Ways;
+        dnsName: import('@/pages/address/bits').DnsName;
+        domains: import('@/pages/address/bits').DomainOption[];
     };
 };
 
@@ -53,8 +56,8 @@ export const appKind = (d: AppDetail) => d.custom ? 'Your own compose file' : `$
 
 /** Where people reach the app, in a few words */
 export const reachText = (way: string) => ({
-    home: 'only at home', playit: 'through playit.gg', forward: 'with port forwarding', domain: 'at its web address',
-} as Record<string, string>)[way] ?? 'only at home';
+    home: 'on the local network', playit: 'through playit.gg', forward: 'with port forwarding', domain: 'at its web address',
+} as Record<string, string>)[way] ?? 'on the local network';
 
 export const bytesText = (b: number) => {
     if (!b) return '0 MB';

@@ -72,7 +72,7 @@ func (s *Server) addShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sh, err := s.Store.AddShare(in.Name, strings.TrimSpace(in.Host), in.Share, in.Username, in.Password)
-	s.log(r, "added a NAS share", in.Share, "", err == nil, errText(err))
+	s.log(r, "added a network folder", in.Share, "", err == nil, errText(err))
 	if err != nil {
 		failErr(w, err)
 		return
@@ -93,7 +93,7 @@ func (s *Server) removeShare(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	err := s.Store.RemoveShare(id)
-	s.log(r, "removed a NAS share", strconv.FormatInt(id, 10), "", err == nil, errText(err))
+	s.log(r, "removed a network folder", strconv.FormatInt(id, 10), "", err == nil, errText(err))
 	if err != nil {
 		failErr(w, err)
 		return
@@ -117,7 +117,7 @@ func (s *Server) shareLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.Store.UpdateLogin(pathInt(r, "sid"), in.Username, in.Password)
-	s.log(r, "changed a NAS share login", "", "", err == nil, errText(err))
+	s.log(r, "changed a network folder login", "", "", err == nil, errText(err))
 	if err != nil {
 		failErr(w, err)
 		return
@@ -331,6 +331,50 @@ func (s *Server) appShare(w http.ResponseWriter, r *http.Request) {
 }
 
 // appNet changes how an app is reached: home, playit or forward.
+// portCheck: who has a port on this machine ("" when free, or the asking app's own), and a free one near it
+func (s *Server) portCheck(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	port, _ := strconv.Atoi(q.Get("port"))
+	proto := q.Get("proto")
+	if proto != "udp" {
+		proto = "tcp"
+	}
+	out := map[string]any{"by": "", "free": 0}
+	if port > 0 {
+		out["by"] = s.Apps.WhoHas(port, proto, q.Get("app"))
+	}
+	near := port
+	if near <= 0 {
+		near, _ = strconv.Atoi(q.Get("near"))
+	}
+	if near > 0 {
+		out["free"] = s.Apps.FreePortNear(near-1, proto)
+	}
+	ok(w, out)
+}
+
+// appPorts changes an app's ports (Address page): new numbers, ports added, ports taken off
+func (s *Server) appPorts(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Changes map[string]int  `json:"changes"`
+		Add     []apps.AddPort `json:"add"`
+		Remove  []string       `json:"remove"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	id := r.PathValue("id")
+	a, _ := s.Apps.Get(id)
+	err := s.Apps.SetPorts(id, in.Changes, in.Add, in.Remove)
+	s.log(r, "changed the ports of", a.Name, id, err == nil, errText(err))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	ok(w, map[string]bool{"ok": true})
+}
+
 func (s *Server) appNet(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Way    string `json:"way"`
@@ -367,7 +411,7 @@ func (s *Server) setNet(w http.ResponseWriter, r *http.Request, way string) {
 		return
 	}
 	err := s.Apps.SetNet(id, way)
-	what := map[string]string{apps.NetHome: "made reachable only at home", apps.NetPlayit: "shared online with playit", apps.NetForward: "shared online with port forwarding"}[way]
+	what := map[string]string{apps.NetHome: "made reachable only on the local network", apps.NetPlayit: "shared online with playit", apps.NetForward: "shared online with port forwarding"}[way]
 	s.log(r, what, a.Name, id, err == nil, errText(err))
 	if err != nil {
 		failErr(w, err)
@@ -448,7 +492,7 @@ func (s *Server) removeTunnel(w http.ResponseWriter, r *http.Request) {
 	if kind == "app" {
 		// an app's tunnels go with how it is reached: it is now only reached at home
 		err := s.Apps.SetNet(appID, apps.NetHome)
-		s.log(r, "made reachable only at home", name, appID, err == nil, errText(err))
+		s.log(r, "made reachable only on the local network", name, appID, err == nil, errText(err))
 		if err != nil {
 			failErr(w, err)
 			return
@@ -830,7 +874,7 @@ func (s *Server) systemLAN(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	s.log(r, map[bool]string{true: "gave apps their own address on the home network", false: "took apps off the home network"}[in.On], "", "", true, "")
+	s.log(r, map[bool]string{true: "gave apps their own address on the local network", false: "took apps off the local network"}[in.On], "", "", true, "")
 	go s.Apps.ApplyLAN()
 	ok(w, map[string]bool{"ok": true})
 }

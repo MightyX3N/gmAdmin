@@ -4,6 +4,8 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useAuthedFetcher } from "@/hooks/fetch";
 import { useGmPost } from "./api";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CheckRow } from "@/pages/billing/bits";
 
 type BrowseItem = { id: string, title: string, previewUrl?: string, tags: string[], subscriptions?: number, children?: number };
 type BrowseResp = { items: BrowseItem[], next: string | null, total: number, error?: string };
@@ -26,6 +28,8 @@ export function WorkshopBrowse({ onServer, canManage, onAdded }: { onServer: Set
     const [error, setError] = useState('');
     const [busy, setBusy] = useState<Record<string, boolean>>({});
     const [added, setAdded] = useState<Record<string, boolean>>({});
+    //Subscribe asks first whether players download it, with Steam's type for it
+    const [asking, setAsking] = useState<{ it: BrowseItem, type: string | null | undefined, players: boolean } | null>(null);
     const seq = useRef(0);
 
     const load = async (cursor: string | null) => {
@@ -51,9 +55,16 @@ export function WorkshopBrowse({ onServer, canManage, onAdded }: { onServer: Set
         return () => clearTimeout(t);
     }, [q, sort, type]);
 
-    const subscribe = async (it: BrowseItem) => {
+    const ask = async (it: BrowseItem) => {
+        setAsking({ it, type: undefined, players: true });
+        if (type === 'collections') return setAsking({ it, type: null, players: true });
+        const d = await fetcher<{ type?: string | null }>(`/gmadmin/workshop/item?id=${it.id}`).catch(() => null);
+        setAsking((a) => a && a.it.id === it.id ? { it, type: d?.type ?? null, players: d?.type !== 'Server content' } : a);
+    };
+    const subscribe = async (it: BrowseItem, players: boolean) => {
+        setAsking(null);
         setBusy((b) => ({ ...b, [it.id]: true }));
-        const resp = await post<{ added: number }>('/gmadmin/workshop/add', { input: it.id, clientDownload: true, download: false },
+        const resp = await post<{ added: number }>('/gmadmin/workshop/add', { input: it.id, clientDownload: players, download: false },
             type === 'collections' ? `Added the items of ${it.title}.` : `${it.title} is on the server's list.`);
         setBusy((b) => ({ ...b, [it.id]: false }));
         if (resp) { setAdded((a) => ({ ...a, [it.id]: true })); onAdded(); }
@@ -93,7 +104,7 @@ export function WorkshopBrowse({ onServer, canManage, onAdded }: { onServer: Set
                                 <div className="text-xs text-muted-foreground truncate">
                                     {[it.children !== undefined ? `${it.children} items` : it.tags.slice(0, 2).join(', '), it.subscriptions ? `${compact.format(it.subscriptions)} subscribers` : ''].filter(Boolean).join(' · ') || ' '}
                                 </div>
-                                <Button size="sm" variant="outline" disabled={!canManage || on || busy[it.id]} onClick={() => subscribe(it)}
+                                <Button size="sm" variant="outline" disabled={!canManage || on || busy[it.id]} onClick={() => ask(it)}
                                     className={`mt-auto ${on ? 'disabled:opacity-100 bg-green-900 border-green-900 text-green-200' : ''}`}>
                                     {busy[it.id] ? <Loader2Icon className="size-4 animate-spin" /> : on ? 'On the server' : 'Subscribe'}
                                 </Button>
@@ -108,6 +119,27 @@ export function WorkshopBrowse({ onServer, canManage, onAdded }: { onServer: Set
                 </Button>
             )}
             <p className="text-xs text-muted-foreground m-0">Subscribe puts it on the server's Workshop list; it downloads at the next start.</p>
+            <Dialog open={!!asking} onOpenChange={(o) => { if (!o) setAsking(null); }}>
+                <DialogContent className="max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>Add {asking?.it.title}</DialogTitle>
+                        <DialogDescription>{type === 'collections' ? 'Every item of the collection goes on the server\'s list.' : 'It goes on the server\'s Workshop list.'}</DialogDescription>
+                    </DialogHeader>
+                    {asking && <>
+                        <div className="flex gap-3 items-center text-sm">
+                            {asking.it.previewUrl && <img src={asking.it.previewUrl} alt="" className="w-24 h-[54px] rounded-lg object-cover" referrerPolicy="no-referrer" />}
+                            <div>Workshop · {asking.it.id}{asking.type === undefined ? <><br /><Loader2Icon className="size-3.5 inline animate-spin" /></>
+                                : asking.type ? <><br />Steam's type: <span className="text-xs font-semibold px-2.5 py-[3px] rounded-full bg-secondary" data-ws-type>{asking.type}</span></> : null}</div>
+                        </div>
+                        <CheckRow checked={asking.players} onChange={(v) => setAsking({ ...asking, players: v })} title="Players download it"
+                            hint="Players get it from the Workshop when they join. Turn it on if it has models, maps or sounds players need; only the server needs Lua-only addons." />
+                    </>}
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => setAsking(null)}>Cancel</Button>
+                        <Button disabled={!asking || asking.type === undefined} onClick={() => asking && subscribe(asking.it, asking.players)}>Add</Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

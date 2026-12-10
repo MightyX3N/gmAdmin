@@ -51,7 +51,7 @@ The container uses the machine's network (`network_mode: host`), so nothing need
 
 - **40120/tcp:** the panel. Change it with `TXHOST_TXA_PORT`.
 - **Game servers:** each server gets its own port (its Node settings page shows it). Open them in your firewall, TCP and UDP.
-- **8080 and 2022** (or the next free ports) are Wings' own API and SFTP on this machine.
+- **40122 and 2022** (or the next free ports) are Wings' own API and SFTP on this machine; 40121 is gmAdmin's agent. They stay off the common ports (80, 443, 8080…) so apps can have them. An install that had Wings on 8080 moves it to 40122 by itself.
 
 ## Environment variables
 

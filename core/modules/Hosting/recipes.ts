@@ -39,6 +39,12 @@ export type Recipe = {
     variables: Record<string, string>;
     tasks: RecipeTask[];
     workshop: string[];
+    /** an app recipe: the store app it sets up (then game is empty) */
+    app?: string;
+    /** an app recipe's folders: the app's folder (its key) is a folder the person picks, with folders made in it */
+    appFolders?: Record<string, { ask: string, make: string[], inside: string }>;
+    /** gmAdmin's own first-time setup of the app, after it installed */
+    setup?: { jellyfin?: { libraries: { name: string, type: string, folder: string }[] } };
 };
 export type RecipeIndexEntry = { id: string, name: string, description: string, url: string, game?: string, base?: RecipeIndexEntry };
 
@@ -125,7 +131,8 @@ export const parseRecipe = (id: string, raw: string): Recipe => {
     const data = yaml.load(raw) as any;
     if (!data || typeof data !== 'object') throw new Error('The recipe is not valid YAML.');
     if (data.$engine !== 4) throw new Error('The recipe is not for this version of gmAdmin ($engine: 4).');
-    if (typeof data.game !== 'string' || !data.game) throw new Error('The recipe does not say which game it is for.');
+    if (typeof data.app === 'string' && data.app) return parseAppRecipe(id, data);
+    if (typeof data.game !== 'string' || !data.game) throw new Error('The recipe does not say which game or app it is for.');
     const variables: Record<string, string> = {};
     for (const [k, v] of Object.entries(data.variables ?? {})) {
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) throw new Error(`Invalid variable name "${k}".`);
@@ -153,6 +160,30 @@ export const parseRecipe = (id: string, raw: string): Recipe => {
     };
 };
 
+
+/** An app recipe: a store app, the folders it gets, and its first-time setup */
+const parseAppRecipe = (id: string, data: any): Recipe => {
+    const appFolders: NonNullable<Recipe['appFolders']> = {};
+    for (const [key, v] of Object.entries<any>(data.folders ?? {})) {
+        const make = Array.isArray(v?.make) ? v.make.map(String) : [];
+        for (const m of make) if (!/^[\w .-]{1,64}$/.test(m) || m.startsWith('.')) throw new Error(`"${m}" isn't a folder name.`);
+        const inside = String(v?.inside ?? '');
+        if (!inside.startsWith('/')) throw new Error(`The folder ${key} needs "inside": where the app sees it (like /media).`);
+        appFolders[key] = { ask: String(v?.ask ?? 'A folder'), make, inside: inside.replace(/\/+$/, '') };
+    }
+    const setup: Recipe['setup'] = {};
+    if (data.setup?.jellyfin) {
+        const libs = Array.isArray(data.setup.jellyfin.libraries) ? data.setup.jellyfin.libraries : [];
+        setup.jellyfin = {
+            libraries: libs.map((l: any) => ({ name: String(l?.name ?? ''), type: String(l?.type ?? 'mixed'), folder: String(l?.folder ?? '') }))
+                .filter((l: any) => l.name && l.folder),
+        };
+    }
+    return {
+        id, name: String(data.name ?? id), description: String(data.description ?? ''), author: String(data.author ?? ''),
+        game: '', variables: {}, tasks: [], workshop: [], app: String(data.app), appFolders, setup,
+    };
+};
 
 /**
  * MARK: Tasks as shell

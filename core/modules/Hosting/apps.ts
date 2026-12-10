@@ -118,6 +118,8 @@ export const appSummary = (app: AppRow, live: any | undefined, node: NodeRow | u
     address: (live?.address as string | undefined) || null,
     resources: { memory: app.memory, disk: app.disk, cpu: app.cpu },
     owner: one<{ username: string }>('SELECT username FROM users WHERE id = ?', app.owner_id)?.username ?? null,
+    //what it uses now (CPU: percent of one core; RAM: MB)
+    live: live ? { cpu: Number(live.cpu) || 0, memoryUsed: Math.round((Number(live.mem) || 0) / 1024 ** 2) } : null,
 });
 
 /** The node a new app goes on: the asked one (it must have an agent), or gmAdmin's own machine */

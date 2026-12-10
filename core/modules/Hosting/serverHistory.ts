@@ -1,4 +1,4 @@
-import { all, getDb, run } from './db';
+import { all, getDb, one, run } from './db';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { serverContext } from '@lib/serverContext';
 
@@ -45,13 +45,25 @@ const SHOWN: Record<string, string> = {
 const KEEP = 5000;
 let writes = 0;
 
+/** The host changing another account's server: said so in its History ("by the host") */
+const byHost = (by: string, srvId: string) => {
+    try {
+        const owner = one<{ username: string }>('SELECT u.username FROM servers s JOIN users u ON u.id = s.owner_id WHERE s.gm_server_id = ?', srvId)?.username;
+        if (!owner || owner.toLowerCase() === by.toLowerCase()) return by;
+        const admin = txCore.adminStore.getAdminByName(by) as any;
+        const isHost = admin && (admin.master || admin.permissions?.includes('all_permissions'));
+        return isHost ? `${by} (the host)` : by;
+    } catch {
+        return by;
+    }
+};
 export const recordHistory = (by: string, text: string, opts: { command?: boolean, assistant?: boolean } = {}) => {
     //only what was done for a server picked explicitly (logins and host changes aren't a server's history)
     const srvId = serverContext.explicit()?.id;
     if (!srvId || historyScope.getStore() === false || !getDb()) return;
     try {
         run('INSERT INTO server_history (server_id, ts, by, kind, text, assistant) VALUES (?, ?, ?, ?, ?, ?)',
-            srvId, Date.now(), by, historyKind(text, opts.command), (SHOWN[text] ?? text).slice(0, 1000), opts.assistant ? 1 : 0);
+            srvId, Date.now(), byHost(by, srvId), historyKind(text, opts.command), (SHOWN[text] ?? text).slice(0, 1000), opts.assistant ? 1 : 0);
         //keep the newest lines of each server
         if (++writes % 100 === 0) {
             run(`DELETE FROM server_history WHERE server_id = ? AND id < COALESCE(

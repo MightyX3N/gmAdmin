@@ -1,5 +1,6 @@
 const modulename = 'WebServer:AuthMws';
 import consoleFactory from '@lib/console';
+import { rememberHostCurrency } from '@modules/Hosting/currency';
 import { checkRequestAuth } from "../authLogic";
 import { ApiAuthErrorResp, ApiToastResp, GenericApiErrorResp } from "@shared/genericApiTypes";
 import { InitializedCtx } from '../ctxTypes';
@@ -219,5 +220,7 @@ export const apiAuthMw = async (ctx: InitializedCtx, next: Function) => {
 
     //Adding the admin to the context
     ctx.admin = authResult.admin;
+    //the host's browser says which country they are in: the starting currency (until they pick one)
+    if (authResult.admin.isFullAdmin) rememberHostCurrency(ctx.get('accept-language'));
     await next();
 };

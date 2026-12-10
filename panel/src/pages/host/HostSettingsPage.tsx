@@ -9,11 +9,13 @@ import { PageHeading, Section } from '@/components/gm/bits';
 import UpdatesDialog from './UpdatesDialog';
 import { useAdminPerms } from '@/hooks/auth';
 import { act, useApi } from '@/pages/hosting/api';
+import type { Ways } from '@/pages/address/bits';
 
 type HostSettings = {
     publicUrl: string; panelPort: number; loginSteam: boolean; steamApiKeySet: boolean;
     loginDiscord: boolean; discordClientId: string; discordSecretSet: boolean;
     smtp: { host: string, port: number, secure: boolean, user: string, from: string, passSet: boolean };
+    supportContact: string;
 };
 
 function Field({ id, label, hint, children }: { id: string, label: string, hint?: string, children: React.ReactNode }) {
@@ -35,6 +37,84 @@ function Check({ id, checked, onChange, disabled, children }: { id: string, chec
     );
 }
 
+type DomainRow = { id: number, domain: string, prefix: string, base: string, who: 'everyone' | 'host' | 'plans', planIds: number[], provider: string, inUse: number };
+const WHO: Record<DomainRow['who'], string> = { everyone: 'Everyone', host: 'Only the host', plans: 'Accounts on certain plans' };
+const WAY_LABELS: [keyof Ways, string][] = [['local', 'Local network'], ['playit', 'playit.gg'], ['forward', 'Port forwarding'], ['https', 'A web address with HTTPS (apps)'], ['hostDomains', 'Names on the host\'s domains'], ['ownDomains', 'Own domains']];
+
+/** Settings → Domains: the host's domains (Cloudflare) that servers and apps get names on, and what new machines offer */
+function DomainsSection() {
+    const swr = useApi<{ domains: DomainRow[], defaultWays: Ways }>('/hosting/domains');
+    const plans = useApi<any[]>('/hosting/plans');
+    const [f, setF] = useState({ domain: '', prefix: '', who: 'everyone', token: '', planIds: [] as number[] });
+    const [busy, setBusy] = useState(false);
+    const [editing, setEditing] = useState<number | null>(null);
+    const add = async () => {
+        setBusy(true);
+        const ok = await act('POST', '/hosting/domains', f, `${f.domain} was added.`);
+        setBusy(false);
+        if (ok) { setF({ domain: '', prefix: '', who: 'everyone', token: '', planIds: [] }); swr.mutate(); }
+    };
+    const planList = (Array.isArray(plans.data) ? plans.data : (plans.data as any)?.plans ?? []) as { id: number, name: string }[];
+    const whoSelect = (value: string, onChange: (v: string) => void, id: string) => (
+        <select id={id} className="h-10 rounded-md border bg-background px-3 text-sm" value={value} onChange={(e) => onChange(e.target.value)}>
+            {Object.entries(WHO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+    );
+    const ways = swr.data?.defaultWays;
+    return <>
+        <Section title="Domains">
+            {swr.data?.domains.length ? (
+                <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                        <thead><tr className="text-left text-muted-foreground">{['Domain', 'DNS', 'Who may use it', 'In use', ''].map((h, i) => <th key={i} className="font-medium p-2 border-b">{h}</th>)}</tr></thead>
+                        <tbody>
+                            {swr.data.domains.map((d) => (
+                                <tr key={d.id} className="border-b last:border-b-0" data-domain={d.base}>
+                                    <td className="p-2.5 font-semibold">{d.base}</td>
+                                    <td className="p-2.5">Cloudflare · connected</td>
+                                    <td className="p-2.5">{editing === d.id ? whoSelect(d.who, async (v) => { await act('PATCH', `/hosting/domains/${d.id}`, { who: v }); swr.mutate(); }, `dm-who-${d.id}`) : WHO[d.who]}</td>
+                                    <td className="p-2.5">{d.inUse} name{d.inUse === 1 ? '' : 's'}</td>
+                                    <td className="p-2.5 text-right whitespace-nowrap">
+                                        <Button size="sm" variant="outline" className="mr-1.5" onClick={() => setEditing(editing === d.id ? null : d.id)}>{editing === d.id ? 'Done' : 'Edit'}</Button>
+                                        <Button size="sm" variant="outline" onClick={async () => { if (await act('DELETE', `/hosting/domains/${d.id}`, undefined, `${d.domain} was removed, with its names' records.`)) swr.mutate(); }}>Remove</Button>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            ) : <p className="m-0 text-sm text-muted-foreground">No domains yet.</p>}
+            <div className="rounded-xl border bg-background/40 p-3 flex flex-col gap-3">
+                <b className="text-sm">Add a domain</b>
+                <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
+                    <Field id="dm1" label="Domain"><Input id="dm1" placeholder="example.com" value={f.domain} onChange={(e) => setF({ ...f, domain: e.target.value })} /></Field>
+                    <Field id="dm2" label="Names start with (optional)" hint={`Names become mc.${f.prefix ? `${f.prefix}.` : ''}${f.domain || 'example.com'}.`}><Input id="dm2" placeholder="play" value={f.prefix} onChange={(e) => setF({ ...f, prefix: e.target.value })} /></Field>
+                    <Field id="dm3" label="Who may use it">{whoSelect(f.who, (v) => setF({ ...f, who: v }), 'dm3')}</Field>
+                </div>
+                {f.who === 'plans' && (
+                    <div className="flex gap-3 flex-wrap">
+                        {planList.map((p) => <Check key={p.id} id={`dm-plan-${p.id}`} checked={f.planIds.includes(p.id)} onChange={(v) => setF({ ...f, planIds: v ? [...f.planIds, p.id] : f.planIds.filter((x) => x !== p.id) })}>{p.name}</Check>)}
+                        {!planList.length && <span className="text-xs text-muted-foreground">No plans yet.</span>}
+                    </div>
+                )}
+                <Field id="dm4" label="Cloudflare API token" hint="Made at Cloudflare → My Profile → API Tokens, with Edit zone DNS for this domain only. Kept like a password.">
+                    <Input id="dm4" type="password" autoComplete="off" value={f.token} onChange={(e) => setF({ ...f, token: e.target.value })} />
+                </Field>
+                <div><Button disabled={busy || !f.domain.trim() || !f.token.trim()} onClick={add}>{busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}Check and add</Button></div>
+            </div>
+            <p className="m-0 text-xs text-muted-foreground">Servers and apps can get a name on these (Address → Name). gmAdmin makes and removes the DNS records itself.</p>
+        </Section>
+        {ways && (
+            <Section title="New machines can be reached by">
+                <div className="flex gap-x-5 gap-y-2.5 flex-wrap">
+                    {WAY_LABELS.map(([k, t]) => <Check key={k} id={`dw-${k}`} checked={ways[k]} onChange={async (v) => { await act('PUT', '/hosting/default-ways', { ways: { [k]: v } }); swr.mutate(); }}>{t}</Check>)}
+                </div>
+                <p className="m-0 text-xs text-muted-foreground">Each machine can change it (Host area → Nodes).</p>
+            </Section>
+        )}
+    </>;
+}
+
 /**
  * The host's settings: how gmAdmin is reached, how people log in, the keys it needs, and its own logs
  */
@@ -51,6 +131,7 @@ export default function HostSettingsPage() {
     const [busy, setBusy] = useState(false);
     const [smtp, setSmtp] = useState({ host: '', port: '587', secure: false, user: '', pass: '', from: '' });
     const [testTo, setTestTo] = useState('');
+    const [support, setSupport] = useState('');
     useEffect(() => {
         if (!swr.data) return;
         const m = swr.data.smtp;
@@ -59,11 +140,12 @@ export default function HostSettingsPage() {
         setLoginSteam(swr.data.loginSteam);
         setLoginDiscord(swr.data.loginDiscord);
         setDiscordId(swr.data.discordClientId);
+        setSupport(swr.data.supportContact ?? '');
     }, [swr.data]);
 
     const save = async () => {
         setBusy(true);
-        const body: Record<string, unknown> = { publicUrl, loginSteam };
+        const body: Record<string, unknown> = { publicUrl, loginSteam, supportContact: support.trim() };
         if (steamKey.trim()) body.steamApiKey = steamKey.trim();
         //the Discord application first, then whether it is used to log in
         body.discordClientId = discordId.trim();
@@ -148,6 +230,22 @@ export default function HostSettingsPage() {
                 <Button variant="outline" disabled={!testTo.trim() || !swr.data.smtp.host} onClick={() => act('POST', '/hosting/settings/test-email', { to: testTo }, 'Sent. Check that inbox.')}>Send a test</Button>
                 {!swr.data.smtp.host && <span className="text-xs text-muted-foreground">Save first.</span>}
             </div>
+        </Section>
+        <DomainsSection />
+        <Section title="Support">
+            <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))]">
+                <Field id="hs-support" label="Support for accounts" hint="A link (Discord, a website) or an email address. Empty: no Support in the menu and no support line on errors.">
+                    <Input id="hs-support" value={support} onChange={(e) => setSupport(e.target.value)} placeholder="https://discord.gg/example" autoComplete="off" />
+                </Field>
+            </div>
+            <div className="rounded-xl border bg-background/40 p-3 flex flex-col gap-2">
+                <div className="text-xs text-muted-foreground">On an error, accounts see:</div>
+                <div className="rounded-lg border border-red-900 bg-red-950/30 p-3">
+                    <div className="text-sm font-semibold">There isn't enough RAM left on your plan.</div>
+                    <div className="text-xs text-muted-foreground">{support.trim() ? <>For help, contact the host: <span className="text-blue-300">{support.trim().replace(/^https?:\/\//, '').replace(/\/$/, '')}</span></> : 'No support line (none set).'}</div>
+                </div>
+            </div>
+            <p className="text-xs text-muted-foreground m-0">gmAdmin's own GitHub is only shown to the host: Support in the host's menu, and when gmAdmin itself crashes.</p>
         </Section>
         <Section title="System">
             <div className="flex gap-2 flex-wrap">

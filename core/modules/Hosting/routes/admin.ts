@@ -10,10 +10,13 @@ import { getGame, getLibrary, importFromLibrary, listGames, parseEgg, upsertGame
 import { UserError, createServer, deleteServer, getServer, serverPublic, setSuspended, updateServer } from '../servers';
 import { createUser, deleteUser, getUser, listUsers, updateUser, userPublic } from '../users';
 import { WEBHOOK_EVENTS, deliver } from '../webhooks';
-import { buildNodeConfig, nodeBaseUrl, wingsRequest, type NodeRow } from '../wings';
+import { buildNodeConfig, DEFAULT_WINGS_PORT, isGmodGame, nodeBaseUrl, wingsRequest, type NodeRow } from '../wings';
+import { kindsForGame } from '@routes/gmadmin/content';
+import { agentOf } from '../agent';
+import { addDomain, defaultWays, domainPublic, editDomain, listDomains, nodeWays, removeDomain, setDefaultWays, setNodeWays } from '../domains';
 import { gamePublic, handle } from './client';
 import { hostingConfig } from '../config';
-import { gameSources, presetSources } from '../playerSources';
+import { BUILTIN, gameSources, presetSources } from '../playerSources';
 import { blocksToBbcode, blocksToHtml, cleanPagePath, listPages, renderSitePage, seedPages, siteLanding, type Block, type PageRow } from '../sitePages';
 import { forgetRecipe, listRecipeIndex, loadRecipe, parseRecipe, recipeLibraryEntry, recipesOff, recipeText, type Recipe } from '../recipes';
 import got from '@lib/got';
@@ -63,6 +66,14 @@ const nodePublic = (n: NodeRow) => {
         groupId: n.group_id ?? null,
         groupName: n.group_id ? one<{ name: string }>('SELECT name FROM node_groups WHERE id = ?', n.group_id)?.name ?? null : null,
         autoSize: !!n.auto_size,
+        //how servers and apps on it can be reached
+        ways: nodeWays(n as any),
+        //gmAdmin's own ports on it (named when an app asks for one of them)
+        ownPorts: {
+            panel: n.local ? txHostConfig.txaPort : null,
+            agent: (() => { try { const u = agentOf(n)?.url; return u ? Number(new URL(u).port) || null : null; } catch { return null; } })(),
+            wings: n.daemon_port, sftp: n.sftp_port,
+        },
         headroomOff: !!n.headroom_off,
         wholeAllowed: !!n.whole_allowed,
         wholeUser: n.whole_user_id ? { id: n.whole_user_id, username: one<{ username: string }>('SELECT username FROM users WHERE id = ?', n.whole_user_id)?.username ?? '?', since: n.whole_since ?? null } : null,
@@ -117,7 +128,7 @@ const nodeInput = (b: any, existing?: NodeRow) => {
         name,
         fqdn,
         scheme,
-        daemonPort: num(b.daemonPort, existing?.daemon_port ?? 8080, 'Wings port'),
+        daemonPort: num(b.daemonPort, existing?.daemon_port ?? DEFAULT_WINGS_PORT, 'Wings port'),
         sftpPort: num(b.sftpPort, existing?.sftp_port ?? 2022, 'SFTP port'),
         publicIp: (() => {
             const ip = String(b.publicIp ?? existing?.public_ip ?? '0.0.0.0').trim() || '0.0.0.0';
@@ -236,6 +247,29 @@ export const addRoutes = (r: Router) => {
         if (!n) throw new UserError('Node not found.');
         return n;
     };
+    r.put('/nodes/:id/ways', handle((ctx) => {
+        const node = one<NodeRow>('SELECT * FROM nodes WHERE id = ?', Number(ctx.params.id));
+        if (!node) throw new UserError('No such node.');
+        return { ways: setNodeWays(node.id, body(ctx).ways ?? {}) };
+    }));
+    //MARK: Domains (Settings → Domains)
+    r.get('/domains', handle(() => ({ domains: listDomains().map(domainPublic), defaultWays: defaultWays() })));
+    r.post('/domains', handle(async (ctx) => {
+        await addDomain(body(ctx));
+        return { success: true };
+    }));
+    r.patch('/domains/:id', handle((ctx) => {
+        editDomain(Number(ctx.params.id), body(ctx));
+        return { success: true };
+    }));
+    r.delete('/domains/:id', handle(async (ctx) => {
+        await removeDomain(Number(ctx.params.id));
+        return { success: true };
+    }));
+    r.put('/default-ways', handle((ctx) => {
+        setDefaultWays(body(ctx).ways ?? {});
+        return { defaultWays: defaultWays() };
+    }));
     r.get('/nodes/:id', handle((ctx) => {
         const n = getNodeOr404(ctx);
         return {
@@ -415,7 +449,7 @@ export const addRoutes = (r: Router) => {
             if (text === null) { try { text = await recipeText(entry); } catch { } }
             out.push({
                 id: entry.id, name: recipe?.name ?? entry.name, description: recipe?.description ?? entry.description,
-                game: lib?.name ?? recipe?.game ?? null,
+                game: recipe?.app ? `App · ${recipe.app.charAt(0).toUpperCase()}${recipe.app.slice(1)}` : lib?.name ?? recipe?.game ?? null,
                 on: !off.includes(entry.id),
                 //changed: gmAdmin's recipe with the host's changes
                 origin: entry.base ? 'changed' : row ? (row.url ? 'link' : 'yours') : 'gmadmin',
@@ -428,7 +462,7 @@ export const addRoutes = (r: Router) => {
         const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'recipe';
         let parsed: Recipe;
         try { parsed = parseRecipe('check', yamlText); } catch (e) { throw new UserError((e as Error).message); }
-        if (!recipeLibraryEntry(parsed)) throw new UserError(`The recipe's game (${parsed.game}) isn't in the game library.`);
+        if (!parsed.app && !recipeLibraryEntry(parsed)) throw new UserError(`The recipe's game (${parsed.game}) isn't in the game library.`);
         let id = keepId ?? slug(parsed.name);
         if (!keepId) {
             let n = 2;
@@ -575,10 +609,14 @@ export const addRoutes = (r: Router) => {
         return {
             game: gamePublic(game, true),
             servers: one<{ c: number }>('SELECT COUNT(*) AS c FROM servers WHERE game_id = ?', game.id)?.c ?? 0,
-            sources: gameSources(game),
+            //games gmAdmin runs with its own addon (Garry's Mod): its own lists
+            sources: isGmodGame(game) ? BUILTIN : gameSources(game),
             custom: !!row?.player_sources,
             preset: presetSources(game),
             mandatory: JSON.parse(row?.mandatory || '[]'),
+            //what can be made mandatory: Workshop addons (Garry's Mod), Modrinth plugins/mods, or nothing
+            content: isGmodGame(game) ? 'workshop' : kindsForGame(game).length ? 'modrinth' : null,
+            kinds: kindsForGame(game).map((k) => k.id),
         };
     }));
     r.put('/games/:id/extras', handle((ctx) => {
@@ -591,14 +629,24 @@ export const addRoutes = (r: Router) => {
         }
         if (b.mandatory !== undefined) {
             if (!Array.isArray(b.mandatory)) throw new UserError('Invalid list.');
+            const gmod = isGmodGame(game);
             const clean = b.mandatory.map((m: any, i: number) => {
+                const id = String(m?.id || `m${Date.now().toString(36)}${i}`);
+                const title = String(m?.title || m?.ref || '').slice(0, 80);
+                if (gmod) {
+                    //Garry's Mod: Workshop items, or an addon .zip from a link
+                    const from = m?.from === 'link' ? 'link' : 'workshop';
+                    const ref = from === 'workshop' ? /(\d{6,12})/.exec(String(m?.ref ?? ''))?.[1] ?? '' : String(m?.ref ?? '').trim();
+                    if (from === 'workshop' && !ref) throw new UserError(`${title || 'An addon'}: give its Workshop link or number.`);
+                    if (from === 'link' && !/^https:\/\/\S+\.zip$/i.test(ref)) throw new UserError(`${title || 'An addon'}: the link must be https:// and end in .zip (the addon's folder, zipped).`);
+                    return { id, title: title || ref, from, ref, kind: 'addons', versions: '', clientDownload: !!m?.clientDownload, type: m?.type ? String(m.type).slice(0, 40) : undefined };
+                }
                 const from = m?.from === 'link' ? 'link' : 'modrinth';
                 const ref = String(m?.ref ?? '').trim();
                 if (from === 'modrinth' && !/^[A-Za-z0-9]{8}$/.test(ref)) throw new UserError(`${m?.title || 'A plugin'}: pick it from Modrinth.`);
                 if (from === 'link' && !/^https:\/\/\S+\.jar$/i.test(ref)) throw new UserError(`${m?.title || 'A plugin'}: the link must be https:// and end in .jar.`);
                 return {
-                    id: String(m?.id || `m${Date.now().toString(36)}${i}`),
-                    title: String(m?.title || ref).slice(0, 80),
+                    id, title: String(m?.title || ref).slice(0, 80),
                     from, ref,
                     kind: m?.kind === 'mods' ? 'mods' : 'plugins',
                     versions: String(m?.versions ?? '').slice(0, 120),
@@ -767,6 +815,7 @@ export const addRoutes = (r: Router) => {
         discordSecretSet: !!getSetting('discord_client_secret'),
         steamApiKeySet: !!getSetting('steam_api_key'),
         smtp: smtpSettings(),
+        supportContact: getSetting('support_contact'),
     })));
     //MARK: Updates (Settings → Check for updates)
     r.get('/updates', handle(async () => {
@@ -814,6 +863,7 @@ export const addRoutes = (r: Router) => {
             }
         }
         if (b.allowSignup !== undefined) setSetting('allow_signup', b.allowSignup ? '1' : '0');
+        if (b.supportContact !== undefined) setSetting('support_contact', supportContactClean(b.supportContact));
         if (b.loginSteam !== undefined) setSetting('login_steam', b.loginSteam ? '1' : '0');
         if (b.discordClientId !== undefined) {
             const id = String(b.discordClientId ?? '').trim();
@@ -845,6 +895,20 @@ export const addRoutes = (r: Router) => {
         }
         return { success: true };
     }));
+};
+
+/** Where accounts get help: a web link (Discord, a website) or an email address; empty: none */
+export const supportContactClean = (raw: unknown) => {
+    const v = String(raw ?? '').trim();
+    if (!v) return '';
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return v;
+    try {
+        const u = new URL(/^[a-z]+:\/\//i.test(v) ? v : `https://${v}`);
+        if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error();
+        return u.toString();
+    } catch {
+        throw new UserError('Support is a web link (like https://discord.gg/…) or an email address.');
+    }
 };
 
 export const applicationRouter = () => {

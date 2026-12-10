@@ -10,6 +10,7 @@
  * - When credits run out: the plan's rule or the host's default: remove the servers, stop them and remove them after
  *   a grace period, or keep them but they can't start.
  */
+import { defaultCurrency } from './currency';
 import crypto from 'node:crypto';
 import consoleFactory from '@lib/console';
 import { all, getSetting, one, run, setSetting, tx } from './db';
@@ -87,7 +88,9 @@ const isPeriod = (p: unknown): p is Period => PERIODS.includes(p as Period);
 export type CreditSettings = {
     /** what credits are called for accounts */
     name: string;
-    /** credits per 1 of a currency */
+    /** the host's currency: every price and payment shows in it */
+    currency: string;
+    /** credits per 1 of it ({ [currency]: rate }; one entry) */
     rates: Record<string, number>;
     /** a payment in a currency without a rate: put in unmatched payments, or convert with today's rate */
     otherCurrencies: 'unmatched' | 'convert';
@@ -97,29 +100,32 @@ export type CreditSettings = {
     /** show the account a warning this many days before a renewal it can't pay */
     warnDays: number;
 };
-const CREDIT_DEFAULTS: CreditSettings = {
-    name: 'credits', rates: { USD: 100, EUR: 100 }, otherCurrencies: 'unmatched', onEmpty: 'grace', graceDays: 7, warnDays: 3,
-};
+const creditDefaults = (): Omit<CreditSettings, 'currency' | 'rates'> => ({
+    name: 'credits', otherCurrencies: 'convert', onEmpty: 'grace', graceDays: 7, warnDays: 3,
+});
 export const creditSettings = (): CreditSettings => {
+    let saved: Partial<CreditSettings> = {};
     try {
-        return { ...CREDIT_DEFAULTS, ...JSON.parse(getSetting('credit_settings', '{}')) };
-    } catch {
-        return { ...CREDIT_DEFAULTS };
-    }
+        saved = JSON.parse(getSetting('credit_settings', '{}'));
+    } catch { }
+    //one currency: the saved one (older settings had a rate per currency: the first), or the host's browser's
+    const [firstCur, firstRate] = Object.entries(saved.rates ?? {})[0] ?? [];
+    const currency = saved.currency ?? firstCur ?? defaultCurrency();
+    const rate = saved.rates?.[currency] ?? firstRate ?? 100;
+    return { ...creditDefaults(), ...saved, currency, rates: { [currency]: rate } };
 };
 export const saveCreditSettings = (input: any) => {
     const cur = creditSettings();
-    const rates: Record<string, number> = {};
-    for (const [k, v] of Object.entries(input?.rates ?? cur.rates)) {
-        const code = String(k).toUpperCase().trim();
-        if (!/^[A-Z]{3}$/.test(code)) throw new UserError(`"${k}" isn't a currency code (like USD).`);
-        const n = Number(v);
-        if (!(n > 0) || n > 1e9) throw new UserError(`Give a rate above 0 for ${code}.`);
-        rates[code] = n;
-    }
+    //{ currency, rate }, or (older callers) { rates: { CUR: rate } }: its first
+    const [inCur, inRate] = Object.entries(input?.rates ?? {})[0] ?? [];
+    const code = String(input?.currency ?? inCur ?? cur.currency).toUpperCase().trim();
+    if (!/^[A-Z]{3}$/.test(code) || !(Intl as any).supportedValuesOf('currency').includes(code)) throw new UserError(`"${code}" isn't a currency code (like EUR).`);
+    const rate = Number(input?.rate ?? inRate ?? cur.rates[cur.currency]);
+    if (!(rate > 0) || rate > 1e9) throw new UserError('Give a rate above 0.');
     const next: CreditSettings = {
         name: String(input?.name ?? cur.name).trim().slice(0, 24) || 'credits',
-        rates,
+        currency: code,
+        rates: { [code]: rate },
         otherCurrencies: input?.otherCurrencies === 'convert' ? 'convert' : input?.otherCurrencies === 'unmatched' ? 'unmatched' : cur.otherCurrencies,
         onEmpty: ['remove', 'grace', 'keep'].includes(input?.onEmpty) ? input.onEmpty : cur.onEmpty,
         graceDays: clampInt(input?.graceDays ?? cur.graceDays, 0, 365, 'The grace period'),
@@ -136,7 +142,7 @@ const clampInt = (v: unknown, min: number, max: number, what: string) => {
 
 /** Today's exchange rates (ECB, through frankfurter.dev), kept for a day */
 let fxCache: { day: string, base: string, rates: Record<string, number> }[] = [];
-const fxRate = async (from: string, to: string) => {
+export const fxRate = async (from: string, to: string) => {
     const day = new Date().toISOString().slice(0, 10);
     fxCache = fxCache.filter((c) => c.day === day);
     let entry = fxCache.find((c) => c.base === from);
@@ -167,6 +173,17 @@ export const creditsForMoney = async (amount: number, currency: string): Promise
         return Math.floor(amount * await fxRate(cur, base) * rate);
     } catch (error) {
         console.warn((error as Error).message);
+        return null;
+    }
+};
+
+/** An amount in another currency, in the host's (today's rate), or null when there's no rate */
+export const inHostCurrency = async (amount: number, from: string) => {
+    const to = creditSettings().currency;
+    if (from.toUpperCase() === to) return { amount, currency: to };
+    try {
+        return { amount: amount * await fxRate(from.toUpperCase(), to), currency: to };
+    } catch {
         return null;
     }
 };

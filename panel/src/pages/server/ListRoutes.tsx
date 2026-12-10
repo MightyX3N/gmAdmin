@@ -22,3 +22,9 @@ export function BansRoute() {
     if (!swr.data) return <Wait />;
     return <SourceListPage kind="bans" sources={swr.data} />;
 }
+
+export function AdminsRoute() {
+    const swr = useSources();
+    if (!swr.data) return <Wait />;
+    return <SourceListPage kind="admins" sources={swr.data} />;
+}

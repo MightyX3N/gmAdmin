@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Section, Tag } from '@/components/gm/bits';
 import { useApi } from '@/pages/hosting/api';
 import { AgentOrError } from './AgentCard';
+import type { ReadyApps } from './HostAppsPage';
 
 export type StoreItem = { id: string, name: string, shortDesc: string, verified: boolean, categories: string[], catalog: string, forAccounts?: boolean };
 export type StoreResp = { apps: StoreItem[], categories: string[], total: number, loading: boolean, isHost: boolean };
@@ -18,8 +19,32 @@ export default function AppStorePicker() {
     const [shown, setShown] = useState(60);
     const swr = useApi<StoreResp>(`/gmadmin/store?q=${encodeURIComponent(search.trim())}`, { keepPreviousData: true });
     const apps = swr.data?.apps ?? [];
+    //ready-made: app recipes and the host's own apps
+    const ready = useApi<ReadyApps>('/gmadmin/ready-apps', { revalidateOnFocus: false });
+    const t = search.trim().toLowerCase();
+    const fits = (...words: string[]) => !t || words.some((w) => w.toLowerCase().includes(t));
+    const cards = [
+        ...(ready.data?.recipes ?? []).filter((r) => fits(r.name, r.app, r.description))
+            .map((r) => ({ key: `r-${r.id}`, name: r.name, kind: r.app.charAt(0).toUpperCase() + r.app.slice(1), text: r.description, to: `/servers/new/app/${encodeURIComponent(r.app)}?recipe=${encodeURIComponent(r.id)}` })),
+        ...(ready.data?.own ?? []).filter((o) => fits(o.name))
+            .map((o) => ({ key: `o-${o.id}`, name: o.name, kind: 'Your own app', text: 'Pasted docker-compose.yml', to: `/servers/new/own/${o.id}` })),
+    ];
     return <>
         <Input aria-label="Search apps" placeholder="Search apps" className="max-w-[420px]" value={search} onChange={(e) => { setSearch(e.target.value); setShown(60); }} />
+        {cards.length > 0 && (
+            <Section title="Ready-made">
+                <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))]" data-testid="ready-apps">
+                    {cards.map((c) => (
+                        <a key={c.key} href={c.to} data-ready={c.name} onClick={(e) => { e.preventDefault(); navigate(c.to); }}
+                            className="rounded-xl border bg-card p-4 flex flex-col gap-1.5 min-w-0 hover:border-accent transition-colors">
+                            <b className="[overflow-wrap:anywhere]">{c.name}</b>
+                            <span className="text-xs text-muted-foreground">{c.kind}</span>
+                            <span className="text-sm text-muted-foreground">{c.text}</span>
+                        </a>
+                    ))}
+                </div>
+            </Section>
+        )}
         <Section title="Apps">
             {swr.error ? (
                 <AgentOrError error={swr.error} onInstalled={() => swr.mutate()} />

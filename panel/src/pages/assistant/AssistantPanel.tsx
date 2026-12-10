@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { atom, useAtom } from 'jotai';
 import { useLocation } from 'wouter';
 import Markdown from 'react-markdown';
-import { CheckIcon, Loader2Icon, SendIcon, SparklesIcon, XIcon } from 'lucide-react';
+import { Loader2Icon, SendIcon, SparklesIcon, SquareIcon, XIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { api, useApi } from '@/pages/hosting/api';
 import { Cr } from '@/pages/billing/bits';
@@ -20,8 +20,9 @@ export type AssistantInfo = {
 };
 export const useAssistantInfo = () => useApi<AssistantInfo>('/gmadmin/assistant', { revalidateOnFocus: false });
 
-type Result = { line: string, ok: boolean, message?: string, serverId?: string };
-type Offer = { id: string, lines: string[], state: 'open' | 'busy' | 'done' | 'no', results?: Result[] };
+type Result = { line: string, ok: boolean, message?: string, serverId?: string, newServerId?: string, actions?: string[] };
+type Card = { picture?: string | null, details?: string, link?: string, note?: string } | null;
+type Offer = { id: string, lines: string[], cards?: Card[], state: 'open' | 'busy' | 'done' | 'no', results?: Result[] };
 type Msg = { role: 'user' | 'assistant', text: string, offer?: Offer, error?: boolean };
 
 //the conversation stays while the panel is closed and opened again (one per server, and one away from servers)
@@ -39,23 +40,50 @@ function Answer({ text }: { text: string }) {
     );
 }
 
-function OfferCard({ offer, onDo, onChange, onNo }: { offer: Offer, onDo: () => void, onChange: () => void, onNo: () => void }) {
+/** Markdown on one line (the card's own lines) */
+const Line = ({ text }: { text: string }) => <div className="min-w-0 [&_p]:m-0 [&_code]:bg-secondary [&_code]:rounded [&_code]:px-1"><Markdown>{text}</Markdown></div>;
+
+function OfferCard({ offer, onDo, onChange, onNo, onRestart }: { offer: Offer, onDo: () => void, onChange: () => void, onNo: () => void, onRestart: (serverId: string) => void }) {
+    //after "Do it": what happened, in a card of its own colour
+    if (offer.state === 'done' && offer.results) {
+        const ok = offer.results.every((r) => r.ok);
+        return (
+            <div className={cn('rounded-xl border bg-card p-4 flex flex-col gap-2', ok ? 'border-green-800' : 'border-red-900')} data-offer-result={ok ? 'done' : 'failed'}>
+                <div className={cn('text-xs font-bold tracking-[.06em]', ok ? 'text-green-300' : 'text-red-300')}>{ok ? 'DONE' : 'DIDN\'T WORK'}</div>
+                {offer.results.map((r, i) => (
+                    <div key={i} className="text-sm flex flex-col gap-1.5">
+                        {(!r.ok || !r.message || offer.results!.length > 1) && <Line text={r.line} />}
+                        {r.message && <div className={cn(!r.ok && 'text-red-200')}><Line text={r.message} /></div>}
+                        {r.ok && (r.actions?.length || r.newServerId) ? (
+                            <div className="flex gap-2 flex-wrap">
+                                {r.actions?.includes('restart') && r.serverId && <Button variant="outline" size="sm" className="h-9" onClick={() => onRestart(r.serverId!)}>Restart the server</Button>}
+                                {r.actions?.includes('workshop') && r.serverId && <Button variant="outline" size="sm" className="h-9" onClick={() => switchServer(r.serverId!, '/server/workshop')}>Workshop &amp; addons</Button>}
+                                {r.actions?.includes('plugins') && r.serverId && <Button variant="outline" size="sm" className="h-9" onClick={() => switchServer(r.serverId!, '/server/plugins')}>Plugins</Button>}
+                                {r.newServerId && <Button variant="outline" size="sm" className="h-9" onClick={() => switchServer(r.newServerId!, '/server/console')}>Open it</Button>}
+                            </div>
+                        ) : null}
+                    </div>
+                ))}
+            </div>
+        );
+    }
+    const note = offer.cards?.find((c) => c?.note)?.note;
     return (
-        <div className="rounded-xl border border-violet-700 bg-card p-4 flex flex-col gap-2">
+        <div className="rounded-xl border border-violet-700 bg-card p-4 flex flex-col gap-2.5" data-offer={offer.id}>
             <div className="hidden sm:block text-xs font-bold tracking-[.06em] text-violet-300">I CAN DO THIS FOR YOU</div>
             {offer.lines.map((l, i) => {
-                const r = offer.results?.[i];
+                const c = offer.cards?.[i];
                 return (
-                    <div key={i} className="text-sm [&_p]:m-0 [&_code]:bg-secondary [&_code]:rounded [&_code]:px-1">
-                        <div className="flex gap-2 items-start">
-                            {r && (r.ok ? <CheckIcon className="size-4 text-green-400 mt-0.5 shrink-0" aria-label="Done" /> : <XIcon className="size-4 text-red-400 mt-0.5 shrink-0" aria-label="Not done" />)}
-                            <div className="min-w-0"><Markdown>{l}</Markdown></div>
+                    <div key={i} className="text-sm flex gap-3 items-center">
+                        {c?.picture && <img src={c.picture} alt="" className="size-[72px] rounded-lg object-cover shrink-0 bg-secondary" />}
+                        <div className="min-w-0 flex flex-col gap-0.5">
+                            <Line text={l} />
+                            {(c?.details || c?.link) && <div className="text-xs text-muted-foreground">{c.details}{c.details && c.link ? ' · ' : ''}{c.link && <a href={c.link} target="_blank" rel="noreferrer" className="text-blue-300 underline">{/steamcommunity/.test(c.link) ? 'Open on the Workshop' : 'Open on Modrinth'}</a>}</div>}
                         </div>
-                        {r?.message && <div className={cn('text-xs mt-1', r.ok ? 'text-muted-foreground' : 'text-red-300')}>{r.message}</div>}
-                        {r?.serverId && <button type="button" className="text-xs underline mt-1" onClick={() => switchServer(r.serverId!, '/server/console')}>Open it</button>}
                     </div>
                 );
             })}
+            {note && offer.state !== 'no' && <div className="text-xs text-muted-foreground">{note}</div>}
             {offer.state === 'open' || offer.state === 'busy' ? (
                 <div className="flex gap-2 flex-wrap">
                     <Button onClick={onDo} disabled={offer.state === 'busy'}>{offer.state === 'busy' && <Loader2Icon className="size-4 mr-2 animate-spin" />}Do it</Button>
@@ -63,7 +91,7 @@ function OfferCard({ offer, onDo, onChange, onNo }: { offer: Offer, onDo: () => 
                     <Button variant="outline" onClick={onNo} disabled={offer.state === 'busy'}>No</Button>
                 </div>
             ) : (
-                <div className="text-xs text-muted-foreground">{offer.state === 'no' ? 'Not done.' : 'Done.'}</div>
+                <div className="text-xs text-muted-foreground">Not done.</div>
             )}
             {offer.state === 'open' && <div className="hidden sm:block text-xs text-muted-foreground">It only does what your account may do, and it goes in the server's History.</div>}
         </div>
@@ -86,6 +114,9 @@ export default function AssistantPanel() {
     const [msgs, setMsgs] = useState<Msg[]>(() => talks.get(key) ?? []);
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
+    //the answer while it's being written, and the question it's for (to stop it)
+    const [partial, setPartial] = useState('');
+    const jobRef = useRef<string | null>(null);
     const listRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
 
@@ -93,7 +124,7 @@ export default function AssistantPanel() {
     useEffect(() => { talks.set(key, msgs); }, [msgs, key]);
     useEffect(() => {
         listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
-    }, [msgs, busy]);
+    }, [msgs, busy, partial]);
     useEffect(() => {
         if (open) {
             info.mutate();
@@ -120,25 +151,34 @@ export default function AssistantPanel() {
         setText('');
         setBusy(true);
         try {
-            //the AI hears what happened with earlier offers
-            const history = next.filter((m) => !m.error).map((m) => ({
-                role: m.role,
-                text: m.text + (m.offer ? `\n\n[Offered: ${m.offer.lines.join('; ')}. ${m.offer.state === 'done'
-                    ? `Done: ${(m.offer.results ?? []).map((r) => `${r.line} ${r.ok ? 'worked' : `failed (${r.message})`}`).join('; ')}`
-                    : 'The person said no.'}]` : ''),
-            }));
+            //the AI hears what happened with earlier offers, in the person's next message (written into its own answers,
+            //small models copy the note instead of calling tools)
+            const kept = next.filter((m) => !m.error);
+            const history = kept.map((m, n) => {
+                const before = m.role === 'user' ? kept[n - 1] : undefined;
+                const o = before?.offer;
+                const note = o ? `(What happened with the card you showed: ${o.state === 'done'
+                    ? (o.results ?? []).map((r) => `${r.line}: ${r.ok ? 'it worked' : `it failed (${r.message})`}`).join('; ')
+                    : `${o.lines.join('; ')}: the person didn't do it`}.)\n\n` : '';
+                return { role: m.role, text: note + (m.text || (m.offer ? '(a card)' : '')) };
+            });
             const { job } = await api<{ job: string }>('POST', '/gmadmin/assistant/ask', { serverId, messages: history });
-            let out: { done: boolean, error?: string, answer: string, offer: { id: string, lines: string[] } | null };
+            jobRef.current = job;
+            let out: { done: boolean, error?: string, partial?: string, answer: string, offer: { id: string, lines: string[], cards?: Card[] } | null };
+            //word by word: what it has written so far, every moment
             for (;;) {
-                await new Promise((r) => setTimeout(r, 1500));
+                await new Promise((r) => setTimeout(r, 600));
                 out = await api('GET', `/gmadmin/assistant/jobs/${job}`);
                 if (out.done) break;
+                setPartial(out.partial ?? '');
             }
             if (out.error) throw new Error(out.error);
             setMsgs((cur) => [...cur, { role: 'assistant', text: out.answer, offer: out.offer ? { ...out.offer, state: 'open' } : undefined }]);
         } catch (error) {
             setMsgs((cur) => [...cur, { role: 'assistant', text: (error as Error).message, error: true }]);
         }
+        jobRef.current = null;
+        setPartial('');
         setBusy(false);
         info.mutate();
     };
@@ -150,6 +190,16 @@ export default function AssistantPanel() {
             servers.mutate();
         } catch (error) {
             updateOffer(offer.id, { state: 'done', results: offer.lines.map((line) => ({ line, ok: false, message: (error as Error).message })) });
+        }
+    };
+    const stop = () => {
+        if (jobRef.current) api('POST', '/gmadmin/assistant/stop', { job: jobRef.current }).catch(() => { });
+    };
+    const restart = async (id: string) => {
+        try {
+            await api('POST', '/fxserver/controls', { action: 'restart' }, { server: id });
+        } catch (error) {
+            setMsgs((cur) => [...cur, { role: 'assistant', text: (error as Error).message, error: true }]);
         }
     };
     const no = (offer: Offer) => {
@@ -187,17 +237,21 @@ export default function AssistantPanel() {
                     <div key={n} className="self-end max-w-[85%] bg-blue-900 text-white rounded-[12px_12px_4px_12px] px-3 py-2.5 text-sm whitespace-pre-wrap break-words">{m.text}</div>
                 ) : (
                     <div key={n} className="self-start w-full flex flex-col gap-3">
-                        {m.error ? <div className="text-sm text-red-300 max-w-[92%]">{m.text}</div> : <div className="max-w-[92%]"><Answer text={m.text} /></div>}
-                        {m.offer && <OfferCard offer={m.offer} onDo={() => doIt(m.offer!)} onChange={() => change(m.offer!)} onNo={() => no(m.offer!)} />}
+                        {m.error ? <div className="text-sm text-red-300 max-w-[92%]">{m.text}</div> : m.text ? <div className="max-w-[92%]"><Answer text={m.text} /></div> : null}
+                        {m.offer && <OfferCard offer={m.offer} onDo={() => doIt(m.offer!)} onChange={() => change(m.offer!)} onNo={() => no(m.offer!)} onRestart={restart} />}
                     </div>
                 ))}
-                {busy && <div className="self-start text-sm text-muted-foreground inline-flex items-center gap-2"><Loader2Icon className="size-4 animate-spin" />Thinking…</div>}
+                {busy && (partial
+                    ? <div className="self-start max-w-[92%]" data-partial><Answer text={`${partial}▍`} /></div>
+                    : <div className="self-start text-sm text-muted-foreground inline-flex items-center gap-2"><Loader2Icon className="size-4 animate-spin" />Thinking…</div>)}
             </div>
             <form onSubmit={ask} className="border-t px-4 sm:px-3.5 py-3 flex flex-col gap-2">
                 <div className="flex gap-2">
                     <input ref={inputRef} aria-label="Ask something" placeholder={serverId ? 'Ask about your server…' : 'Ask…'} value={text} onChange={(e) => setText(e.target.value)}
                         disabled={!i?.allowed} className="flex-1 min-w-0 h-11 rounded-md border bg-background px-3 text-sm" />
-                    <Button type="submit" aria-label="Send" className="w-11 h-11 p-0" disabled={!i?.allowed || busy || !text.trim()}><SendIcon className="size-4" /></Button>
+                    {busy
+                        ? <Button type="button" variant="outline" aria-label="Stop" className="w-11 h-11 p-0" onClick={stop}><SquareIcon className="size-4" /></Button>
+                        : <Button type="submit" aria-label="Send" className="w-11 h-11 p-0" disabled={!i?.allowed || !text.trim()}><SendIcon className="size-4" /></Button>}
                 </div>
                 {i?.allowed && <div className="hidden sm:block text-xs text-muted-foreground">{counts}{counts ? ' · ' : ''}{sees}</div>}
             </form>

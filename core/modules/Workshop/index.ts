@@ -29,6 +29,8 @@ export type WorkshopItem = {
     sizeBytes?: number;
     previewUrl?: string;
     lastError?: string;
+    /** made mandatory by the host for the game (its id there): the server's owner can't remove it */
+    required?: string;
 };
 
 type WorkshopFile = {
@@ -46,7 +48,16 @@ export type WorkshopItemDetails = {
     previewUrl?: string;
     appId?: number;
     isCollection?: boolean;
+    /** Steam's type for a Garry's Mod item, in words ("Server content", "Map"…) */
+    type?: string;
 };
+
+/** Steam's types of Garry's Mod items (the Workshop's own tags), in words */
+const GMOD_TYPES: Record<string, string> = {
+    servercontent: 'Server content', gamemode: 'Gamemode', map: 'Map', weapon: 'Weapon', vehicle: 'Vehicle', npc: 'NPC',
+    entity: 'Entity', tool: 'Tool', effects: 'Effects', model: 'Model', save: 'Save', dupe: 'Dupe', demo: 'Demo',
+};
+export const gmodTypeOf = (tags: string[]) => tags.map((t) => GMOD_TYPES[t.toLowerCase().replace(/\s+/g, '')]).find(Boolean);
 
 
 /**
@@ -136,6 +147,7 @@ export const fetchItemDetails = async (ids: string[]): Promise<WorkshopItemDetai
         previewUrl: d.preview_url,
         appId: d.consumer_app_id,
         isCollection: d.file_type === 2 || (d.file_size === undefined && d.result === 1 && !d.filename && !d.hcontent_file),
+        type: gmodTypeOf((d.tags ?? []).map((t: any) => String(t?.tag ?? ''))),
     }));
 };
 
@@ -275,9 +287,10 @@ export default class Workshop {
         await this.save();
     }
 
-    public async removeItem(id: string) {
+    public async removeItem(id: string, opts: { required?: boolean } = {}) {
         const item = this.data.items.find((i) => i.id === id);
         if (!item) throw new Error('Item not found.');
+        if (item.required && !opts.required) throw new Error(`The host made ${item.title} mandatory for this game, so it stays.`);
         if (item.fileName) {
             await sfs.rm(path.join(this.addonsPath, item.fileName)).catch(() => { });
         }
@@ -403,6 +416,44 @@ export default class Workshop {
             lines.push(`resource.AddWorkshop("${item.id}") -- ${item.title.replace(/[\r\n]/g, ' ')}`);
         }
         return lines.join('\n') + '\n';
+    }
+
+    /**
+     * The Workshop items the host made mandatory for the game: put on the server's list (with whether players
+     * download them, as the host set); ones no longer mandatory stay, and the owner can remove them again
+     */
+    public async applyMandatory(list: { id: string, ref: string, clientDownload: boolean }[]) {
+        const wanted = new Map(list.map((m) => [m.ref, m]));
+        let changed = false;
+        for (const item of [...this.data.items]) {
+            if (!item.required) continue;
+            const m = wanted.get(item.id);
+            if (!m) {
+                delete item.required;
+                changed = true;
+            } else if (item.clientDownload !== m.clientDownload || item.required !== m.id) {
+                item.clientDownload = m.clientDownload;
+                item.required = m.id;
+                changed = true;
+            }
+        }
+        for (const m of list) {
+            let item = this.data.items.find((i) => i.id === m.ref);
+            if (!item) {
+                try {
+                    [item] = await this.addItems([m.ref], m.clientDownload, 'the host');
+                } catch (error) {
+                    console.warn(`Mandatory Workshop item ${m.ref}: ${(error as Error).message}`);
+                    continue;
+                }
+            }
+            if (item && (item.required !== m.id || item.clientDownload !== m.clientDownload)) {
+                item.required = m.id;
+                item.clientDownload = m.clientDownload;
+                changed = true;
+            }
+        }
+        if (changed) await this.save();
     }
 
     /**

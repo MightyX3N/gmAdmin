@@ -68,6 +68,14 @@ func copyRecipe(src, dst string) error {
 	}
 	n := 0
 	for _, f := range recipeFiles {
+		// the store's own copy of a file whose ports were changed goes along (none: the file is the store's)
+		if o, err := os.ReadFile(filepath.Join(src, f+".orig")); err == nil {
+			if err := os.WriteFile(filepath.Join(dst, f+".orig"), o, 0o644); err != nil {
+				return err
+			}
+		} else {
+			_ = os.Remove(filepath.Join(dst, f+".orig"))
+		}
 		b, err := os.ReadFile(filepath.Join(src, f))
 		if err != nil {
 			_ = os.Remove(filepath.Join(dst, f))
@@ -100,9 +108,17 @@ func sameRecipe(a, b string) bool {
 	if recipeVersion(a) != recipeVersion(b) {
 		return false
 	}
+	// a file whose ports were changed here is compared as the store had it
+	read := func(dir, f string) []byte {
+		if o, err := os.ReadFile(filepath.Join(dir, f+".orig")); err == nil {
+			return o
+		}
+		x, _ := os.ReadFile(filepath.Join(dir, f))
+		return x
+	}
 	for _, f := range recipeFiles[1:] {
-		x, _ := os.ReadFile(filepath.Join(a, f))
-		y, _ := os.ReadFile(filepath.Join(b, f))
+		x := read(a, f)
+		y := read(b, f)
 		if !bytes.Equal(bytes.TrimSpace(x), bytes.TrimSpace(y)) {
 			return false
 		}

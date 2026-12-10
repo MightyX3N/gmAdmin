@@ -191,3 +191,35 @@ Garry's Mod: adds Workshop items or collections to the server's Workshop list. g
 ## How the steps run
 
 The install container is the game's own (Debian or Alpine based), so steps are turned into plain shell that works in both, using `curl`, `tar`, `unzip`, `awk` and, when there is one, `git`. The game's install script runs first, unchanged, and the recipe only runs when it worked.
+
+## App recipes
+
+A recipe can set up an app from the app stores instead of a game: `app:` (the app's store id) instead of `game:`. It
+shows in **Add server → Apps → Ready-made**. App recipes have no steps; they have:
+
+- `folders`: for each of the app's folders (its key, as the store app names it), `ask` (the question next to the
+  folder list: a network folder, or this machine), `make` (folders made in the picked one if missing; ones already
+  there are used as they are) and `inside` (where the app sees the picked folder).
+- `setup`: gmAdmin's own first-time setup of the app after it installed. Now: `jellyfin` with `libraries` (`name`,
+  `type`: `movies`, `tvshows`, `music`, `mixed`..., `folder`: one of the made folders). The person adding it gives
+  Jellyfin's admin name and password; gmAdmin does the setup wizard through Jellyfin's API, then adds the libraries.
+
+App recipes with folders are for the host (accounts don't pick folders on the host's machine).
+
+```yaml
+$engine: 4
+name: Jellyfin with your media
+description: Films, Series and Music in a network folder, ready as Jellyfin's libraries.
+app: jellyfin
+folders:
+  "${ROOT_FOLDER_HOST}/media/data":
+    ask: Network folder for your media
+    make: [Films, Series, Music]
+    inside: /media/data
+setup:
+  jellyfin:
+    libraries:
+      - { name: Films, type: movies, folder: Films }
+      - { name: Series, type: tvshows, folder: Series }
+      - { name: Music, type: music, folder: Music }
+```

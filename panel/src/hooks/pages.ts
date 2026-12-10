@@ -69,6 +69,8 @@ export const pageTitleWatcher: ReturnType<typeof atomEffect> = atomEffect((get, 
         } else {
             faviconEl.href = faviconOffline;
         }
-        document.title = `(${playerCount}) ${globalStatus.server.name} · ${pageTitle}`;
+        //only a server's own pages carry its name (Home, the Host area and apps aren't about one server)
+        const onServer = /^\/(server|insights|ban-identifiers|player-crashes|settings\/ban-templates)(\/|$)/.test(window.location.pathname);
+        document.title = onServer ? `(${playerCount}) ${globalStatus.server.name} · ${pageTitle}` : `${pageTitle} · gmAdmin`;
     }
 });

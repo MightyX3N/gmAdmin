@@ -252,6 +252,7 @@ type PortClash struct {
 	Port  int    `json:"port"`
 	Proto string `json:"proto"`
 	By    string `json:"by"` // who has it, in words
+	Free  int    `json:"free"` // a free port to use instead
 }
 
 // whoHas names who uses a port on this computer, or "" when it is free (or the app's own).
@@ -275,8 +276,15 @@ func (m *Manager) whoHas(port int, proto, self string, used map[string]string) s
 		}
 		return "the compose project " + who
 	}
-	// not a container: maybe gmAdmin itself, or another program
+	// not a published container port: gmAdmin itself, its Wings, a program, or an app on the machine's own network
 	if !portFree(port, proto) {
+		pid, comm := listener(port, proto)
+		if pid > 0 && self != "" && inProject(pid, self) {
+			return ""
+		}
+		if pid > 0 {
+			return programName(pid, comm)
+		}
 		return "another program on this machine"
 	}
 	return ""
@@ -292,7 +300,7 @@ func (m *Manager) Clashes(ports []CustomPort, self string) []PortClash {
 			continue
 		}
 		if who := m.whoHas(host, p.Proto, project(self), used); who != "" {
-			out = append(out, PortClash{Port: host, Proto: p.Proto, By: who})
+			out = append(out, PortClash{Port: host, Proto: p.Proto, By: who, Free: m.FreePortNear(host, p.Proto)})
 		}
 	}
 	return out
@@ -305,15 +313,22 @@ func (m *Manager) planHost(a *App, ports []AppPort) (map[string]bool, []AppPort,
 	used := hostPorts()
 	off := map[string]bool{}
 	for i, p := range ports {
-		if p.Host <= 0 || p.HostNet {
-			continue // Docker doesn't publish it: the app opens it itself
+		if p.Host <= 0 {
+			continue
+		}
+		if p.HostNet {
+			// Docker doesn't publish it: the app opens it itself on the machine's own network, so nothing else may have it
+			if who := m.whoHas(p.Host, p.Proto, project(a.ID), used); who != "" {
+				return nil, nil, fmt.Errorf("%s opens port %d (%s) on this machine's own network itself, but %s already uses it. Change the port %s uses (its settings or command), or stop that first.", a.Name, p.Host, strings.ToUpper(p.Proto), who, a.Name)
+			}
+			continue
 		}
 		who := m.whoHas(p.Host, p.Proto, project(a.ID), used)
 		if who == "" {
 			continue
 		}
 		if !p.Own {
-			return nil, nil, fmt.Errorf("%s needs port %d (%s) on this machine, but %s already uses it. Stop that first, or give %s its own address on the home network.", a.Name, p.Host, strings.ToUpper(p.Proto), who, a.Name)
+			return nil, nil, fmt.Errorf("%s needs port %d (%s) on this machine, but %s already uses it. Stop that first, or give %s its own address on the local network.", a.Name, p.Host, strings.ToUpper(p.Proto), who, a.Name)
 		}
 		off[portKey(p.Service, p.Host, p.Proto)] = true
 		ports[i].Off = true

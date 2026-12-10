@@ -1,7 +1,7 @@
 const modulename = 'WebServer:Account';
 import consoleFactory from '@lib/console';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
-import { all, run } from '@modules/Hosting/db';
+import { all, getSetting, run } from '@modules/Hosting/db';
 import { createApiKey } from '@modules/Hosting/auth';
 import { listGames } from '@modules/Hosting/games';
 import { gamePublic } from '@modules/Hosting/routes/client';
@@ -18,10 +18,13 @@ const console = consoleFactory(modulename);
 export const accountGet = async (ctx: AuthedCtx) => {
     const enabled = hostingEnabled();
     const isFull = ctx.admin.isFullAdmin;
-    if (!enabled && !isFull) return ctx.send({ hosting: false });
+    //where to get help: the host's support for accounts; the host also sees gmAdmin's own
+    const support = { contact: getSetting('support_contact') || null, isHost: isFull };
+    if (!enabled && !isFull) return ctx.send({ hosting: false, support });
     const user = hostingUserFor(ctx.admin.name, isFull);
     return ctx.send({
         hosting: enabled,
+        support,
         signup: signupAllowed(),
         isFullAdmin: isFull,
         pool: poolPublic(user),

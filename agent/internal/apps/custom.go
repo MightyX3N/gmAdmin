@@ -390,6 +390,7 @@ type CustomRequest struct {
 	Outside []string          `json:"outside"` // the ports reached from outside (none given: all)
 	Limits  *Limits           `json:"limits"`  // memory and CPU it may use
 	Domain  string            `json:"domain"`  // its web address, when Net is "domain"
+	Ports   map[string]int    `json:"ports"`   // published ports that are taken here, given another number ("8090/tcp": 8091)
 }
 
 // writeCustomRecipe writes a custom app's recipe (its compose file and what gmAdmin adds to it).
@@ -496,7 +497,7 @@ func (m *Manager) prepareCustom(req *CustomRequest, appID string) (*CustomCheck,
 			return nil, nil, err
 		}
 		if !m.st.RootConnected(p.Root) {
-			return nil, nil, errors.New("That NAS share isn't connected right now.")
+			return nil, nil, errors.New("That network folder isn't connected right now.")
 		}
 		folders[f.Key] = p
 	}
@@ -522,6 +523,15 @@ func (m *Manager) InstallCustom(req CustomRequest, userID int64) (*Job, error) {
 				break
 			}
 		}
+	}
+	//taken ports get the numbers the person gave; then none may be taken any more
+	remapped, err := RemapPorts(req.Compose, req.Ports)
+	if err != nil {
+		return nil, err
+	}
+	req.Compose = remapped
+	if err := m.checkNoClash(req.Compose, id); err != nil {
+		return nil, err
 	}
 	_, folders, err := m.prepareCustom(&req, id)
 	if err != nil {

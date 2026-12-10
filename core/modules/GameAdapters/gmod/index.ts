@@ -1,4 +1,5 @@
 import { serverContext, serverState } from '@lib/serverContext';
+import { applyMandatoryGmod } from '@routes/gmadmin/content';
 import fs from 'node:fs';
 import os from 'node:os';
 import fsp from 'node:fs/promises';
@@ -181,6 +182,10 @@ const gmodAdapter: GameAdapter = {
     async beforeSpawn(ctx) {
         await installCompanionAddon(ctx);
         await writeRuntimeFile(ctx);
+        //the addons the host made mandatory for the game (on the Workshop list before it downloads)
+        await applyMandatoryGmod().catch((error) => {
+            txCore.logger.fxserver.logInformational(`[gmAdmin] Required addons: ${(error as Error).message}`);
+        });
         if (txCore.workshop) {
             await txCore.workshop.prepareForSpawn(ctx);
         }

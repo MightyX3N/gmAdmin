@@ -11,7 +11,7 @@ import Router from '@koa/router';
 import { one, run, tx } from '../db';
 import { randomToken } from '../auth';
 import { hostingConfig } from '../config';
-import { buildNodeConfig, type NodeRow } from '../wings';
+import { buildNodeConfig, DEFAULT_WINGS_PORT, type NodeRow } from '../wings';
 import { defaultGroupId, measuredOf, measureNodeNow } from '../nodeHealth';
 
 export const JOIN_TTL_MS = 60 * 60_000;
@@ -35,7 +35,7 @@ const failScript = (msg: string) => `#!/bin/sh\necho ${shQuote(`gmAdmin: ${msg}`
 /** The script the new machine runs */
 const joinScript = (panel: string, code: string, name: string) => `#!/usr/bin/env bash
 # gmAdmin: makes this machine a node of ${panel}
-# It installs Docker (if it isn't there), gmAdmin's agent (apps, NAS shares, playit.gg) as a system service, then
+# It installs Docker (if it isn't there), gmAdmin's agent (apps, network folders, playit.gg) as a system service, then
 # runs Wings (by the Pelican project) in a container, set up to join gmAdmin.
 set -euo pipefail
 # everything runs in main() at the end: with curl ... | bash, a command reading its input would eat the rest of the script
@@ -89,7 +89,7 @@ fi
 chmod 600 /etc/pelican/config.yml
 c_ok "Joined as $NODE_NAME"
 
-c_step "Step 4 of 5: gmAdmin's agent (apps, NAS shares, playit.gg)"
+c_step "Step 4 of 5: gmAdmin's agent (apps, network folders, playit.gg)"
 case "$ARCH" in x86_64|amd64) GOARCH=amd64 ;; *) GOARCH=arm64 ;; esac
 mkdir -p /etc/gmadmin
 curl -fsS "$PANEL/join/$CODE/agent/$GOARCH" -o /usr/local/bin/gmadmin-agent.new || die "Couldn't download gmAdmin's agent."
@@ -97,7 +97,7 @@ chmod 755 /usr/local/bin/gmadmin-agent.new && mv /usr/local/bin/gmadmin-agent.ne
 ( umask 077; curl -fsS -X POST "$PANEL/join/$CODE/agent" -o /etc/gmadmin/agent.token ) || die "gmAdmin didn't give the agent its key."
 cat >/etc/systemd/system/gmadmin-agent.service <<'UNIT'
 [Unit]
-Description=gmAdmin agent (apps, NAS shares, playit.gg)
+Description=gmAdmin agent (apps, network folders, playit.gg)
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service
@@ -215,8 +215,8 @@ export const joinRouter = () => {
         const node = tx(() => {
             const res = run(`INSERT INTO nodes (uuid, name, fqdn, scheme, daemon_port, sftp_port, public_ip, token_id, token,
                 memory, disk, accepts_new, created_at, auto_ports, group_id, auto_size, config_remote)
-                VALUES (?, ?, ?, 'http', 8080, 2022, ?, ?, ?, 0, 0, 1, ?, 1, ?, 1, ?)`,
-            crypto.randomUUID(), name, ip, ip, randomToken(12).replace(/[^A-Za-z0-9]/g, '').slice(0, 16), randomToken(48),
+                VALUES (?, ?, ?, 'http', ?, 2022, ?, ?, ?, 0, 0, 1, ?, 1, ?, 1, ?)`,
+            crypto.randomUUID(), name, ip, DEFAULT_WINGS_PORT, ip, randomToken(12).replace(/[^A-Za-z0-9]/g, '').slice(0, 16), randomToken(48),
             Date.now(), j.group_id ?? defaultGroupId(), hostingConfig.publicUrl());
             const id = Number(res.lastInsertRowid);
             run('UPDATE node_joins SET node_id = ? WHERE code = ?', id, j.code);

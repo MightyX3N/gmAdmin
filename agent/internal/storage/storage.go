@@ -146,7 +146,7 @@ func (s *Storage) ShareByID(id int64) (*Share, error) {
 			return sh, nil
 		}
 	}
-	return nil, errors.New("NAS share not found")
+	return nil, errors.New("Network folder not found")
 }
 
 // IsMounted checks /proc/mounts.
@@ -291,12 +291,15 @@ func (s *Storage) mount(id int64, host, share, user, pass, mp string) error {
 		msg := strings.TrimSpace(string(out))
 		switch {
 		case strings.Contains(msg, "Permission denied") || strings.Contains(msg, "error(13)"):
-			return errors.New("The NAS refused the username or password.")
+			return errors.New("That computer refused the user name or password.")
 		case strings.Contains(msg, "No such file") || strings.Contains(msg, "error(2)"):
-			return errors.New("That share doesn't exist on the NAS.")
+			return errors.New("That computer doesn't share a folder with that name.")
 		case strings.Contains(msg, "Host is down") || strings.Contains(msg, "error(112)") || strings.Contains(msg, "timed out"):
-			return errors.New("The NAS isn't answering.")
+			return errors.New("That computer isn't answering.")
 		case strings.Contains(msg, "wrong fs type") || strings.Contains(msg, "unknown filesystem") || strings.Contains(msg, "error(19)"):
+			if _, err := exec.LookPath("mount.cifs"); err == nil {
+				return errors.New("This machine's system can't connect network folders: its kernel has no SMB (cifs) support.")
+			}
 			return errors.New("This computer is missing the SMB tools (cifs-utils). Run the gmAdmin installer again.")
 		}
 		if msg == "" {
@@ -314,7 +317,7 @@ func (s *Storage) AddShare(name, host, share, user, pass string) (*Share, error)
 		name = share
 	}
 	if host == "" || share == "" {
-		return nil, errors.New("Pick a NAS and a share.")
+		return nil, errors.New("Pick a computer and one of its folders.")
 	}
 	var n int
 	_ = s.c.DB.QueryRow(`SELECT COUNT(*) FROM nas_shares WHERE name=?`, name).Scan(&n)
@@ -341,7 +344,7 @@ func (s *Storage) AddShare(name, host, share, user, pass string) (*Share, error)
 	if err := os.WriteFile(probe, []byte("ok"), 0o644); err != nil {
 		_ = exec.Command("umount", "-l", mp).Run()
 		_, _ = s.c.DB.Exec(`DELETE FROM nas_shares WHERE id=?`, id)
-		return nil, errors.New("Connected, but this account can't write to the share. Give it write access on the NAS.")
+		return nil, errors.New("Connected, but this account can't write to the share. Give it write access on that computer.")
 	}
 	_ = os.Remove(probe)
 	s.probe(mp)
@@ -368,7 +371,7 @@ func (s *Storage) RemoveShare(id int64) error {
 func (s *Storage) Reconnect(id int64) error {
 	var name, host, share, user, enc string
 	if err := s.c.DB.QueryRow(`SELECT name,host,share,username,password_enc FROM nas_shares WHERE id=?`, id).Scan(&name, &host, &share, &user, &enc); err != nil {
-		return errors.New("NAS share not found")
+		return errors.New("Network folder not found")
 	}
 	pass, _ := s.c.Decrypt(enc)
 	mp := s.mountPoint(name)
@@ -388,7 +391,7 @@ func (s *Storage) Reconnect(id int64) error {
 	s.hmu.Unlock()
 	s.probe(mp)
 	if err == nil && !s.Healthy(mp) {
-		err = errors.New("The NAS isn't answering.")
+		err = errors.New("That computer isn't answering.")
 		s.mu.Lock()
 		s.lastErr[id] = err.Error()
 		s.mu.Unlock()
@@ -451,6 +454,55 @@ type FoundNAS struct {
 	// NAS is true when it also has a management page, like a NAS does.
 	// An ordinary PC that shares folders has none.
 	NAS bool `json:"nas"`
+	// OS is "Windows" when the computer answers like Windows does (its RPC port), else empty
+	OS string `json:"os,omitempty"`
+}
+
+// netbiosName asks a computer its own name (NetBIOS node status, UDP 137): Windows, Samba and most NAS
+// systems answer it, also where the router's DNS doesn't know the name.
+func netbiosName(ctx context.Context, host string) string {
+	conn, err := (&net.Dialer{Timeout: 500 * time.Millisecond}).DialContext(ctx, "udp", net.JoinHostPort(host, "137"))
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	// header: id, flags 0, 1 question; the name "*" encoded; type NBSTAT (0x21), class IN
+	q := []byte{0x13, 0x37, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0x20}
+	name := append([]byte("CK"), []byte(strings.Repeat("AA", 15))...)
+	q = append(q, name...)
+	q = append(q, 0, 0, 0x21, 0, 1)
+	_ = conn.SetDeadline(time.Now().Add(700 * time.Millisecond))
+	if _, err := conn.Write(q); err != nil {
+		return ""
+	}
+	buf := make([]byte, 1024)
+	n, err := conn.Read(buf)
+	if err != nil || n < 57 {
+		return ""
+	}
+	// answer: header (12), the name (34), type, class, ttl, length (10), then the count of names
+	off := 12 + 34 + 10
+	count := int(buf[off])
+	off++
+	for i := 0; i < count && off+18 <= n; i++ {
+		raw := strings.TrimRight(string(buf[off:off+15]), " \x00")
+		suffix := buf[off+15]
+		group := buf[off+16]&0x80 != 0
+		off += 18
+		if suffix == 0x00 && !group && raw != "" {
+			return raw
+		}
+	}
+	return ""
+}
+
+func portOpen(ctx context.Context, host, port string) bool {
+	conn, err := (&net.Dialer{Timeout: 500 * time.Millisecond}).DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
 
 // nasPorts are where NAS systems serve their management page (Synology 5000/5001,
@@ -527,13 +579,22 @@ func Discover(ctx context.Context) []FoundNAS {
 				return
 			}
 			conn.Close()
-			name := ip.String()
-			if names, err := net.DefaultResolver.LookupAddr(ctx, ip.String()); err == nil && len(names) > 0 {
-				name = strings.TrimSuffix(strings.Split(names[0], ".")[0], ".")
+			name := netbiosName(ctx, ip.String())
+			if name == "" {
+				if names, err := net.DefaultResolver.LookupAddr(ctx, ip.String()); err == nil && len(names) > 0 {
+					name = strings.TrimSuffix(strings.Split(names[0], ".")[0], ".")
+				}
+			}
+			if name == "" {
+				name = ip.String()
 			}
 			nas := looksLikeNAS(ctx, ip.String())
+			osName := ""
+			if !nas && portOpen(ctx, ip.String(), "135") {
+				osName = "Windows"
+			}
 			mu.Lock()
-			found = append(found, FoundNAS{Host: ip.String(), Name: name, NAS: nas})
+			found = append(found, FoundNAS{Host: ip.String(), Name: name, NAS: nas, OS: osName})
 			mu.Unlock()
 		}(ip)
 	}
@@ -551,7 +612,7 @@ func Discover(ctx context.Context) []FoundNAS {
 func ListShares(host, user, pass string) ([]string, error) {
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, "445"), 5*time.Second)
 	if err != nil {
-		return nil, errors.New("The NAS isn't answering on the network.")
+		return nil, errors.New("That computer isn't answering on the network.")
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
@@ -562,9 +623,9 @@ func ListShares(host, user, pass string) ([]string, error) {
 	sess, err := d.Dial(conn)
 	if err != nil {
 		if e := strings.ToLower(err.Error()); strings.Contains(e, "logon") || strings.Contains(e, "access_denied") || strings.Contains(e, "access denied") || strings.Contains(e, "password") {
-			return nil, errors.New("The NAS refused the username or password.")
+			return nil, errors.New("That computer refused the user name or password.")
 		}
-		return nil, errors.New("Couldn't sign in to the NAS: " + err.Error())
+		return nil, errors.New("Couldn't sign in to that computer: " + err.Error())
 	}
 	defer sess.Logoff()
 	names, err := sess.ListSharenames()
@@ -596,7 +657,7 @@ func (s *Storage) Roots() []Root {
 	roots := []Root{{ID: "local", Label: "This machine", Path: s.c.Cfg.MediaDir(), Connected: true}}
 	shares, _ := s.Shares()
 	for _, sh := range shares {
-		roots = append(roots, Root{ID: fmt.Sprintf("nas:%d", sh.ID), Label: sh.Name + " (NAS)", Path: sh.MountPoint, Connected: sh.Connected})
+		roots = append(roots, Root{ID: fmt.Sprintf("nas:%d", sh.ID), Label: sh.Name + " (network folder)", Path: sh.MountPoint, Connected: sh.Connected})
 	}
 	return roots
 }
@@ -634,7 +695,7 @@ func (s *Storage) Browse(rootID, rel string) ([]Folder, error) {
 		return nil, err
 	}
 	if !s.RootConnected(rootID) {
-		return nil, errors.New("This NAS share isn't connected right now.")
+		return nil, errors.New("This network folder isn't connected right now.")
 	}
 	entries, err := os.ReadDir(p)
 	if err != nil {

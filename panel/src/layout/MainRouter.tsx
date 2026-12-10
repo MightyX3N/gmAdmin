@@ -47,8 +47,7 @@ import DiscordCallback from "@/pages/auth/DiscordCallback";
 import HostExtensionsPage from "@/pages/host/HostExtensionsPage";
 import HostPageEditPage from "@/pages/host/HostPageEditPage";
 import HostGamePage from "@/pages/host/HostGamePage";
-import ServerAdminsPage from "@/pages/server/ServerAdminsPage";
-import { AllowlistRoute, BansRoute, PlayersRoute } from "@/pages/server/ListRoutes";
+import { AdminsRoute, AllowlistRoute, BansRoute, PlayersRoute } from "@/pages/server/ListRoutes";
 import { SourcePickPage } from "@/pages/server/SourcePages";
 import HostAccountsPage from "@/pages/host/HostAccountsPage";
 import HostSettingsPage from "@/pages/host/HostSettingsPage";
@@ -65,6 +64,8 @@ import AppAddressPage from "@/pages/apps/AppAddressPage";
 import AppBackupsPage from "@/pages/apps/AppBackupsPage";
 import AppAdminsPage from "@/pages/apps/AppAdminsPage";
 import AppSettingsPage from "@/pages/apps/AppSettingsPage";
+import ServerAddressPage from '@/pages/server/ServerAddressPage';
+import OwnAppSetupPage from '@/pages/apps/OwnAppSetupPage';
 import NewAppSetupPage from "@/pages/apps/NewAppSetupPage";
 import HostAppsPage from "@/pages/apps/HostAppsPage";
 import HostStoragePage from "@/pages/apps/HostStoragePage";
@@ -106,6 +107,11 @@ const allRoutes: RouteType[] = [
         Page: <NewServerPage />
     },
     {
+        path: '/servers/new/own/:id',
+        title: 'Set up an app',
+        Page: <OwnAppSetupPage />
+    },
+    {
         path: '/servers/new/app/:sid',
         title: 'Set up an app',
         Page: <NewAppSetupPage />
@@ -120,7 +126,7 @@ const allRoutes: RouteType[] = [
     { path: '/app/:id/settings', title: 'Settings', Page: <AppSettingsPage /> },
     { path: '/host/apps', title: 'App library', permission: 'all_permissions', Page: <HostAppsPage /> },
     { path: '/host/import', title: 'Import from ZeroOS', permission: 'all_permissions', Page: <HostImportPage /> },
-    { path: '/host/storage', title: 'NAS & storage', permission: 'all_permissions', Page: <HostStoragePage /> },
+    { path: '/host/storage', title: 'Network folders & storage', permission: 'all_permissions', Page: <HostStoragePage /> },
     { path: '/host/sharing', title: 'Sharing online', permission: 'all_permissions', Page: <HostSharePage /> },
     { path: '/host/assistant', title: 'Assistant', permission: 'all_permissions', Page: <HostAssistantPage /> },
     {
@@ -200,9 +206,14 @@ const allRoutes: RouteType[] = [
         Page: <AllowlistRoute />
     },
     {
+        path: '/server/address',
+        title: 'Address',
+        Page: <ServerAddressPage />
+    },
+    {
         path: '/server/admins',
         title: 'Admins',
-        Page: <ServerAdminsPage />
+        Page: <AdminsRoute />
     },
     {
         path: '/server/settings',

@@ -1,6 +1,5 @@
 import { txDevEnv } from '@core/globalData';
 import Router from '@koa/router';
-import KoaRateLimit from 'koa-ratelimit';
 
 import * as routes from '@routes/index';
 import { apiAuthMw, hostAuthMw, intercomAuthMw, webAuthMw } from './middlewares/authMws';
@@ -11,20 +10,33 @@ import { apiAuthMw, hostAuthMw, intercomAuthMw, webAuthMw } from './middlewares/
  */
 export default () => {
     const router = new Router();
-    const authLimiter = KoaRateLimit({
-        driver: 'memory',
-        db: new Map(),
-        duration: txConfig.webServer.limiterMinutes * 60 * 1000, // 15 minutes
-        errorMessage: JSON.stringify({
-            //Duplicated to maintain compatibility with all auth api routes
-            error: `Too many attempts. Blocked for ${txConfig.webServer.limiterMinutes} minutes.`,
-            errorTitle: 'Too many attempts.',
-            errorMessage: `Blocked for ${txConfig.webServer.limiterMinutes} minutes.`,
-        }),
-        max: txConfig.webServer.limiterAttempts,
-        disableHeader: true,
-        id: (ctx: any) => ctx.txVars.realIP,
-    });
+    /**
+     * Logins, sign-ups and the first setup: an address that fails too often waits a while. Only failed tries count
+     * (a wrong password, a refused Steam account, a taken name), so using it normally never locks anyone out.
+     */
+    const fails = new Map<string, { n: number, first: number, until: number }>();
+    const authLimiter = async (ctx: any, next: Function) => {
+        const ip = ctx.txVars.realIP;
+        const now = Date.now();
+        const windowMs = txConfig.webServer.limiterMinutes * 60_000;
+        const f = fails.get(ip);
+        if (f && f.until > now) {
+            const at = new Date(f.until).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+            const msg = `Too many failed tries from your address. Try again after ${at}.`;
+            ctx.status = 429;
+            ctx.body = { error: msg, errorTitle: 'Too many failed tries.', errorMessage: msg };
+            return;
+        }
+        await next();
+        const b = ctx.body as any;
+        const failed = ctx.status >= 400 || (b && typeof b === 'object' && (b.error || b.errorCode || b.errorTitle));
+        if (!failed) return;
+        const cur = f && now - f.first < windowMs ? f : { n: 0, first: now, until: 0 };
+        cur.n++;
+        if (cur.n >= txConfig.webServer.limiterAttempts) cur.until = now + windowMs;
+        fails.set(ip, cur);
+        if (fails.size > 5000) for (const [k, v] of fails) if (v.until < now && now - v.first > windowMs) fails.delete(k);
+    };
 
     //Rendered Pages
     router.get('/legacy/adminManager', webAuthMw, routes.adminManager_page);
@@ -41,12 +53,12 @@ export default () => {
     router.get('/auth/signup', routes.auth_signupInfo);
     router.get('/auth/email-check', authLimiter, routes.auth_emailCheckLink);
     router.post('/auth/signup', authLimiter, routes.auth_signupSave);
-    router.post('/auth/logout', authLimiter, routes.auth_logout);
+    router.post('/auth/logout', routes.auth_logout);
     router.get('/auth/setup', routes.auth_setupInfo);
     router.post('/auth/setup', authLimiter, routes.auth_setupSave);
-    router.get('/auth/cfxre/redirect', authLimiter, routes.auth_providerRedirect);
+    router.get('/auth/cfxre/redirect', routes.auth_providerRedirect);
     router.post('/auth/cfxre/callback', authLimiter, routes.auth_providerCallback);
-    router.get('/auth/discord/redirect', authLimiter, routes.auth_discordRedirect);
+    router.get('/auth/discord/redirect', routes.auth_discordRedirect);
     router.post('/auth/discord/callback', authLimiter, routes.auth_discordCallback);
     router.post('/auth/changePassword', apiAuthMw, routes.auth_changePassword);
     router.get('/auth/getIdentifiers', apiAuthMw, routes.auth_getIdentifiers);
@@ -158,6 +170,7 @@ export default () => {
     router.get('/gmadmin/assistant/jobs/:id', apiAuthMw, routes.gmadmin_assistantJob);
     router.post('/gmadmin/assistant/run', apiAuthMw, routes.gmadmin_assistantRun);
     router.post('/gmadmin/assistant/no', apiAuthMw, routes.gmadmin_assistantNo);
+    router.post('/gmadmin/assistant/stop', apiAuthMw, routes.gmadmin_assistantStop);
     router.get('/gmadmin/assistant/settings', apiAuthMw, routes.gmadmin_assistantSettingsGet);
     router.put('/gmadmin/assistant/settings', apiAuthMw, routes.gmadmin_assistantSettingsSave);
     router.post('/gmadmin/assistant/models', apiAuthMw, routes.gmadmin_assistantModels);
@@ -172,6 +185,10 @@ export default () => {
     router.post('/gmadmin/store/:sid/accounts', apiAuthMw, routes.gmadmin_storeForAccounts);
     router.get('/gmadmin/store/:sid/icon', webAuthMw, routes.gmadmin_storeIcon);
     router.post('/gmadmin/apps', apiAuthMw, routes.gmadmin_appInstall);
+    router.get('/gmadmin/ready-apps', apiAuthMw, routes.gmadmin_readyApps);
+    router.get('/gmadmin/own-apps/:id', apiAuthMw, routes.gmadmin_ownAppGet);
+    router.put('/gmadmin/own-apps/:id', apiAuthMw, routes.gmadmin_ownAppSet);
+    router.delete('/gmadmin/own-apps/:id', apiAuthMw, routes.gmadmin_ownAppSet);
     router.get('/gmadmin/apps/:id', apiAuthMw, routes.gmadmin_appGet);
     router.delete('/gmadmin/apps/:id', apiAuthMw, routes.gmadmin_appRemove);
     router.get('/gmadmin/apps/:id/stats', apiAuthMw, routes.gmadmin_appStats);
@@ -181,6 +198,7 @@ export default () => {
     router.get('/gmadmin/apps/:id/logs', apiAuthMw, routes.gmadmin_appLogs);
     router.get('/gmadmin/apps/:id/open', apiAuthMw, routes.gmadmin_appOpen);
     router.put('/gmadmin/apps/:id/net', apiAuthMw, routes.gmadmin_appNet);
+    router.put('/gmadmin/apps/:id/ports', apiAuthMw, routes.gmadmin_appPorts);
     router.put('/gmadmin/apps/:id/lan', apiAuthMw, routes.gmadmin_appLan);
     router.put('/gmadmin/apps/:id/gpu', apiAuthMw, routes.gmadmin_appGpu);
     router.put('/gmadmin/apps/:id/folders', apiAuthMw, routes.gmadmin_appFolders);
@@ -249,6 +267,10 @@ export default () => {
     router.get('/gmadmin/workshop', apiAuthMw, routes.gmadmin_workshopGet);
     router.get('/gmadmin/workshop/collection', apiAuthMw, routes.gmadmin_workshopCollectionGet);
     router.get('/gmadmin/workshop/browse', apiAuthMw, routes.gmadmin_workshopBrowse);
+    router.get('/gmadmin/workshop/item', apiAuthMw, routes.gmadmin_workshopItemInfo);
+    router.get('/gmadmin/server-address', apiAuthMw, routes.gmadmin_serverAddressGet);
+    router.put('/gmadmin/server-address', apiAuthMw, routes.gmadmin_serverAddressSave);
+    router.get('/gmadmin/ports/check', apiAuthMw, routes.gmadmin_portCheck);
     router.post('/gmadmin/workshop/:action', apiAuthMw, routes.gmadmin_workshopAction);
     router.get('/gmadmin/plugins', apiAuthMw, routes.gmadmin_pluginsGet);
     router.post('/gmadmin/plugins/upload', apiAuthMw, routes.gmadmin_pluginsUpload);

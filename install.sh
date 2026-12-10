@@ -6,7 +6,7 @@
 # What it does (the README lists the same steps to do by hand):
 #   1. checks the machine (Debian or Ubuntu, 64-bit, run as root),
 #   2. installs Docker with Docker's own script (get.docker.com) if it isn't there,
-#   3. installs gmAdmin's agent (apps, NAS shares, playit.gg) as a system service, from gmAdmin's image,
+#   3. installs gmAdmin's agent (apps, network folders, playit.gg) as a system service, from gmAdmin's image,
 #   4. puts gmAdmin's docker-compose.yml in /opt/gmadmin and starts it (Wings is built in: this machine is the first node),
 #   5. adds the `gmadmin` command (status, doctor, update, revert...) and prints the address to open.
 # Running it again updates gmAdmin and keeps its data (/opt/gmadmin/data).
@@ -34,7 +34,7 @@ esac
 ARCH="$(uname -m)"
 case "$ARCH" in x86_64|amd64|aarch64|arm64) ;; *) die "This is a $ARCH machine. gmAdmin needs 64-bit (x86_64 or arm64)." ;; esac
 ok "${PRETTY_NAME:-Linux}, $ARCH"
-# curl; cifs-utils: NAS shares (SMB); avahi-daemon: finding the NAS by its name; python3: the gmadmin command
+# curl; cifs-utils: network folders (SMB); avahi-daemon: finding computers by their name; python3: the gmadmin command
 NEED=""
 for p in curl ca-certificates cifs-utils avahi-daemon python3; do dpkg -s "$p" >/dev/null 2>&1 || NEED="$NEED $p"; done
 if [ -n "$NEED" ]; then
@@ -79,11 +79,11 @@ docker cp "$C:/usr/local/bin/gmadmin-agent" /usr/local/bin/gmadmin-agent.new >/d
     && mv /usr/local/bin/gmadmin-agent.new /usr/local/bin/gmadmin-agent || { docker rm "$C" >/dev/null; die "The image has no agent."; }
 docker cp "$C:/opt/gmadmin/scripts/gmadmin" /usr/local/bin/gmadmin.new >/dev/null && chmod 755 /usr/local/bin/gmadmin.new && mv /usr/local/bin/gmadmin.new /usr/local/bin/gmadmin
 docker rm "$C" >/dev/null
-# It runs on the machine itself, next to Docker: it mounts NAS shares (before Docker starts apps at boot, with
+# It runs on the machine itself, next to Docker: it mounts network folders (before Docker starts apps at boot, with
 # gmadmin-nas.service, which it writes) and gives apps their own address on the home network.
 cat >/etc/systemd/system/gmadmin-agent.service <<'UNIT'
 [Unit]
-Description=gmAdmin agent (apps, NAS shares, playit.gg)
+Description=gmAdmin agent (apps, network folders, playit.gg)
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service

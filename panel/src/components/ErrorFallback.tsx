@@ -1,3 +1,4 @@
+import { supportInfo, supportLink } from '@/lib/support';
 import {
     Card,
     CardContent,
@@ -106,14 +107,15 @@ export function GenericErrorBoundaryCard(props: GenericErrorBoundaryCardProps) {
             </CardContent>
             <CardFooter className="flex flex-row justify-between">
                 {props.resetButton}
-                <Button
+                {/* the host reports gmAdmin's own crashes on GitHub; accounts go to the host */}
+                {supportLink() && <Button
                     asChild
                     variant="outline"
                 >
-                    <a href="https://github.com/MightyX3N/gmAdmin/issues" target="_blank" rel="noopener noreferrer">
-                        Report the problem
+                    <a href={supportLink()!} target="_blank" rel="noopener noreferrer">
+                        {supportInfo().isHost ? 'Report the problem' : 'Contact the host'}
                     </a>
-                </Button>
+                </Button>}
             </CardFooter>
         </Card>
     );

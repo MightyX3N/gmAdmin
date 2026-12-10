@@ -115,7 +115,7 @@ func (s *Server) zeroosBackups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.Store.RootConnected(q.Get("root")) {
-		fail(w, 400, "That NAS share isn't connected right now.")
+		fail(w, 400, "That network folder isn't connected right now.")
 		return
 	}
 	ok(w, map[string]any{"apps": apps.BackupsIn(dir)})

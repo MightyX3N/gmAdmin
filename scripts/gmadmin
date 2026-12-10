@@ -45,14 +45,14 @@ status() {
     ag="$("$AGENT" status --json 2>/dev/null || true)"
     if [ -z "$ag" ]; then
         echo "Servers: ${servers:-?}"
-        bad "The agent (apps, NAS, playit) isn't running: sudo systemctl restart gmadmin-agent"
+        bad "The agent (apps, network folders, playit) isn't running: sudo systemctl restart gmadmin-agent"
         return
     fi
     apps="$(echo "$ag" | python3 -c 'import json,sys;a=json.load(sys.stdin).get("apps") or [];r=sum(1 for x in a if x["State"] in ("running","starting"));print("%d running" % r + (", %d not running" % (len(a)-r) if len(a)-r else ""))')"
     nas="$(echo "$ag" | python3 -c 'import json,sys;s=json.load(sys.stdin).get("shares") or [];print(", ".join(x["name"]+(" online" if x["connected"] else " NOT connected") for x in s) or "none")')"
     playit="$(echo "$ag" | python3 -c 'import json,sys;j=json.load(sys.stdin);p=j.get("playit") or {};print((("connected" if p.get("agentRunning") else "linked, agent not running") + " (%d tunnels)" % j.get("tunnels", 0)) if p.get("linked") else "not connected")')"
     echo "Apps: ${apps} · Servers: ${servers:-?}"
-    echo "NAS: ${nas} · playit: ${playit}"
+    echo "Network folders: ${nas} · playit: ${playit}"
 }
 
 doctor() {

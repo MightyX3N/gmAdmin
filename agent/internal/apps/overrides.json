@@ -4,7 +4,7 @@
     "folders": {
       "${ROOT_FOLDER_HOST}/media/data": {
         "label": "Where are your films and series?",
-        "hint": "Pick the folder on your NAS. Jellyfin sees it as its library."
+        "hint": "Pick the network folder (or a folder on this machine) that holds them. Jellyfin sees it as its library."
       }
     }
   }

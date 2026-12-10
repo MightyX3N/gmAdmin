@@ -250,6 +250,10 @@ export const converse = async (opts: {
     onTool: (call: ToolCall) => Promise<string> | string,
     override?: Partial<AssistantSettings> & { key?: string },
     maxTokens?: number,
+    /** the answer so far, while it's being written */
+    onText?: (textSoFar: string) => void,
+    /** stops writing; what was written so far is the answer */
+    signal?: AbortSignal,
 }) => {
     const s = { ...assistantSettings(), ...opts.override };
     const key = opts.override?.key ?? keyOf();
@@ -258,6 +262,8 @@ export const converse = async (opts: {
     let tokensOut = 0;
     let reported: number | null = null;
     let text = '';
+    //time the model spent writing (Ollama says): for its speed
+    let evalSeconds = 0;
     if (s.provider === 'anthropic') {
         const client = anthropicClient(s, key);
         //the documentation is the same every time: cached by Anthropic, so it costs less after the first question
@@ -265,7 +271,17 @@ export const converse = async (opts: {
         const messages: Anthropic.MessageParam[] = opts.messages.map((m) => ({ role: m.role, content: m.text }));
         const tools = opts.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.input as Anthropic.Tool.InputSchema }));
         for (let round = 0; round < 4; round++) {
-            const resp = await client.messages.create({ model: s.model, max_tokens: opts.maxTokens ?? 1500, system, messages, ...(tools.length ? { tools } : {}) });
+            if (opts.signal?.aborted) break;
+            const start = text;
+            const stream = client.messages.stream({ model: s.model, max_tokens: opts.maxTokens ?? 1500, system, messages, ...(tools.length ? { tools } : {}) }, { signal: opts.signal });
+            stream.on('text', () => opts.onText?.(start + (stream.currentMessage?.content ?? []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n')));
+            let resp: Anthropic.Message;
+            try {
+                resp = await stream.finalMessage();
+            } catch (error) {
+                if (opts.signal?.aborted) { text = start + (stream.currentMessage?.content ?? []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n'); break; }
+                throw error;
+            }
             tokensIn += (resp.usage.input_tokens ?? 0) + (resp.usage.cache_creation_input_tokens ?? 0) + (resp.usage.cache_read_input_tokens ?? 0);
             tokensOut += resp.usage.output_tokens ?? 0;
             text += resp.content.filter((c): c is Anthropic.TextBlock => c.type === 'text').map((c) => c.text).join('\n');
@@ -303,17 +319,55 @@ export const converse = async (opts: {
         const numCtx = maxCtx ? Math.min(want, maxCtx) : want;
         const tools = opts.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input } }));
         for (let round = 0; round < 4; round++) {
-            const resp = await post('/api/chat', {
-                model: s.model, messages, stream: false, ...(tools.length ? { tools } : {}),
-                options: { num_ctx: numCtx, num_predict: opts.maxTokens ?? 1500 },
-            });
-            tokensIn += resp.prompt_eval_count ?? 0;
-            tokensOut += resp.eval_count ?? 0;
-            const msg = resp.message ?? {};
-            if (msg.content) text += (text ? '\n\n' : '') + msg.content;
-            const calls = msg.tool_calls ?? [];
+            if (opts.signal?.aborted) break;
+            //streamed: the answer shows word by word; the model stays loaded between questions
+            const resp = await fetch(`${base}/api/chat`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: opts.signal ?? AbortSignal.timeout(600_000),
+                body: JSON.stringify({
+                    model: s.model, messages, stream: true, keep_alive: '30m', ...(tools.length ? { tools } : {}),
+                    options: { num_ctx: numCtx, num_predict: opts.maxTokens ?? 1500 },
+                }),
+            }).catch((error) => { if (opts.signal?.aborted) return null; throw error; });
+            if (!resp) break;
+            if (!resp.ok || !resp.body) {
+                const data = await resp.json().catch(() => ({})) as any;
+                throw new Error(data.error ?? `Ollama answered ${resp.status}`);
+            }
+            const msg: any = { role: 'assistant', content: '', tool_calls: [] };
+            const start = text ? `${text}\n\n` : '';
+            let last: any = {};
+            const decoder = new TextDecoder();
+            let buf = '';
+            try {
+                for await (const chunk of resp.body as any as AsyncIterable<Uint8Array>) {
+                    buf += decoder.decode(chunk, { stream: true });
+                    let nl: number;
+                    while ((nl = buf.indexOf('\n')) >= 0) {
+                        const line = buf.slice(0, nl).trim();
+                        buf = buf.slice(nl + 1);
+                        if (!line) continue;
+                        const part = JSON.parse(line);
+                        if (part.error) throw new Error(part.error);
+                        if (part.message?.content) {
+                            msg.content += part.message.content;
+                            opts.onText?.(start + msg.content);
+                        }
+                        if (part.message?.tool_calls?.length) msg.tool_calls.push(...part.message.tool_calls);
+                        if (part.done) last = part;
+                    }
+                }
+            } catch (error) {
+                if (!opts.signal?.aborted) throw error;
+            }
+            tokensIn += last.prompt_eval_count ?? 0;
+            tokensOut += last.eval_count ?? 0;
+            if (last.eval_duration) evalSeconds += last.eval_duration / 1e9;
+            if (msg.content) text = start + msg.content;
+            if (opts.signal?.aborted) break;
+            const resp2 = { message: msg.tool_calls.length ? msg : { ...msg, tool_calls: undefined } };
+            const calls = resp2.message.tool_calls ?? [];
             if (!calls.length) break;
-            messages.push(msg);
+            messages.push(resp2.message);
             for (const c of calls) {
                 let out: string;
                 try {
@@ -333,25 +387,51 @@ export const converse = async (opts: {
         ];
         const tools: OpenAI.ChatCompletionTool[] = opts.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input } }));
         for (let round = 0; round < 4; round++) {
-            const resp = await client.chat.completions.create({
-                model: s.model, messages, max_tokens: opts.maxTokens ?? 1500, ...(tools.length ? { tools } : {}),
+            if (opts.signal?.aborted) break;
+            const start = text ? `${text}\n\n` : '';
+            const stream = await client.chat.completions.create({
+                model: s.model, messages, max_tokens: opts.maxTokens ?? 1500, ...(tools.length ? { tools } : {}), stream: true,
+                stream_options: { include_usage: true },
                 //OpenRouter says what it cost
                 ...(s.provider === 'openrouter' ? { usage: { include: true } } as any : {}),
-            });
-            tokensIn += resp.usage?.prompt_tokens ?? 0;
-            tokensOut += resp.usage?.completion_tokens ?? 0;
-            const cost = (resp.usage as any)?.cost;
-            if (typeof cost === 'number') reported = (reported ?? 0) + cost;
-            const msg = resp.choices[0]?.message;
-            if (!msg) break;
-            if (msg.content) text += (text ? '\n\n' : '') + msg.content;
-            const calls = (msg.tool_calls ?? []).filter((c) => c.type === 'function');
-            if (!calls.length) break;
+            } as OpenAI.ChatCompletionCreateParamsStreaming, { signal: opts.signal });
+            let content = '';
+            const calls: { id: string, name: string, args: string }[] = [];
+            try {
+                for await (const part of stream) {
+                    if (part.usage) {
+                        tokensIn += part.usage.prompt_tokens ?? 0;
+                        tokensOut += part.usage.completion_tokens ?? 0;
+                        const cost = (part.usage as any)?.cost;
+                        if (typeof cost === 'number') reported = (reported ?? 0) + cost;
+                    }
+                    const delta = part.choices?.[0]?.delta;
+                    if (!delta) continue;
+                    if (delta.content) {
+                        content += delta.content;
+                        opts.onText?.(start + content);
+                    }
+                    for (const tc of delta.tool_calls ?? []) {
+                        const c = calls[tc.index] ??= { id: '', name: '', args: '' };
+                        if (tc.id) c.id = tc.id;
+                        if (tc.function?.name) c.name += tc.function.name;
+                        if (tc.function?.arguments) c.args += tc.function.arguments;
+                    }
+                }
+            } catch (error) {
+                if (!opts.signal?.aborted) throw error;
+            }
+            if (content) text = start + content;
+            if (opts.signal?.aborted || !calls.length) break;
+            const msg: OpenAI.ChatCompletionAssistantMessageParam = {
+                role: 'assistant', content: content || null,
+                tool_calls: calls.map((c) => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.args || '{}' } })),
+            };
             messages.push(msg);
             for (const c of calls) {
                 let out: string;
                 try {
-                    out = await opts.onTool({ name: (c as any).function.name, input: JSON.parse((c as any).function.arguments || '{}') });
+                    out = await opts.onTool({ name: c.name, input: JSON.parse(c.args || '{}') });
                 } catch (error) {
                     out = `Not possible: ${(error as Error).message}`;
                 }
@@ -360,7 +440,7 @@ export const converse = async (opts: {
         }
     }
     const usd = await priceOf(s.provider, s.model, tokensIn, tokensOut, reported);
-    return { text: text.trim(), tokensIn, tokensOut, usd };
+    return { text: text.trim(), tokensIn, tokensOut, usd, evalSeconds };
 };
 
 /** The host's "Test it": a tiny question, timed */
@@ -379,16 +459,43 @@ export const testAssistant = async (override: Partial<AssistantSettings> & { key
     }
     if (s.provider === 'custom' && !s.url) throw new UserError('Give the address of the API.');
     if (!s.model) throw new UserError('Pick a model.');
+    //for Ollama it writes a little more, so its speed can be measured
     const out = await converse({
-        system: ['Answer with the single word: Works'],
+        system: [s.provider === 'ollama' ? 'Answer with the numbers from one to twenty in words, separated by spaces, and nothing else.' : 'Answer with the single word: Works'],
         messages: [{ role: 'user', text: 'Are you there?' }],
         tools: [],
         onTool: () => '',
         override: { ...s, key: override.key || undefined },
-        maxTokens: 20,
+        maxTokens: s.provider === 'ollama' ? 80 : 20,
     });
-    return { ok: true, seconds: Math.round((Date.now() - started) / 100) / 10, answer: out.text.slice(0, 200) };
+    const result: { ok: true, seconds: number, answer: string, wordsPerSecond?: number, runsOn?: 'gpu' | 'cpu', gpuName?: string | null } = {
+        ok: true, seconds: Math.round((Date.now() - started) / 100) / 10, answer: out.text.slice(0, 200),
+    };
+    if (s.provider === 'ollama') {
+        //about 3 words for every 4 word pieces
+        if (out.evalSeconds > 0 && out.tokensOut > 1) result.wordsPerSecond = Math.round((out.tokensOut / out.evalSeconds) * 0.75);
+        const where = await ollamaRunsOn((s.url || PROVIDERS.ollama.url).replace(/\/+$/, '').replace(/\/v1$/, ''), s.model);
+        if (where) Object.assign(result, where);
+    }
+    return result;
 };
+
+/**
+ * Whether Ollama runs the model on a graphics chip (part of it in the chip's memory) or the processor, and the chip's
+ * name as Ollama wrote it in its log when it started (gmAdmin's Ollama app only)
+ */
+export const ollamaRunsOn = async (base: string, model: string) => {
+    //Ollama's own list says what it found when it started (its log): a graphics chip, or only the processor.
+    //(Its /api/ps counts memory on the processor as "vram" too, so that can't tell.)
+    const info = await ollamaComputeHook().catch(() => null);
+    if (!info) return null;
+    return { runsOn: info.gpu ? 'gpu' as const : 'cpu' as const, gpuName: info.gpu ? info.name : null };
+};
+type Compute = { gpu: boolean, name: string | null };
+let computeHook: (() => Promise<Compute | null>) | null = null;
+/** Set by ollamaSetup (it knows gmAdmin's Ollama app and can read its log) */
+export const setOllamaComputeHook = (fn: () => Promise<Compute | null>) => { computeHook = fn; };
+const ollamaComputeHook = async () => computeHook ? computeHook() : null;
 
 /** For the host's page: each plan and what it gives */
 export const plansForHost = () => all<PlanRow & { assistant: string | null }>('SELECT * FROM plans ORDER BY sort, id')

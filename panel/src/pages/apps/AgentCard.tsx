@@ -10,7 +10,7 @@ type AgentInfo = {
 export const useAgentInfo = (poll = false) => useApi<AgentInfo>('/gmadmin/agent', { refreshInterval: poll ? 1500 : 0 });
 
 //how far the install is, by its step (the helper reports these)
-const STEP_PCT: Record<string, number> = { 'Starting': 10, 'Copying the agent': 30, 'Installing what NAS shares need': 60, 'Starting the agent': 85 };
+const STEP_PCT: Record<string, number> = { 'Starting': 10, 'Copying the agent': 30, 'Installing what network folders need': 60, 'Starting the agent': 85 };
 
 /**
  * gmAdmin's agent isn't on this machine (gmAdmin was installed with docker-compose.yml, not install.sh):
@@ -32,7 +32,7 @@ export function AgentCard({ onInstalled, compact }: { onInstalled?: () => void, 
     const pct = busy ? (STEP_PCT[d.install?.step ?? ''] ?? 50) : 0;
     const body = (
         <>
-            {!compact && <p className="m-0 text-sm text-zinc-300">The agent runs on this machine next to Docker. It runs apps, connects your NAS before apps start, makes backups, and shares things online with playit.gg.</p>}
+            {!compact && <p className="m-0 text-sm text-zinc-300">The agent runs on this machine next to Docker. It runs apps, connects network folders before apps start, makes backups, and shares things online with playit.gg.</p>}
             {busy ? (
                 <div className="flex flex-col gap-2">
                     <div className="h-1.5 rounded-full bg-zinc-700 overflow-hidden"><div className="h-full bg-blue-600 transition-[width] duration-700" style={{ width: `${pct}%` }} /></div>

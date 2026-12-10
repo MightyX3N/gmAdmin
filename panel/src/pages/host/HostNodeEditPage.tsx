@@ -9,6 +9,7 @@ import { PageHeading, Section } from '@/components/gm/bits';
 import { useOpenConfirmDialog } from '@/hooks/dialogs';
 import { act, useApi } from '@/pages/hosting/api';
 import { fmtCpu, fmtMb, type HostNode, type NodeGroup } from './HostNodesPage';
+import type { Ways } from '@/pages/address/bits';
 
 function Check({ id, checked, onChange, children, hint }: { id: string, checked: boolean, onChange: (v: boolean) => void, children: React.ReactNode, hint?: string }) {
     return (
@@ -35,6 +36,7 @@ export default function HostNodeEditPage({ id }: { id: number }) {
     const [wholeAllowed, setWholeAllowed] = useState(false);
     const [saving, setSaving] = useState(false);
     const [diskGb, setDiskGb] = useState('');
+    const [ways, setWays] = useState<Ways | null>(null);
     useEffect(() => {
         if (!swr.data) return;
         setGroupId(swr.data.groupId ?? '');
@@ -42,6 +44,7 @@ export default function HostNodeEditPage({ id }: { id: number }) {
         setHeadroomOff(swr.data.headroomOff);
         setWholeAllowed(swr.data.wholeAllowed);
         setDiskGb(swr.data.disk ? String(Math.round(swr.data.disk / 1024)) : '');
+        setWays(swr.data.ways);
     }, [swr.data?.id]);
 
     const n = swr.data;
@@ -54,6 +57,8 @@ export default function HostNodeEditPage({ id }: { id: number }) {
             groupId: groupId || undefined, publicIp: publicIp.trim() || '0.0.0.0', headroomOff, wholeAllowed,
             ...(noDisk && diskGb.trim() ? { disk: Math.round(Number(diskGb) * 1024) } : {}),
         }, 'Saved.');
+        //how servers and apps on it can be reached
+        if (out && ways && JSON.stringify(ways) !== JSON.stringify(n.ways)) await act('PUT', `/hosting/nodes/${n.id}/ways`, { ways });
         setSaving(false);
         if (out) swr.mutate();
     };
@@ -104,6 +109,21 @@ export default function HostNodeEditPage({ id }: { id: number }) {
         <Section title="Whole node">
             <Check id="ne-whole" checked={wholeAllowed} onChange={setWholeAllowed} hint="Only when it's empty. The account gets everything except what's kept free above.">Plans can hand out this node whole</Check>
             <div className="text-sm">Now: {n.wholeUser ? <><b>{n.wholeUser.username}</b>{n.wholeUser.since ? ` · since ${new Date(n.wholeUser.since).toLocaleDateString()}` : ''}</> : 'nobody has it'}</div>
+        </Section>
+        {ways && (
+            <Section title="How servers and apps on it can be reached">
+                <div className="flex flex-col gap-2.5">
+                    {([['local', 'Local network', ''], ['playit', 'playit.gg', 'Needs playit.gg connected (Sharing online).'], ['forward', 'Port forwarding', 'The router of this machine is asked (UPnP or NAT-PMP); off when you don\'t control the router.'],
+                        ['https', 'A web address with HTTPS (apps)', ''], ['hostDomains', 'Names on the host\'s domains', 'Settings → Domains.'], ['ownDomains', 'Own domains', 'Owners point their own domain here.']] as [keyof Ways, string, string][]).map(([k, t, h]) => (
+                        <Check key={k} id={`ne-way-${k}`} checked={ways[k]} onChange={(v) => setWays({ ...ways, [k]: v })} hint={h || undefined}>{t}</Check>
+                    ))}
+                </div>
+                <p className="m-0 text-xs text-muted-foreground">Turned off: not offered on Address pages or when adding. A server or app already using one is asked to pick another. New nodes start with the default in Settings.</p>
+            </Section>
+        )}
+        <Section title="gmAdmin's own ports on it">
+            <div className="text-sm">{[n.ownPorts.panel && `gmAdmin ${n.ownPorts.panel}`, n.ownPorts.agent && `its agent ${n.ownPorts.agent}`, `Wings (runs game servers) ${n.ownPorts.wings}`, `Wings' file transfer ${n.ownPorts.sftp}`].filter(Boolean).join(' · ')}</div>
+            <p className="m-0 text-xs text-muted-foreground">Kept off the common ports (80, 443, 8080…) so apps can have them. When an app asks for one of these, it says which part of gmAdmin has it.</p>
         </Section>
         {!n.local && (
             <div><Button variant="outline" className="text-destructive-inline" onClick={remove} disabled={n.usage.servers > 0} title={n.usage.servers ? 'Move or delete its servers first' : undefined}>Remove node</Button></div>

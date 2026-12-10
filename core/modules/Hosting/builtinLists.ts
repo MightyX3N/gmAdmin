@@ -5,6 +5,9 @@
 import { calcExpirationFromDuration, now } from '@lib/misc';
 import type { DatabaseActionBanType } from '@modules/Database/databaseTypes';
 import { DatabasePlayer } from '@lib/player/playerClasses';
+import { serverContext } from '@lib/serverContext';
+import { all, one, run } from './db';
+import { BUILTIN_ADMIN_LEVELS } from './playerSources';
 
 export type BuiltinEntry = {
     id: string;
@@ -150,4 +153,45 @@ export const setAllowlistOn = (admin: string, on: boolean) => {
     //on: players need to be let in (any other mode the host picked, like Discord roles, stays)
     if (on && allowlistOn()) return;
     txCore.configStore.saveConfigs({ whitelist: { mode: on ? 'approvedLicense' : 'disabled' } } as any, admin);
+};
+
+//MARK: Admins (in the game)
+/** What each level may do in the in-game menu */
+export const LEVEL_PERMS: Record<string, string[] | 'all'> = {
+    admin: 'all',
+    moderator: ['players.direct_message', 'players.warn', 'players.kick', 'players.ban', 'players.spectate', 'menu.viewids'],
+};
+const srvId = () => {
+    const id = serverContext.current()?.id;
+    if (!id) throw new Error('No server.');
+    return id;
+};
+
+export const readAdmins = (): BuiltinEntry[] & { level?: string }[] => all<any>(
+    'SELECT steam, name, level, added_by, added_at FROM ingame_admins WHERE server_id = ? ORDER BY name COLLATE NOCASE', srvId(),
+).map((r) => ({ id: r.steam, name: r.name, level: r.level, by: r.added_by ?? undefined, at: Math.floor(r.added_at / 1000) }));
+
+export const addAdmin = async (admin: string, input: string, level: string) => {
+    if (!BUILTIN_ADMIN_LEVELS.some((l) => l.value === level)) throw new Error('Pick what they may do.');
+    const { ids, name } = steamIdOf(input);
+    const identifier = ids.find((i) => i.startsWith('steam:')) ?? ids[0];
+    const playerName = name || await steamName(identifier) || input.trim();
+    run(`INSERT INTO ingame_admins (server_id, steam, name, level, added_by, added_at) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(server_id, steam) DO UPDATE SET name = excluded.name, level = excluded.level`, srvId(), identifier, playerName, level, admin, Date.now());
+    //on the server now: the addon asks again who is an admin
+    if (!txCore.fxRunner.isIdle) txCore.fxRunner.sendEvent('adminsUpdated', { ids: [identifier] });
+    return playerName;
+};
+
+export const removeAdmin = (id: string) => {
+    run('DELETE FROM ingame_admins WHERE server_id = ? AND steam = ?', srvId(), id);
+    if (!txCore.fxRunner.isIdle) txCore.fxRunner.sendEvent('adminsUpdated', { ids: [id] });
+};
+
+/** An in-game admin of a server by their identifiers (steam:…), for the game's gmAdmin addon */
+export const ingameAdminOf = (serverId: string, identifiers: string[]) => {
+    const steam = identifiers.map((i) => i.toLowerCase()).filter((i) => i.startsWith('steam:'));
+    if (!steam.length) return undefined;
+    return one<{ steam: string, name: string, level: string }>(
+        `SELECT steam, name, level FROM ingame_admins WHERE server_id = ? AND steam IN (${steam.map(() => '?').join(',')})`, serverId, ...steam);
 };

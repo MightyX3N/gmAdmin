@@ -3,7 +3,7 @@ import FilesPage from '@/pages/gmadmin/files/FilesPage';
 import { FilesTargetContext } from '@/pages/gmadmin/files/filesApi';
 import { can, useApp, useAppId } from './appsApi';
 
-/** An app's own files, and its folders on the NAS (the same file manager as servers have) */
+/** An app's own files, and its network folders (the same file manager as servers have) */
 export default function AppFilesPage() {
     const id = useAppId();
     const swr = useApp(id, 30_000);

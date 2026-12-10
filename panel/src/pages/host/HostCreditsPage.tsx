@@ -6,9 +6,9 @@ import { Input } from '@/components/ui/input';
 import { PageHeading, Section, Tag, StackTable } from '@/components/gm/bits';
 import { useOpenPromptDialog } from '@/hooks/dialogs';
 import { act, useApi } from '@/pages/hosting/api';
-import { Cr, RadioCard, SelectField } from '@/pages/billing/bits';
+import { Cr, RadioCard, SelectField, rateText } from '@/pages/billing/bits';
 
-type CreditSettings = { name: string, rates: Record<string, number>, otherCurrencies: 'unmatched' | 'convert', onEmpty: 'remove' | 'grace' | 'keep', graceDays: number, warnDays: number };
+type CreditSettings = { name: string, currency: string, rates: Record<string, number>, otherCurrencies: 'unmatched' | 'convert', onEmpty: 'remove' | 'grace' | 'keep', graceDays: number, warnDays: number };
 type Unmatched = { id: number, source: string, from: string, contact: string, paid: string, reason: string, at: number, gives: { credits?: number, planId?: number } };
 type Schedule = { id: number, target: string, who: string, amount: number, every: string, next: number | null };
 type ExtPage = { pluginId: string, name: string, description: string, pageId: string, title: string, url: string };
@@ -89,10 +89,19 @@ function ScheduleForm({ draft, setDraft, data, onDone }: { draft: ScheduleDraft,
  * Host area > Credits & payments: what credits are worth, what happens when they run out, credits on a schedule,
  * payments that couldn't be matched, and payment extensions' settings
  */
+/** Every currency the browser knows, by its name in the person's language */
+const currencyOptions = () => {
+    const names = new Intl.DisplayNames(undefined, { type: 'currency' });
+    return (Intl as any).supportedValuesOf('currency').map((code: string) => ({ code, label: `${names.of(code) ?? code} (${code})` }))
+        .sort((a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label)) as { code: string, label: string }[];
+};
+/** "1 kr.", "€1", "$1" */
+const oneOf = (cur: string) => (1).toLocaleString(undefined, { style: 'currency', currency: cur, maximumFractionDigits: 0, minimumFractionDigits: 0 });
+
 export default function HostCreditsPage() {
     const swr = useApi<CreditsResp>('/hosting/credits');
     const [s, setS] = useState<CreditSettings | null>(null);
-    const [rates, setRates] = useState<[string, string][]>([]);
+    const [rate, setRate] = useState('');
     const [schedule, setSchedule] = useState<ScheduleDraft | null>(null);
     const [giving, setGiving] = useState<{ id: number, userId: string, credits: string } | null>(null);
     const openPrompt = useOpenPromptDialog();
@@ -100,7 +109,7 @@ export default function HostCreditsPage() {
     useEffect(() => {
         if (!data) return;
         setS(data.settings);
-        setRates(Object.entries(data.settings.rates).map(([k, v]) => [k, String(v)]));
+        setRate(String(data.settings.rates[data.settings.currency] ?? ''));
     }, [data?.settings]);
 
     if (!data || !s) return <>
@@ -109,13 +118,9 @@ export default function HostCreditsPage() {
     </>;
     const set = (p: Partial<CreditSettings>) => setS({ ...s, ...p });
     const save = async () => {
-        const r = Object.fromEntries(rates.filter(([k]) => k.trim()).map(([k, v]) => [k.trim().toUpperCase(), Number(v.replace(',', '.'))]));
-        if (await act('PUT', '/hosting/credits/settings', { ...s, rates: r }, 'Saved.')) swr.mutate();
+        const { rates: _old, ...rest } = s;
+        if (await act('PUT', '/hosting/credits/settings', { ...rest, rate: Number(rate.replace(',', '.')) }, 'Saved.')) swr.mutate();
     };
-    const addCurrency = () => openPrompt({
-        title: 'Add a currency', message: 'Its three-letter code, like GBP or DKK.', placeholder: 'GBP', submitLabel: 'Add',
-        onSubmit: (v) => { const code = v.trim().toUpperCase(); if (/^[A-Z]{3}$/.test(code) && !rates.some(([k]) => k === code)) setRates([...rates, [code, '100']]); },
-    });
     const rename = () => openPrompt({
         title: 'Name shown to accounts', placeholder: 'credits', defaultValue: s.name, submitLabel: 'Use it',
         onSubmit: (v) => { if (v.trim()) set({ name: v.trim() }); },
@@ -202,24 +207,24 @@ export default function HostCreditsPage() {
             ) : <div className="text-sm text-muted-foreground">None. Payments a payment extension couldn't match to an account show up here.</div>}
         </Section>
 
-        <Section title="Rate">
+        <Section title="Currency and rate">
             <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
-                {rates.map(([cur, v], i) => (
-                    <div key={cur} className="flex flex-col gap-1.5 min-w-0">
-                        <label htmlFor={`rate-${cur}`} className="text-sm font-medium">Credits per 1 {cur}</label>
-                        <div className="flex gap-1.5">
-                            <Input id={`rate-${cur}`} inputMode="decimal" value={v} onChange={(e) => setRates(rates.map((r, j) => j === i ? [cur, e.target.value] : r))} />
-                            {rates.length > 1 && <Button variant="outline" size="icon" className="shrink-0" aria-label={`Remove ${cur}`} onClick={() => setRates(rates.filter((_, j) => j !== i))}><XIcon className="size-4" /></Button>}
-                        </div>
-                    </div>
-                ))}
-                <SelectField id="rate-other" label="Other currencies" value={s.otherCurrencies} onChange={(v) => set({ otherCurrencies: v })}
-                    options={[{ value: 'unmatched', label: 'Put in Unmatched payments' }, { value: 'convert', label: 'Convert with today\'s rate' }]} />
+                <div className="flex flex-col gap-1.5 min-w-0">
+                    <label htmlFor="cur" className="text-sm font-medium">Your currency</label>
+                    <select id="cur" className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={s.currency} onChange={(e) => set({ currency: e.target.value })}>
+                        {currencyOptions().map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
+                    </select>
+                    <span className="text-xs text-muted-foreground">Every price, payment and cost in gmAdmin shows in it. It starts as the one for the country of the host's browser.</span>
+                </div>
+                <div className="flex flex-col gap-1.5 min-w-0">
+                    <label htmlFor="rate" className="text-sm font-medium">Credits per {oneOf(s.currency)}</label>
+                    <Input id="rate" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
+                </div>
+                <SelectField id="rate-other" label="Payments in other currencies" value={s.otherCurrencies} onChange={(v) => set({ otherCurrencies: v })}
+                    hint="Rates from the European Central Bank, once a day."
+                    options={[{ value: 'convert', label: 'Convert with today\'s rate' }, { value: 'unmatched', label: 'Put in Unmatched payments' }]} />
             </div>
-            <div className="flex gap-2 flex-wrap items-center">
-                <Button variant="outline" size="sm" className="h-9" onClick={addCurrency}><PlusIcon className="size-4 mr-1.5" />Add a currency</Button>
-            </div>
-            <p className="text-xs text-muted-foreground m-0">Name shown to accounts: <b className="text-foreground">{s.name}</b> <button type="button" className="underline" onClick={rename}>Change</button>.{extNames.includes('Ko-fi') ? ' Ko-fi sends the currency with each payment.' : ''}</p>
+            <p className="text-xs text-muted-foreground m-0">{Number(rate.replace(',', '.')) > 0 ? `${rateText({ [s.currency]: Number(rate.replace(',', '.')) }, s.name)} · ` : ''}Name shown to accounts: <b className="text-foreground">{s.name}</b> <button type="button" className="underline" onClick={rename}>Change</button>.{extNames.includes('Ko-fi') ? ' Ko-fi sends the currency with each payment.' : ''}</p>
         </Section>
 
         <Section title="When an account runs out of credits">

@@ -5,20 +5,23 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PageHeading, Section } from '@/components/gm/bits';
-import { act, useApi } from '@/pages/hosting/api';
+import { act, api, useApi } from '@/pages/hosting/api';
+import { CheckRow } from '@/pages/billing/bits';
 import { describeSource, type Kind } from '@/pages/server/SourcePages';
 
 type Source = any;
-type Mandatory = { id?: string, title: string, from: 'modrinth' | 'link', ref: string, kind: 'plugins' | 'mods', versions: string };
+type Mandatory = { id?: string, title: string, from: 'modrinth' | 'link' | 'workshop', ref: string, kind: 'plugins' | 'mods' | 'addons', versions: string, clientDownload?: boolean, type?: string | null };
 type Extras = {
     game: { id: number, name: string, category: string, source?: string | null };
     servers: number;
-    sources: { players?: Source, allowlist?: Source, bans?: Source, ownersCanChange?: boolean };
+    sources: { players?: Source, allowlist?: Source, bans?: Source, admins?: Source, ownersCanChange?: boolean };
     custom: boolean;
     mandatory: Mandatory[];
+    /** what can be made mandatory: Workshop addons, Modrinth plugins/mods, or nothing */
+    content: 'workshop' | 'modrinth' | null;
 };
 
-const KINDS: { kind: Kind, title: string }[] = [{ kind: 'players', title: 'Players' }, { kind: 'allowlist', title: 'Allowlist' }, { kind: 'bans', title: 'Bans' }];
+const KINDS: { kind: Kind, title: string }[] = [{ kind: 'players', title: 'Players' }, { kind: 'allowlist', title: 'Allowlist' }, { kind: 'bans', title: 'Bans' }, { kind: 'admins', title: 'Admins' }];
 const typeLabel = (s: Source) => !s ? 'Not set' : ({ file: 'File', http: 'HTTP address', command: 'Console command', query: 'Query protocol', builtin: 'Built in' } as Record<string, string>)[s.type] ?? s.type;
 
 /** The fields of one source, for the host */
@@ -41,7 +44,7 @@ function SourceEditor({ kind, value, onSave, onCancel }: { kind: Kind, value: So
                     <select className="h-10 rounded-md border bg-background px-3" value={f.format ?? 'lines'} onChange={(e) => setF({ ...f, format: e.target.value })}>
                         <option value="lines">One ID per line</option><option value="json">A JSON list</option><option value="objects">A JSON list of objects</option>
                     </select></label>
-                {(f.format ?? 'lines') === 'objects' && <>{fld('idField', 'ID field', 'id')}{fld('nameField', 'Name field', 'name')}{kind === 'bans' && fld('reasonField', 'Reason field', 'reason')}</>}
+                {(f.format ?? 'lines') === 'objects' && <>{fld('idField', 'ID field', 'id')}{fld('nameField', 'Name field', 'name')}{kind === 'bans' && fld('reasonField', 'Reason field', 'reason')}{kind === 'admins' && fld('levelField', 'Level field (optional)', 'level')}</>}
                 {fld('reloadCommand', 'Command after a change', 'eg. whitelist reload')}
                 {kind !== 'players' && <>{fld('addCommand', 'While running, add with', '{name} {reason}')}{fld('removeCommand', 'While running, remove with', '{name}')}</>}
             </div>}
@@ -57,6 +60,74 @@ function SourceEditor({ kind, value, onSave, onCancel }: { kind: Kind, value: So
 }
 
 type ModrinthHit = { project_id: string, title: string, description: string };
+type WorkshopHit = { id: string, title: string, previewUrl?: string, type?: string | null, tags?: string[] };
+
+/** Garry's Mod: an addon every server of the game gets, from the Workshop (players download it, or not) or a link */
+function WorkshopMandatoryForm({ onAdd, onCancel }: { onAdd: (m: Mandatory) => void, onCancel: () => void }) {
+    const [from, setFrom] = useState<'workshop' | 'link'>('workshop');
+    const [q, setQ] = useState('');
+    const [hits, setHits] = useState<WorkshopHit[]>([]);
+    const [picked, setPicked] = useState<WorkshopHit | null>(null);
+    const [players, setPlayers] = useState(true);
+    const [link, setLink] = useState('');
+    const [title, setTitle] = useState('');
+    const [busy, setBusy] = useState(false);
+    const pick = async (h: WorkshopHit) => {
+        setPicked(h);
+        //Steam's type for it, to help decide: server content usually isn't needed by players
+        const d = await api<any>('GET', `/gmadmin/workshop/item?id=${h.id}`).catch(() => null);
+        const type = d?.type ?? null;
+        setPicked({ ...h, type });
+        setPlayers(type !== 'Server content');
+    };
+    const search = async () => {
+        setBusy(true);
+        //a link or number: that item; else a search of the Workshop
+        if (/\d{6,12}/.test(q)) {
+            const d = await api<any>('GET', `/gmadmin/workshop/item?id=${encodeURIComponent(q)}`).catch((e) => ({ error: (e as Error).message }));
+            setHits(d?.id ? [{ id: d.id, title: d.title, previewUrl: d.previewUrl, type: d.type }] : []);
+            if (d?.id) await pick({ id: d.id, title: d.title, previewUrl: d.previewUrl, type: d.type });
+        } else {
+            const r = await api<any>('GET', `/gmadmin/workshop/browse?q=${encodeURIComponent(q)}`).catch(() => null);
+            setHits((r?.items ?? []).slice(0, 8));
+        }
+        setBusy(false);
+    };
+    return (
+        <div className="flex flex-col gap-3 rounded-xl border p-3" data-mandatory-form>
+            <div className="flex gap-1 flex-wrap" role="tablist">
+                <Button size="sm" variant={from === 'workshop' ? 'secondary' : 'ghost'} onClick={() => setFrom('workshop')}>From the Workshop</Button>
+                <Button size="sm" variant={from === 'link' ? 'secondary' : 'ghost'} onClick={() => setFrom('link')}>From a link</Button>
+            </div>
+            {from === 'workshop' ? <>
+                <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); search(); }}>
+                    <Input aria-label="Workshop item" placeholder="Search the Workshop, or paste a link or number" value={q} onChange={(e) => setQ(e.target.value)} />
+                    <Button type="submit" variant="outline" disabled={busy || !q.trim()} aria-label="Search">{busy ? <Loader2Icon className="size-4 animate-spin" /> : <SearchIcon className="size-4" />}</Button>
+                </form>
+                <div className="flex flex-col gap-1">
+                    {hits.map((h) => (
+                        <button key={h.id} type="button" onClick={() => pick(h)} data-hit={h.id}
+                            className={`text-left rounded-lg border px-3 py-2 text-sm flex gap-3 items-center ${picked?.id === h.id ? 'border-primary' : ''}`}>
+                            {h.previewUrl && <img src={h.previewUrl} alt="" className="w-16 h-9 rounded object-cover shrink-0" />}
+                            <span><b>{h.title}</b> <span className="text-muted-foreground">· {h.id}</span></span>
+                        </button>
+                    ))}
+                </div>
+                <CheckRow checked={players} onChange={setPlayers} title="Players download it"
+                    hint={<>{picked?.type ? <>Steam's type for it: <b>{picked.type}</b>. </> : null}Turn it on for addons players need (models, maps, sounds); only the server needs Lua-only addons.</>} />
+            </> : <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
+                <label className="flex flex-col gap-1.5 text-sm"><span>Name</span><Input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+                <label className="flex flex-col gap-1.5 text-sm"><span>Link to the addon's .zip</span><Input value={link} placeholder="https://.../myaddon.zip" onChange={(e) => setLink(e.target.value)} /></label>
+            </div>}
+            <div className="flex gap-2">
+                <Button size="sm" disabled={from === 'workshop' ? !picked : !link.trim()} onClick={() => onAdd(from === 'workshop'
+                    ? { title: picked!.title, from, ref: picked!.id, kind: 'addons', versions: '', clientDownload: players, type: picked!.type ?? null }
+                    : { title: title || link.split('/').pop() || 'Addon', from, ref: link.trim(), kind: 'addons', versions: '', clientDownload: false })}>Add</Button>
+                <Button size="sm" variant="outline" onClick={onCancel}>Cancel</Button>
+            </div>
+        </div>
+    );
+}
 
 /** A plugin/mod every server of the game gets: from Modrinth (updates by itself) or a link */
 function MandatoryForm({ onAdd, onCancel }: { onAdd: (m: Mandatory) => void, onCancel: () => void }) {
@@ -118,6 +189,7 @@ export default function HostGamePage({ id }: { id: number }) {
     const swr = useApi<Extras>(`/hosting/games/${id}/extras`);
     const [editing, setEditing] = useState<Kind | null>(null);
     const [adding, setAdding] = useState(false);
+    const [editingAddon, setEditingAddon] = useState<string | null>(null);
     const data = swr.data;
     if (!data) return <div className="flex justify-center py-16"><Loader2Icon className="size-6 animate-spin text-muted-foreground" /></div>;
     const saveSources = async (sources: Extras['sources'] | null) => {
@@ -133,8 +205,8 @@ export default function HostGamePage({ id }: { id: number }) {
             <ChevronLeftIcon className="size-[15px]" />Library
         </a>
         <PageHeading title={data.game.name} sub={`${data.game.source ?? data.game.category} · ${data.servers} server${data.servers === 1 ? '' : 's'}`} />
-        <Section title="Players, allowlist and bans" extra={data.custom ? <Button variant="outline" size="sm" onClick={() => saveSources(null)}>Back to gmAdmin's default</Button> : null}>
-            {isBuiltin ? <p className="m-0 text-sm">gmAdmin's own: this game runs with gmAdmin's addon.</p> : <>
+        <Section title="Players, allowlist, bans and admins" extra={data.custom ? <Button variant="outline" size="sm" onClick={() => saveSources(null)}>Back to gmAdmin's default</Button> : null}>
+            {isBuiltin ? <p className="m-0 text-sm text-muted-foreground">Built in (gmAdmin's addon) for all four: kept in each server's gmAdmin database, by Steam ID.</p> : <>
                 <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,300px),1fr))]">
                     {KINDS.map(({ kind, title }) => (
                         <div key={kind} className="rounded-xl border bg-card/60 p-3.5 flex flex-col gap-2">
@@ -153,27 +225,58 @@ export default function HostGamePage({ id }: { id: number }) {
                 </label>
             </>}
         </Section>
-        <Section title="Mandatory plugins" extra={<Button className="bg-amber-500 hover:bg-amber-400 text-amber-950" onClick={() => setAdding(true)}><PlusIcon className="size-4 mr-2" />Add plugin</Button>}>
-            {adding && <MandatoryForm onCancel={() => setAdding(false)} onAdd={(m) => saveMandatory([...data.mandatory, m])} />}
-            {data.mandatory.length ? (
-                <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                        <thead><tr className="text-left text-muted-foreground">{['Plugin', 'From', 'Works with', 'Updates', ''].map((h, i) => <th key={i} className="font-medium p-2 border-b">{h}</th>)}</tr></thead>
-                        <tbody>
-                            {data.mandatory.map((m) => (
-                                <tr key={m.id} className="border-b last:border-b-0">
-                                    <td className="p-2.5 font-semibold whitespace-nowrap"><LockIcon className="size-3.5 inline text-amber-300 mr-1.5" />{m.title}</td>
-                                    <td className="p-2.5">{m.from === 'modrinth' ? 'Modrinth' : 'Link'}</td>
-                                    <td className="p-2.5">{m.versions || 'Every version'}</td>
-                                    <td className="p-2.5">{m.from === 'modrinth' ? 'Updates by itself' : 'You update it'}</td>
-                                    <td className="p-2.5 text-right"><Button size="sm" variant="outline" onClick={() => saveMandatory(data.mandatory.filter((x) => x.id !== m.id))}>Remove</Button></td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            ) : !adding && <p className="m-0 text-sm text-muted-foreground">None.</p>}
-            <p className="m-0 text-sm text-muted-foreground">Every {data.game.name} server gets these when it starts, and its owner can't remove them. A server on a version that isn't listed doesn't get it, and its Plugins page says why.</p>
-        </Section>
+        {data.content === 'workshop' && (
+            <Section title="Mandatory addons" extra={<Button className="bg-amber-500 hover:bg-amber-400 text-amber-950" onClick={() => setAdding(true)}><PlusIcon className="size-4 mr-2" />Add addon</Button>}>
+                {data.mandatory.length ? (
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                            <thead><tr className="text-left text-muted-foreground">{['Addon', 'From', 'Steam\'s type', 'Players', ''].map((h, i) => <th key={i} className="font-medium p-2 border-b">{h}</th>)}</tr></thead>
+                            <tbody>
+                                {data.mandatory.map((m) => (
+                                    <tr key={m.id} className="border-b last:border-b-0" data-mandatory={m.title}>
+                                        <td className="p-2.5 font-semibold"><LockIcon className="size-3.5 inline text-amber-300 mr-1.5" />{m.title}</td>
+                                        <td className="p-2.5">{m.from === 'workshop' ? `Workshop · ${m.ref}` : `Link · ${m.ref.split('/').pop()}`}</td>
+                                        <td className="p-2.5">{m.type ? <span className="text-xs font-semibold px-2.5 py-[3px] rounded-full bg-secondary">{m.type}</span> : '—'}</td>
+                                        <td className="p-2.5">{editingAddon === m.id && m.from === 'workshop'
+                                            ? <CheckRow checked={!!m.clientDownload} onChange={(v) => saveMandatory(data.mandatory.map((x) => x.id === m.id ? { ...x, clientDownload: v } : x))} title="Players download it" />
+                                            : m.clientDownload ? 'Players download it' : 'Players don\'t download it'}</td>
+                                        <td className="p-2.5 text-right whitespace-nowrap">{editingAddon === m.id ? <>
+                                            <Button size="sm" variant="outline" className="mr-1.5" onClick={() => saveMandatory(data.mandatory.filter((x) => x.id !== m.id))}>Remove</Button>
+                                            <Button size="sm" variant="outline" onClick={() => setEditingAddon(null)}>Done</Button>
+                                        </> : <Button size="sm" variant="outline" onClick={() => setEditingAddon(m.id!)}>Edit</Button>}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                ) : !adding && <p className="m-0 text-sm text-muted-foreground">None.</p>}
+                {adding && <WorkshopMandatoryForm onCancel={() => setAdding(false)} onAdd={(m) => saveMandatory([...data.mandatory, m])} />}
+                <p className="m-0 text-sm text-muted-foreground">Every {data.game.name} server gets these when it starts, and its owner can't remove them.</p>
+            </Section>
+        )}
+        {data.content === 'modrinth' && (
+            <Section title="Mandatory plugins" extra={<Button className="bg-amber-500 hover:bg-amber-400 text-amber-950" onClick={() => setAdding(true)}><PlusIcon className="size-4 mr-2" />Add plugin</Button>}>
+                {adding && <MandatoryForm onCancel={() => setAdding(false)} onAdd={(m) => saveMandatory([...data.mandatory, m])} />}
+                {data.mandatory.length ? (
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                            <thead><tr className="text-left text-muted-foreground">{['Plugin', 'From', 'Works with', 'Updates', ''].map((h, i) => <th key={i} className="font-medium p-2 border-b">{h}</th>)}</tr></thead>
+                            <tbody>
+                                {data.mandatory.map((m) => (
+                                    <tr key={m.id} className="border-b last:border-b-0">
+                                        <td className="p-2.5 font-semibold whitespace-nowrap"><LockIcon className="size-3.5 inline text-amber-300 mr-1.5" />{m.title}</td>
+                                        <td className="p-2.5">{m.from === 'modrinth' ? 'Modrinth' : 'Link'}</td>
+                                        <td className="p-2.5">{m.versions || 'Every version'}</td>
+                                        <td className="p-2.5">{m.from === 'modrinth' ? 'Updates by itself' : 'You update it'}</td>
+                                        <td className="p-2.5 text-right"><Button size="sm" variant="outline" onClick={() => saveMandatory(data.mandatory.filter((x) => x.id !== m.id))}>Remove</Button></td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                ) : !adding && <p className="m-0 text-sm text-muted-foreground">None.</p>}
+                <p className="m-0 text-sm text-muted-foreground">Every {data.game.name} server gets these when it starts, and its owner can't remove them. A server on a version that isn't listed doesn't get it, and its Plugins page says why.</p>
+            </Section>
+        )}
     </>;
 }

@@ -13,6 +13,7 @@ import { useAdminPerms, useAuth } from '@/hooks/auth';
 import { useTheme } from '@/hooks/theme';
 import { useAccountModal } from '@/hooks/dialogs';
 import { openExternalLink } from '@/lib/navigation';
+import { setSupportInfo, supportLink, type SupportInfo } from '@/lib/support';
 import { cn } from '@/lib/utils';
 import { areaOf, type Area } from './navItems';
 import MobileMenu from './MobileMenu';
@@ -55,7 +56,11 @@ function TopLink({ item, active }: { item: TopItem, active: boolean }) {
 }
 
 /** The account's own hosting info: its credits (only with hosting on) */
-export const useMyAccount = () => useApi<{ hosting: boolean, credits?: number, creditsName?: string }>('/gmadmin/account', { refreshInterval: 30_000 });
+export const useMyAccount = () => {
+    const swr = useApi<{ hosting: boolean, credits?: number, creditsName?: string, support?: SupportInfo }>('/gmadmin/account', { refreshInterval: 30_000 });
+    setSupportInfo(swr.data?.support);
+    return swr;
+};
 
 /** The account's credits, links to Credits & billing */
 function CreditsPill() {
@@ -114,9 +119,11 @@ function AccountMenu() {
                         {theme === 'light' ? 'Dark mode' : 'Light mode'}
                     </DropdownMenuItem>
                 )}
-                <DropdownMenuItem className="cursor-pointer" onClick={() => openExternalLink('https://github.com/MightyX3N/gmAdmin/issues')}>
-                    <LifeBuoyIcon className="mr-2 size-4" />Support
-                </DropdownMenuItem>
+                {acc.data?.support && supportLink() && (
+                    <DropdownMenuItem className="cursor-pointer" onClick={() => openExternalLink(supportLink()!)}>
+                        <LifeBuoyIcon className="mr-2 size-4" />Support
+                    </DropdownMenuItem>
+                )}
                 {window.txConsts.isWebInterface && <>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem className="cursor-pointer" onClick={() => logout()}>
