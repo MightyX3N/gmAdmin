@@ -1,7 +1,7 @@
 const modulename = 'WebServer:Account';
 import consoleFactory from '@lib/console';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
-import { all, getSetting, run } from '@modules/Hosting/db';
+import { all, getSetting, one, run } from '@modules/Hosting/db';
 import { createApiKey } from '@modules/Hosting/auth';
 import { listGames } from '@modules/Hosting/games';
 import { gamePublic } from '@modules/Hosting/routes/client';
@@ -92,4 +92,30 @@ export const adminHostingSet = async (ctx: AuthedCtx) => {
         console.error(`Failed to change a pool: ${(error as Error).message}`);
         return ctx.send({ error: 'Could not save the pool.' });
     }
+};
+
+/**
+ * POST /gmadmin/admins/email {name, email, checked}: the host sets an account's email, and can say it's checked
+ * (the host knows it's theirs, so no link is needed; also where gmAdmin can't send email)
+ */
+export const adminEmailSet = async (ctx: AuthedCtx) => {
+    if (!ctx.admin.isFullAdmin) return ctx.send({ error: 'Only admins with all permissions can change an account\'s email.' });
+    const b = (ctx.request.body ?? {}) as any;
+    const vault = txCore.adminStore.getAdminByName(String(b.name ?? ''));
+    if (!vault) return ctx.send({ error: 'Account not found.' });
+    const user = findHostingUser(vault.name);
+    if (!user) return ctx.send({ error: 'That account has no hosting account.' });
+    const email = String(b.email ?? '').trim();
+    if (!email) {
+        run('UPDATE users SET email = ?, email_checked = 0 WHERE id = ?', `${user.username.toLowerCase()}@admins.gmadmin`, user.id);
+        ctx.admin.logAction(`Removed the email of ${vault.name}.`);
+        return ctx.send({ success: true });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200 || /@admins\.gmadmin$/i.test(email)) return ctx.send({ error: 'That isn\'t an email address.' });
+    if (one('SELECT id FROM users WHERE email = ? COLLATE NOCASE AND id != ?', email, user.id)) return ctx.send({ error: 'Another account has that email.' });
+    const changed = email.toLowerCase() !== String(user.email).toLowerCase();
+    const checked = b.checked === true ? 1 : b.checked === false ? 0 : changed ? 0 : (user as any).email_checked ? 1 : 0;
+    run('UPDATE users SET email = ?, email_checked = ? WHERE id = ?', email, checked, user.id);
+    ctx.admin.logAction(`Set the email of ${vault.name}${checked ? ' (checked by the host)' : ''}.`);
+    return ctx.send({ success: true });
 };

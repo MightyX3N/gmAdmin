@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { RecipeFolders, type SlotPick } from '@/pages/hosting/RecipeFolders';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearch } from 'wouter';
 import { navigate } from 'wouter/use-browser-location';
 import { ChevronLeftIcon, Loader2Icon } from 'lucide-react';
@@ -6,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageHeading, Section } from '@/components/gm/bits';
 import { CheckRow, RadioCard, num, PERIODS, type Period } from '@/pages/billing/bits';
-import PlanPicker, { choiceCost, choiceName, type PlanChoice, type PlansOffer } from '@/pages/billing/PlanPicker';
+import PlanPicker, { choiceCost, choiceName, limitOffer, type PlanChoice, type PlansOffer } from '@/pages/billing/PlanPicker';
 import { act, useApi } from '@/pages/hosting/api';
 import FolderPicker, { pickedText, useFolderRoots, type Picked } from './FolderPicker';
 import JobDialog from './JobDialog';
@@ -68,6 +69,7 @@ export default function NewAppSetupPage() {
     const recipeId = new URLSearchParams(useSearch()).get('recipe');
     const readySwr = useApi<ReadyApps>(recipeId ? '/gmadmin/ready-apps' : null);
     const recipe = recipeId ? readySwr.data?.recipes.find((r) => r.id === recipeId) : undefined;
+    const [picks, setPicks] = useState<Record<string, SlotPick>>({});
     const [nodeId, setNodeId] = useState<number | null>(null);
     const swr = useApi<StoreAppResp>(`/gmadmin/store/${encodeURIComponent(sid ?? '')}${nodeId ? `?node=${nodeId}` : ''}`, { keepPreviousData: true, revalidateOnFocus: false });
     const acc = useApi<AccountResp>('/gmadmin/account');
@@ -75,7 +77,8 @@ export default function NewAppSetupPage() {
     const isHost = !!d?.isHost;
     const usePlans = !acc.data?.isFullAdmin && !!acc.data?.plansInUse;
     const offerSwr = useApi<PlansOffer>(usePlans ? '/gmadmin/plans' : null);
-    const offer = offerSwr.data;
+    //a recipe for some plans only: only those are offered with it
+    const offer = useMemo(() => offerSwr.data && limitOffer(offerSwr.data, recipe?.plans), [offerSwr.data, recipe?.id]);
     const [period, setPeriod] = useState<Period>('month');
     const [choice, setChoice] = useState<PlanChoice | null>(null);
     const roots = useFolderRoots(d?.node.id);
@@ -113,6 +116,9 @@ export default function NewAppSetupPage() {
         if (!offer) return;
         const offered = PERIODS.filter((p) => offer.plans.some((pl) => pl.prices[p] !== undefined));
         if (offered.length && !offered.includes(period)) setPeriod(offered.includes('month') ? 'month' : offered[0]);
+        //the account's own pool comes first; a choice the recipe doesn't allow is dropped
+        if (choice?.kind === 'pool' && !offer.pool) setChoice(null);
+        else if (offer.pool && !choice) setChoice({ kind: 'pool' });
     }, [offer]);
 
     if (recipeId && readySwr.data && !recipe) return <div className="rounded-xl border bg-card p-6 text-sm">That recipe isn't here any more.</div>;
@@ -133,6 +139,7 @@ export default function NewAppSetupPage() {
     const install = async () => {
         setBusy(true);
         const planPart = !usePlans || !choice ? {}
+            : choice.kind === 'pool' ? { pool: true }
             : choice.kind === 'sub' ? { subscriptionId: choice.id }
                 : choice.kind === 'free' ? { planId: offer?.free?.planId, period: 'free' }
                     : { planId: choice.planId, period };
@@ -140,7 +147,7 @@ export default function NewAppSetupPage() {
             storeId: d.app.id, name: name.trim(), nodeId: nodeId ?? undefined, env, folders: isHost ? folders : {}, gpu: isHost && gpu,
             net: way, domain: domain.trim(), ports, ...planPart,
             ...(recipe ? {
-                recipeId: recipe.id,
+                recipeId: recipe.id, slotFolders: picks,
                 recipe: { folders: Object.fromEntries(recipe.folders.map((f) => [f.key, { root: media[f.key], path: '' }])), admin: recipe.setup ? admin : undefined },
             } : {}),
         });
@@ -171,6 +178,9 @@ export default function NewAppSetupPage() {
                     <p className="text-xs text-muted-foreground m-0">Folders already there are used as they are; nothing in them is moved or deleted.</p>
                 </Section>
             ))}
+            {recipe.slots.length > 0 && (
+                <RecipeFolders slots={recipe.slots} fixed={recipe.fixed} forApp isHost={isHost} who={d.app.name} value={picks} onChange={setPicks} />
+            )}
             {recipe.setup?.kind === 'jellyfin' && (
                 <Section title={d.app.name}>
                     <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
@@ -263,7 +273,7 @@ export default function NewAppSetupPage() {
         <div className="rounded-xl border bg-card p-4 flex gap-4 items-center flex-wrap">
             <div className="flex-1 min-w-[220px] text-sm">
                 <b>{name || d.app.name}</b> · {d.app.name}{d.app.version ? ` ${d.app.version}` : ''} · {nodeName} · {reachText(way)}
-                {usePlans && offer && choice && <> · {choiceName(offer, choice)}: {choice.kind === 'new' ? `${num(cost)} ${offer.name} now` : choice.kind === 'free' ? 'free' : 'already paid'}</>}
+                {usePlans && offer && choice && <> · {choiceName(offer, choice)}: {choice.kind === 'new' ? `${num(cost)} ${offer.name} now` : choice.kind === 'free' ? 'free' : choice.kind === 'pool' ? 'no credits' : 'already paid'}</>}
                 {missing && <><br /><span className="text-xs text-amber-300">Fill in "{missing.label}" first.</span></>}
                 {recipeMissing && <><br /><span className="text-xs text-amber-300">{recipeMissing}</span></>}
             </div>

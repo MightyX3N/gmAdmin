@@ -1,3 +1,4 @@
+import { emailReady } from '../email';
 import type Router from '@koa/router';
 import type Koa from 'koa';
 import { all, one, run } from '../db';
@@ -148,6 +149,8 @@ export const addBillingRoutes = (r: Router) => {
     //MARK: Free servers
     r.get('/free', handle(() => ({
         settings: freeSettings(),
+        //"Email checked" needs gmAdmin to be able to send the link
+        emailReady: emailReady(),
         plans: listPlans().map((p) => ({ id: p.id, name: p.name, gives: planPublic(p).gives, locked: !!p.locked })),
         games: all<{ id: number, name: string }>('SELECT id, name FROM games WHERE enabled = 1 ORDER BY name COLLATE NOCASE'),
     })));

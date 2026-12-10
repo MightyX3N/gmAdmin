@@ -1,4 +1,5 @@
 const modulename = 'WebServer:Servers';
+import { checkRecipePlan, fillSlots, recipePlans, recipeSettings, sharedForPicking } from '@modules/Hosting/sharedFolders';
 import { removeServerHistory, readHistory } from '@modules/Hosting/serverHistory';
 import consoleFactory from '@lib/console';
 import { recipesOff } from '@modules/Hosting/recipes';
@@ -61,6 +62,8 @@ export const recipesList = async (ctx: AuthedCtx) => {
                 author: recipe.author,
                 variables: recipe.variables,
                 game: { uuid: lib.uuid, name: lib.name, file: lib.file, id: game?.id ?? null },
+                //its folders, what the host set for them, and the plans it is for (null: every plan)
+                slots: recipe.slots, fixed: recipeSettings(recipe.id).folders ?? {}, plans: recipePlans(recipe),
             });
         } catch (error) {
             console.warn(`Recipe ${entry.id}: ${(error as Error).message}`);
@@ -181,6 +184,12 @@ export const serversAdd = async (ctx: AuthedCtx) => {
                 if (!gameId && isFull) gameId = importFromLibrary(hostingConfig.eggsDir, lib.file);
                 if (!gameId) throw new UserError('That game is not available.');
             }
+            //the recipe's folders (shared folders go with their machine), and the plans it is for
+            const fill = recipe?.slots.length ? fillSlots(recipe, body.folders, { isHost: isFull, forApp: false }) : null;
+            if (recipe) {
+                const planId = body.subscriptionId ? getSub(Number(body.subscriptionId))?.plan_id ?? null : body.planId ? Number(body.planId) : null;
+                checkRecipePlan(recipe, isFull, planId);
+            }
             //on a plan: one the account has with room left, a new one paid with credits, or a free server
             let subId: number | undefined;
             let newSubId: number | undefined;
@@ -211,7 +220,8 @@ export const serversAdd = async (ctx: AuthedCtx) => {
                     throw error;
                 }
                 subId = newSubId;
-            } else if (!isFull && plansInUse()) {
+            } else if (!isFull && plansInUse() && !(body.pool && owner.can_create)) {
+                //the account's own pool (from the host) is a choice next to plans
                 throw new UserError('Pick a plan for the server.');
             }
             let out;
@@ -224,7 +234,9 @@ export const serversAdd = async (ctx: AuthedCtx) => {
                     disk: body.disk,
                     cpu: body.cpu ?? 0,
                     //accounts pick a node of their plan's group (checked when it's made)
-                    nodeId: (isFull || subId) ? body.nodeId || undefined : undefined,
+                    nodeId: fill?.nodeId ? undefined : (isFull || subId) ? body.nodeId || undefined : undefined,
+                    mustNode: fill?.nodeId ?? undefined,
+                    folders: fill?.folders,
                     environment: body.environment,
                     image: body.image,
                     startOnCompletion: !!body.startOnCompletion,
@@ -290,4 +302,12 @@ export const serverHistoryGet = async (ctx: AuthedCtx) => {
     const before = Number(ctx.query.before) || undefined;
     const rows = readHistory(srvId, before, 101);
     return ctx.send({ rows: rows.slice(0, 100), more: rows.length > 100 });
+};
+
+/**
+ * GET /gmadmin/shared-folders: the host's shared folders, for the folders a recipe gives (names and access only)
+ */
+export const sharedFoldersList = async (ctx: AuthedCtx) => {
+    if (!ctx.admin.isFullAdmin && !hostingEnabled()) return ctx.send([]);
+    return ctx.send(sharedForPicking());
 };

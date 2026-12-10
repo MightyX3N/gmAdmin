@@ -98,6 +98,8 @@ type AppSettings struct {
 	Domain string `json:"domain,omitempty"`
 	// Limits caps the memory and CPU the app uses (from its plan in gmAdmin).
 	Limits *Limits `json:"limits,omitempty"`
+	// Mounts are the folders a recipe gives the app: shared folders of the host, its own, or emptied every start.
+	Mounts []AppMount `json:"mounts,omitempty"`
 }
 
 // Picked is a folder chosen in the folder picker.
@@ -347,6 +349,7 @@ type InstallRequest struct {
 	Domain  string            `json:"domain"`  // its web address, when Net is "domain"
 	Limits  *Limits           `json:"limits"`  // memory and CPU it may use
 	Ports   map[string]int    `json:"ports"`   // taken ports of an app run as written, given another number
+	Mounts  []AppMount        `json:"mounts"`  // folders from a recipe (shared folders, its own, temporary)
 }
 
 var idRe = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -461,7 +464,11 @@ func (m *Manager) Install(req InstallRequest, userID int64) (*Job, error) {
 	} else {
 		req.Ports = nil
 	}
-	settings, _ := json.Marshal(AppSettings{Env: env, GPU: req.GPU, Desired: "running", Net: req.Net, Outside: req.Outside, Limits: req.Limits, Domain: req.Domain, Ports: req.Ports, NoBackup: m.c.Setting("backup.newApps") == "off"})
+	mounts, err := m.cleanMounts(req.Mounts)
+	if err != nil {
+		return nil, err
+	}
+	settings, _ := json.Marshal(AppSettings{Env: env, GPU: req.GPU, Desired: "running", Net: req.Net, Outside: req.Outside, Limits: req.Limits, Domain: req.Domain, Ports: req.Ports, Mounts: mounts, NoBackup: m.c.Setting("backup.newApps") == "off"})
 	fj, _ := json.Marshal(folders)
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
@@ -687,6 +694,9 @@ func (m *Manager) writeCompose(id string, firstTime bool) error {
 			}
 		}
 		in.Folders[key] = real
+	}
+	if in.Mounts, err = m.mountPaths(a); err != nil {
+		return err
 	}
 	// Starting files that come with the catalog app (Runtipi's "data" folder).
 	if firstTime && in.Custom == nil {
@@ -1096,6 +1106,10 @@ func (m *Manager) Start(id string) error {
 			m.setState(id, "waiting")
 			return nil
 		}
+	}
+	// its temporary folders start empty (not while it runs: it is using them)
+	if a.State != "running" {
+		m.clearTemp(a)
 	}
 	if err := m.writeCompose(id, false); err != nil {
 		return err

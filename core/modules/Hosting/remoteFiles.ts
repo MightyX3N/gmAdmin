@@ -23,6 +23,9 @@ export type RemoteStat = {
     size: number;
     mtimeMs: number;
     mode: number;
+    /** an app's folder that isn't its own (a shared folder from its recipe, or on the NAS); read-only: can't be changed */
+    shared?: boolean;
+    readOnly?: boolean;
 };
 
 /** The current server, when it runs on a node gmAdmin can't reach on disk */
@@ -63,6 +66,8 @@ const toStat = (s: any): RemoteStat => ({
     size: Number(s.size) || 0,
     mtimeMs: Date.parse(s.modified) || 0,
     mode: parseInt(String(s.mode_bits ?? '644'), 8) || 0o644,
+    shared: !!s.shared || undefined,
+    readOnly: !!s.read_only || undefined,
 });
 
 export const remoteList = async (t: RemoteTarget, dir: string) => {

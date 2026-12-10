@@ -12,7 +12,7 @@ type FreeSettings = {
     unused: 'reset' | 'carry', carryMax: number, whenUp: 'stop' | 'credits', needEmail: boolean, needLinked: boolean, notPaying: boolean,
     games: number[] | null, removeAfterDays: number,
 };
-type FreeResp = { settings: FreeSettings, plans: { id: number, name: string, gives: string[], locked: boolean }[], games: { id: number, name: string }[] };
+type FreeResp = { settings: FreeSettings, emailReady: boolean, plans: { id: number, name: string, gives: string[], locked: boolean }[], games: { id: number, name: string }[] };
 
 const hours = (min: number) => String(+(min / 60).toFixed(2));
 const PER_WORD = { day: 'day', week: 'week', month: 'month' } as const;
@@ -94,7 +94,8 @@ export default function HostFreePage() {
                 </div>
             </Section>
             <Section title="Who can get one">
-                <CheckRow checked={s.needEmail} onChange={(v) => set({ needEmail: v })} title="Email checked" />
+                <CheckRow checked={s.needEmail} onChange={(v) => set({ needEmail: v })} title="Email checked"
+                    hint={data.emailReady ? 'You can also tick Email checked on an account yourself.' : 'Can\'t be used yet: gmAdmin can\'t send the link until email is set up in Settings → Email. Until then it doesn\'t stop anyone. You can also tick Email checked on an account yourself.'} />
                 <CheckRow checked={s.needLinked} onChange={(v) => set({ needLinked: v })} title="Steam or Discord linked" hint="Makes it harder to make many accounts." />
                 <CheckRow checked={s.notPaying} onChange={(v) => set({ notPaying: v })} title="Not for accounts that already pay for a plan" />
                 <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">

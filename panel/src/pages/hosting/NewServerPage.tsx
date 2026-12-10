@@ -13,7 +13,8 @@ import AppStorePicker from "@/pages/apps/AppStorePicker";
 import { switchServer } from "@/lib/currentServer";
 import { LocalNodeDialog, type LocalNodeState } from "./NodesPage";
 import type { RecipeInfo } from "@/pages/gmadmin/WelcomePage";
-import PlanPicker, { choiceCost, choiceLimits, choiceName, choiceNodes, type PlanChoice, type PlansOffer } from "@/pages/billing/PlanPicker";
+import PlanPicker, { choiceCost, choiceLimits, choiceName, choiceNodes, limitOffer, type PlanChoice, type PlansOffer } from "@/pages/billing/PlanPicker";
+import { RecipeFolders, type SlotPick } from "./RecipeFolders";
 import { num, PERIODS, type Period } from "@/pages/billing/bits";
 
 /**
@@ -192,13 +193,22 @@ export default function NewServerPage() {
     const [ownerId, setOwnerId] = useState<number | null>(null);
     const usePlans = !isFull && !!accountSwr.data?.plansInUse;
     const offerSwr = useApi<PlansOffer>(usePlans ? `/gmadmin/plans${ownerId ? `?owner=${ownerId}` : ''}` : null, { keepPreviousData: true });
-    const offer = offerSwr.data;
+    const [recipe, setRecipe] = useState<RecipeInfo | null>(null);
+    //a recipe for some plans only: only those are offered with it
+    const offer = useMemo(() => offerSwr.data && limitOffer(offerSwr.data, recipe?.plans), [offerSwr.data, recipe?.id]);
+    const [picks, setPicks] = useState<Record<string, SlotPick>>({});
     const [period, setPeriod] = useState<Period>('month');
     const [choice, setChoice] = useState<PlanChoice | null>(null);
     useEffect(() => {
         if (!offer) return;
         const offered = PERIODS.filter((p) => offer.plans.some((pl) => pl.prices[p] !== undefined));
         if (offered.length && !offered.includes(period)) setPeriod(offered.includes('month') ? 'month' : offered[0]);
+        //the account's own pool comes first; a choice the recipe doesn't allow is dropped
+        if (choice?.kind === 'pool' && !offer.pool) setChoice(null);
+        else if (choice?.kind === 'free' && !offer.free) setChoice(null);
+        else if (choice?.kind === 'new' && !offer.plans.some((p) => p.id === choice.planId)) setChoice(null);
+        else if (choice?.kind === 'sub' && !offer.withRoom.some((x) => x.id === choice.id)) setChoice(null);
+        else if (offer.pool && !choice) setChoice({ kind: 'pool' });
     }, [offer]);
     const pool = !isFull && !usePlans ? accountSwr.data?.pool : undefined;
     const [game, setGame] = useState<Game | null>(null);
@@ -212,7 +222,6 @@ export default function NewServerPage() {
     const [env, setEnv] = useState<Record<string, string>>({});
     const [busy, setBusy] = useState(false);
     const recipes = useApi<RecipeInfo[]>('/gmadmin/recipes').data ?? [];
-    const [recipe, setRecipe] = useState<RecipeInfo | null>(null);
     const nodes = (nodesSwr.data ?? []).filter((n) => n.acceptsNew);
 
     const pick = async (picked: PickableGame, withRecipe: RecipeInfo | null = null) => {
@@ -261,7 +270,7 @@ export default function NewServerPage() {
     //a plan gives the server its RAM and CPU; storage is shared out between the servers the plan has room for
     const limits = offer ? choiceLimits(offer, choice) : null;
     useEffect(() => {
-        if (!limits || !game) return;
+        if (!limits || !game || choice?.kind === 'pool') return;
         if (limits.memory !== null) setMemory(limits.memory);
         if (limits.disk !== null) setDisk(limits.servers && limits.servers > 1 ? Math.floor(limits.disk / limits.servers) : limits.disk);
         setCpu(String(limits.cpu ?? 0));
@@ -275,6 +284,7 @@ export default function NewServerPage() {
         if (!game) return;
         setBusy(true);
         const planPart = !usePlans || !choice ? {}
+            : choice.kind === 'pool' ? { pool: true }
             : choice.kind === 'sub' ? { subscriptionId: choice.id }
                 : choice.kind === 'free' ? { planId: offer?.free?.planId, period: 'free' }
                     : { planId: choice.planId, period };
@@ -282,13 +292,14 @@ export default function NewServerPage() {
             where: 'node', name, gameId: game.id, memory, disk, cpu: Number(cpu) || 0, image,
             environment: env, nodeId: nodeId || undefined, startOnCompletion: startAfter, recipe: recipe?.id,
             ownerId: ownerId ?? undefined, ...planPart,
+            folders: recipe?.slots?.length ? picks : undefined,
         }, 'Server created, it is installing now.');
         setBusy(false);
         //open the new server: its console shows the install
         if (out?.id) switchServer(out.id, '/server/console');
     };
 
-    const fmt = (mb: number | null) => mb ? (mb >= 1024 ? `${+(mb / 1024).toFixed(1)} GB` : `${mb} MB`) : 'no limit';
+    const fmt = (mb: number | null) => mb ? (mb >= 1024 ? `${+(mb / 1024).toFixed(1)} GB` : `${mb} MB`) : mb === 0 ? '0 MB' : 'no limit';
     const nodeName = nodeId ? nodes.find((n) => n.id === nodeId)?.name : null;
 
     if (accountSwr.isLoading || gamesSwr.isLoading || nodesSwr.isLoading) {
@@ -318,6 +329,7 @@ export default function NewServerPage() {
             <PageHeading title={recipe?.name ?? game.name} sub={usePlans ? `${game.name} · pick a plan` : recipe ? `${game.name} · ${recipe.description}` : game.description} />
             {usePlans && (!offer ? <div className="flex justify-center py-6"><Loader2Icon className="size-5 animate-spin text-muted-foreground" /></div>
                 : <PlanPicker offer={offer} gameId={game.id} period={period} setPeriod={setPeriod} choice={choice} setChoice={setChoice} />)}
+            {usePlans && recipe?.plans && <p className="text-xs text-muted-foreground m-0" data-testid="recipe-plans-note">{recipe.name} is only for {offer?.plans.map((p) => p.name).concat(offer?.withRoom.map((x) => x.name) ?? []).filter((v, i, a) => a.indexOf(v) === i).join(' or ') || 'plans you can\'t pick here'}.</p>}
             <Section title="Server">
                 <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
                     <Field label="Name">
@@ -353,8 +365,12 @@ export default function NewServerPage() {
                     Start it when the install finished
                 </label>
             </Section>
+            {recipe?.slots?.length ? (
+                <RecipeFolders slots={recipe.slots} fixed={recipe.fixed ?? {}} forApp={false} isHost={isFull} who="the server" value={picks} onChange={setPicks} />
+            ) : null}
             {(!usePlans || (limits && (limits.servers === null || limits.servers > 1))) && <Section title="Resources">
-                {usePlans && limits && <p className="text-xs text-muted-foreground m-0">The plan has {fmt(limits.memory)} RAM and {fmt(limits.disk)} storage for this server. RAM only counts while a server runs.</p>}
+                {usePlans && limits && choice?.kind === 'pool' && <p className="text-xs text-muted-foreground m-0">Your pool has {limits.memory === null ? 'no limit on' : fmt(limits.memory) || '0 MB'} RAM and {limits.disk === null ? 'no limit on' : fmt(limits.disk) || '0 MB'} storage left. RAM only counts while a server runs.</p>}
+                {usePlans && limits && choice?.kind !== 'pool' && <p className="text-xs text-muted-foreground m-0">The plan has {fmt(limits.memory)} RAM and {fmt(limits.disk)} storage for this server. RAM only counts while a server runs.</p>}
                 <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
                     <Field label="RAM" hint={<>{capFirst(minText(game.minimums.memory, game.measured?.memory))}.</>}>
                         <SizeInput value={memory} onChange={setMemory} />
@@ -376,7 +392,7 @@ export default function NewServerPage() {
                 {usePlans && offer ? (
                     <div className="flex-1 min-w-[220px] text-sm">
                         {choice ? <>
-                            <b>{choiceName(offer, choice)}</b> · {choice.kind === 'new' ? `${num(cost)} ${offer.name} now` : choice.kind === 'free' ? 'Free' : 'Already paid'}.
+                            <b>{choiceName(offer, choice)}</b> · {choice.kind === 'new' ? `${num(cost)} ${offer.name} now` : choice.kind === 'free' ? 'Free' : choice.kind === 'pool' ? 'No credits' : 'Already paid'}.
                             {' '}{ownerId ? `${offer.owner.username} has` : 'You have'} {num(offer.credits.total)} {offer.name}{choice.kind === 'new' ? <>; <span>{num(Math.max(0, offer.credits.total - cost))}</span> left after</> : null}.
                         </> : 'Pick a plan above.'}
                     </div>

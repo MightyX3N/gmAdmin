@@ -232,6 +232,7 @@ export default () => {
     router.post('/gmadmin/servers/:id/remove', apiAuthMw, routes.gmadmin_serversRemove);
     router.get('/gmadmin/welcome', apiAuthMw, routes.gmadmin_welcomeGet);
     router.get('/gmadmin/recipes', apiAuthMw, routes.gmadmin_recipesList);
+    router.get('/gmadmin/shared-folders', apiAuthMw, routes.gmadmin_sharedFoldersList);
     router.post('/gmadmin/welcome', apiAuthMw, routes.gmadmin_welcomeDone);
     router.get('/gmadmin/node-server', apiAuthMw, routes.gmadmin_nodeServerGet);
     router.get('/gmadmin/restarts', apiAuthMw, routes.gmadmin_restartsGet);
@@ -243,6 +244,7 @@ export default () => {
     router.post('/gmadmin/content/install', apiAuthMw, routes.gmadmin_contentInstall);
     router.post('/gmadmin/content/remove', apiAuthMw, routes.gmadmin_contentRemove);
     router.post('/gmadmin/admins/hosting', apiAuthMw, routes.gmadmin_adminHostingSet);
+    router.post('/gmadmin/admins/email', apiAuthMw, routes.gmadmin_adminEmailSet);
     router.get('/gmadmin/account', apiAuthMw, routes.gmadmin_accountGet);
     router.post('/gmadmin/account/email', apiAuthMw, routes.gmadmin_accountEmail);
     router.post('/gmadmin/account/email/check', apiAuthMw, routes.gmadmin_accountEmailCheck);

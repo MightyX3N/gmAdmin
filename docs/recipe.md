@@ -74,6 +74,9 @@ gmAdmin ships the ones in the `recipes` folder, listed in `recipes/index.json`, 
 - `game`: the game library file the recipe is for, like `games-steamcmd/gmod/egg-garrys-mod.yaml` or `minecraft/java/paper/egg-paper.yaml`. The **Game library → Add from library** dialog shows them. If the game isn't added yet, making a server with the recipe adds it.
 - `variables`: values for the game's settings (the egg's variables). They're filled in on the new server form and can still be changed there.
 - `tasks`: the steps, see below.
+- `readonly-folders`, `readwrite-folders`, `temp-folders`: folders the server gets, see [Folders](#folders).
+- `plan-only`: the plans (by name) that may use the recipe, like `plan-only: [Plus]`. The host can change it on the
+  recipe's Edit page (**Which plans can use it**); the host can always use it.
 
 For Garry's Mod, gmAdmin starts the server with its own settings, taken from `GAMEMODE`, `SRCDS_MAP`, `MAX_PLAYERS`, `TICKRATE`, `WORKSHOP_ID` and `STEAM_ACC` when the server is made. They can be changed later in *Settings > Game Server*.
 
@@ -188,6 +191,33 @@ Garry's Mod: adds Workshop items or collections to the server's Workshop list. g
   ids: [557962238, 557962280]
 ```
 
+## Folders
+
+A recipe can give the server (or app) folders, each with a name and where it is seen inside:
+
+```yaml
+readonly-folders:              # it can only read them
+  modpack: { to: /home/container/mods, ask: Modpack }
+readwrite-folders:             # it can change what's in them
+  backups: { to: /home/container/backups, ask: Backups }
+temp-folders:                  # emptied every time it starts, not backed up
+  cache: { to: /home/container/cache, ask: Cache }
+```
+
+Each read-only or read-and-write folder is filled with one of the host's **shared folders** (Host area → Shared
+folders: a folder on a machine, or one of its network folders, shared read-only or read and write) or a new folder of
+its own. A read-and-write folder only takes a shared folder the host shares read and write. On the recipe's Edit page
+the host says what each folder is filled with: a shared folder (fixed: accounts can't change it), **Ask when it's
+added** (the person adding it picks a shared folder that fits, or a new folder), or a new folder of its own.
+
+- A server or app that gets a shared folder goes on that folder's machine.
+- For a game server, `to` is inside the container; a folder of its own has to be inside its folder
+  (`/home/container/...`) and is a normal folder there (the server can change it). Shared and temporary folders are
+  mounted by Wings; the server's Files page shows them (a read-only one with a lock, its files can be downloaded).
+- For an app, a folder of its own is in its own storage (`folders/<name>` on its Files page, backed up with it);
+  in a `readonly-folders` slot the app can only read it, and you fill it on the Files page. Temporary ones are
+  emptied when it is started from gmAdmin.
+
 ## How the steps run
 
 The install container is the game's own (Debian or Alpine based), so steps are turned into plain shell that works in both, using `curl`, `tar`, `unzip`, `awk` and, when there is one, `git`. The game's install script runs first, unchanged, and the recipe only runs when it worked.
@@ -204,22 +234,25 @@ shows in **Add server → Apps → Ready-made**. App recipes have no steps; they
   `type`: `movies`, `tvshows`, `music`, `mixed`..., `folder`: one of the made folders). The person adding it gives
   Jellyfin's admin name and password; gmAdmin does the setup wizard through Jellyfin's API, then adds the libraries.
 
-App recipes with folders are for the host (accounts don't pick folders on the host's machine).
+App recipes with `folders` are for the host (accounts don't pick folders on the host's machine). App recipes with
+[`readonly-folders` / `readwrite-folders` / `temp-folders`](#folders) are for accounts too: their folders are the
+host's shared folders or their own. A library can be on one of those (`slot:` instead of `folder:`).
 
 ```yaml
 $engine: 4
 name: Jellyfin with your media
-description: Films, Series and Music in a network folder, ready as Jellyfin's libraries.
+description: Films, Series and Music as Jellyfin's libraries, from your shared folders or folders of its own.
 app: jellyfin
-folders:
-  "${ROOT_FOLDER_HOST}/media/data":
-    ask: Network folder for your media
-    make: [Films, Series, Music]
-    inside: /media/data
+readonly-folders:
+  films: { to: /media/films, ask: Films }
+  series: { to: /media/series, ask: Series }
+  music: { to: /media/music, ask: Music }
+temp-folders:
+  transcodes: { to: /config/cache/transcodes, ask: Transcodes }
 setup:
   jellyfin:
     libraries:
-      - { name: Films, type: movies, folder: Films }
-      - { name: Series, type: tvshows, folder: Series }
-      - { name: Music, type: music, folder: Music }
+      - { name: Films, type: movies, slot: films }
+      - { name: Series, type: tvshows, slot: series }
+      - { name: Music, type: music, slot: music }
 ```

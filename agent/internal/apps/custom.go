@@ -389,6 +389,7 @@ type CustomRequest struct {
 	Tell    []string          `json:"tell"`    // settings ("part/NAME") that are given its address
 	Outside []string          `json:"outside"` // the ports reached from outside (none given: all)
 	Limits  *Limits           `json:"limits"`  // memory and CPU it may use
+	Mounts  []AppMount        `json:"mounts"`  // folders from a recipe (shared folders, its own, temporary)
 	Domain  string            `json:"domain"`  // its web address, when Net is "domain"
 	Ports   map[string]int    `json:"ports"`   // published ports that are taken here, given another number ("8090/tcp": 8091)
 }
@@ -552,7 +553,11 @@ func (m *Manager) InstallCustom(req CustomRequest, userID int64) (*Job, error) {
 		}
 		req.Domain = d
 	}
-	settings, _ := json.Marshal(AppSettings{Env: cleanEnv(req.Env), Desired: "running", Version: "custom", Net: req.Net, Tell: req.Tell, Outside: req.Outside, Limits: req.Limits, Domain: req.Domain, NoBackup: m.c.Setting("backup.newApps") == "off"})
+	mounts, err := m.cleanMounts(req.Mounts)
+	if err != nil {
+		return nil, err
+	}
+	settings, _ := json.Marshal(AppSettings{Env: cleanEnv(req.Env), Desired: "running", Version: "custom", Net: req.Net, Tell: req.Tell, Outside: req.Outside, Limits: req.Limits, Domain: req.Domain, Mounts: mounts, NoBackup: m.c.Setting("backup.newApps") == "off"})
 	fj, _ := json.Marshal(folders)
 	if _, err := m.c.DB.Exec(`INSERT INTO apps(id,store_id,catalog,name,port,state,settings,folders,installed_by,created) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 		id, "custom", "custom", req.Name, port, "installing", string(settings), string(fj), userID, time.Now().Unix()); err != nil {
@@ -613,7 +618,7 @@ func (m *Manager) CustomSource(id string) (*CustomRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	req := &CustomRequest{Name: a.Name, Compose: string(b), Page: cfg.Custom.Page, Folders: a.Folders, Env: a.Settings.Env, Net: a.NetOf(), Tell: a.Settings.Tell, Outside: a.Settings.Outside, Files: map[string]string{}, Limits: a.Settings.Limits, Domain: a.Settings.Domain}
+	req := &CustomRequest{Name: a.Name, Compose: string(b), Page: cfg.Custom.Page, Folders: a.Folders, Env: a.Settings.Env, Net: a.NetOf(), Tell: a.Settings.Tell, Outside: a.Settings.Outside, Files: map[string]string{}, Limits: a.Settings.Limits, Domain: a.Settings.Domain, Mounts: a.Settings.Mounts}
 	if fb, err := os.ReadFile(filepath.Join(m.recipeDir(id), "files.json")); err == nil {
 		_ = json.Unmarshal(fb, &req.Files)
 	}

@@ -95,6 +95,7 @@ export {
     welcomeGet as gmadmin_welcomeGet,
     welcomeDone as gmadmin_welcomeDone,
     recipesList as gmadmin_recipesList,
+    sharedFoldersList as gmadmin_sharedFoldersList,
     serverHistoryGet as gmadmin_serverHistory,
 } from './gmadmin/servers';
 export {
@@ -115,6 +116,7 @@ export {
     accountApiKeyAdd as gmadmin_accountApiKeyAdd,
     accountApiKeyDelete as gmadmin_accountApiKeyDelete,
     adminHostingSet as gmadmin_adminHostingSet,
+    adminEmailSet as gmadmin_adminEmailSet,
 } from './gmadmin/account';
 export {
     filesList as gmadmin_filesList,

@@ -11,6 +11,7 @@
  *   a grace period, or keep them but they can't start.
  */
 import { defaultCurrency } from './currency';
+import { emailReady } from './email';
 import crypto from 'node:crypto';
 import consoleFactory from '@lib/console';
 import { all, getSetting, one, run, setSetting, tx } from './db';
@@ -873,7 +874,8 @@ export const freeServerBlocked = (user: UserRow & { email_checked?: number }, ga
     const have = one<{ n: number }>(`SELECT COUNT(*) AS n FROM servers s JOIN subscriptions b ON b.id = s.subscription_id
         WHERE b.user_id = ? AND b.period = 'free'`, user.id)?.n ?? 0;
     if (have >= s.perAccount) return `You have ${have} free server${have === 1 ? '' : 's'}, the most you can have.`;
-    if (s.needEmail && !user.email_checked) return 'Check your email first (Your account).';
+    //a checked email can't be asked for while gmAdmin can't send the link (the host can still tick it on the account)
+    if (s.needEmail && !user.email_checked && emailReady()) return 'Check your email first (Your account).';
     if (s.needLinked) {
         const admin = txCore.adminStore.getAdminByName(user.username);
         if (!admin?.providers?.citizenfx && !admin?.providers?.steam && !admin?.providers?.discord) return 'Link Steam or Discord to your account first (Your account).';

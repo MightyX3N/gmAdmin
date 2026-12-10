@@ -69,6 +69,7 @@ import OwnAppSetupPage from '@/pages/apps/OwnAppSetupPage';
 import NewAppSetupPage from "@/pages/apps/NewAppSetupPage";
 import HostAppsPage from "@/pages/apps/HostAppsPage";
 import HostStoragePage from "@/pages/apps/HostStoragePage";
+import HostSharedPage from "@/pages/host/HostSharedPage";
 import HostSharePage from "@/pages/apps/HostSharePage";
 import HostAssistantPage from "@/pages/assistant/HostAssistantPage";
 import SteamLinkPage from "@/pages/auth/SteamLinkPage";
@@ -127,6 +128,7 @@ const allRoutes: RouteType[] = [
     { path: '/host/apps', title: 'App library', permission: 'all_permissions', Page: <HostAppsPage /> },
     { path: '/host/import', title: 'Import from ZeroOS', permission: 'all_permissions', Page: <HostImportPage /> },
     { path: '/host/storage', title: 'Network folders & storage', permission: 'all_permissions', Page: <HostStoragePage /> },
+    { path: '/host/shared', title: 'Shared folders', permission: 'all_permissions', Page: <HostSharedPage /> },
     { path: '/host/sharing', title: 'Sharing online', permission: 'all_permissions', Page: <HostSharePage /> },
     { path: '/host/assistant', title: 'Assistant', permission: 'all_permissions', Page: <HostAssistantPage /> },
     {

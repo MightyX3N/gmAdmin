@@ -16,7 +16,7 @@
     {
         "id": "jellyfin-media",
         "name": "Jellyfin with your media",
-        "description": "Films, Series and Music in a network folder, ready as Jellyfin's libraries.",
+        "description": "Films, Series and Music as Jellyfin's libraries, from your shared folders or folders of its own.",
         "url": "builtin:jellyfin-media.yaml",
         "app": "jellyfin"
     }

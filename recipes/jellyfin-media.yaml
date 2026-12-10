@@ -1,21 +1,24 @@
 $engine: 4
 name: Jellyfin with your media
 author: gmAdmin
-description: Films, Series and Music in a network folder, ready as Jellyfin's libraries.
+description: Films, Series and Music as Jellyfin's libraries, from your shared folders or folders of its own.
 # the app from the app stores (its store id)
 app: jellyfin
 
-# Jellyfin's media folder is a folder you pick (a network folder, usually); these folders are made in it if missing
-folders:
-  "${ROOT_FOLDER_HOST}/media/data":
-    ask: Network folder for your media
-    make: [Films, Series, Music]
-    inside: /media/data
+# Jellyfin only reads its media. Each one is a shared folder of the host, or a new folder of its own
+# (filled on the app's Files page, under folders/)
+readonly-folders:
+  films: { to: /media/films, ask: Films }
+  series: { to: /media/series, ask: Series }
+  music: { to: /media/music, ask: Music }
+# what it makes while it plays (converted video): emptied every time it starts, not backed up
+temp-folders:
+  transcodes: { to: /config/cache/transcodes, ask: Transcodes }
 
 # gmAdmin does Jellyfin's first-time setup: the admin you give, and these libraries
 setup:
   jellyfin:
     libraries:
-      - { name: Films, type: movies, folder: Films }
-      - { name: Series, type: tvshows, folder: Series }
-      - { name: Music, type: music, folder: Music }
+      - { name: Films, type: movies, slot: films }
+      - { name: Series, type: tvshows, slot: series }
+      - { name: Music, type: music, slot: music }

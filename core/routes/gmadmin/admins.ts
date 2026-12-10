@@ -4,7 +4,8 @@ import { serverContext } from '@lib/serverContext';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { GLOBAL_ONLY_PERMS } from '@modules/AdminStore';
 import { defaultLimits, findHostingUser, hostingEnabled, poolPublic } from '@modules/Hosting/accounts';
-import { balanceOf, creditSettings, getPlan, PERIOD_LABEL, subsOf } from '@modules/Hosting/billing';
+import { balanceOf, creditSettings, getPlan, PERIOD_LABEL, subLimits, subsOf, subUsage } from '@modules/Hosting/billing';
+import { emailOf, emailReady } from '@modules/Hosting/email';
 const console = consoleFactory(modulename);
 
 //Shown with a warning in the panel
@@ -45,9 +46,15 @@ export const adminsList = async (ctx: AuthedCtx) => {
                 const plan = getPlan(s.plan_id);
                 const period = s.period === 'free' ? 'free' : s.period === 'host' ? 'from the host' : s.period === 'external' ? 'paid elsewhere' : PERIOD_LABEL[s.period];
                 const graceLeft = s.status === 'unpaid' && s.unpaid_since ? Math.max(0, Math.ceil((s.unpaid_since + settings.graceDays * 86_400_000 - Date.now()) / 86_400_000)) : null;
-                return { name: plan?.name ?? '?', period, unpaid: s.status === 'unpaid', graceLeft };
+                const lim = plan ? subLimits(s) : { servers: null };
+                return {
+                    id: s.id, name: plan?.name ?? '?', period, unpaid: s.status === 'unpaid', graceLeft,
+                    //for the host's account editor: its servers and how long it runs
+                    servers: subUsage(s.id).servers, serversMax: lim.servers, paidUntil: s.paid_until ?? null,
+                };
             });
-            return { userId: u.id, credits: balanceOf(u.id).total, subs };
+            //email: the host can type it and say it's checked (no link needed)
+            return { userId: u.id, credits: balanceOf(u.id).total, subs, email: emailOf(u), emailChecked: !!(u as any).email_checked };
         })(),
     }));
     const permissions = Object.entries(txCore.adminStore.getPermissionsList() as Record<string, string>).map(([id, label]) => ({
@@ -65,6 +72,6 @@ export const adminsList = async (ctx: AuthedCtx) => {
         isFullAdmin: ctx.admin.isFullAdmin,
         myPermissions: ctx.admin.globalPermissions,
         myServers: ctx.admin.isFullAdmin ? null : ctx.admin.serverPermissions ?? null,
-        hosting: hosting ? { defaults: defaultLimits() } : null,
+        hosting: hosting ? { defaults: defaultLimits(), emailReady: emailReady() } : null,
     });
 };

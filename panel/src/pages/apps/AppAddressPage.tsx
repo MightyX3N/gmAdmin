@@ -80,9 +80,9 @@ export default function AppAddressPage() {
         swr.mutate();
     };
     const addPort = async () => {
-        if (!adding) return setAdding({ service: services[0] ?? '', container: '', proto: 'tcp' });
+        if (!adding) { setAdding({ service: services[0] ?? '', container: '', proto: 'tcp' }); return; }
         const inside = Number(adding.container);
-        if (!adding.service || !inside) return txToast.error({ title: 'Error', msg: 'Pick the part of the app and its port inside.' });
+        if (!adding.service || !inside) { txToast.error({ title: 'Error', msg: 'Pick the part of the app and its port inside.' }); return; }
         const out = await checkPort({ near: inside, proto: adding.proto, app: id }).catch(() => null);
         setRows([...rows, { key: `n${Date.now()}`, what: adding.service, port: String(out?.free || inside), proto: adding.proto.toUpperCase(), inside: String(inside), added: true }]);
         setAdding(null);

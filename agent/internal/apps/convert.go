@@ -188,6 +188,78 @@ type buildInput struct {
 	Extra     map[string][]string          // per part: ports added for playit, on this computer only
 	Tell      map[string]map[string]string // per part: settings that tell the app its address
 	Limits    *Limits                      // memory and CPU the app may use
+	Mounts    []HostMount                  // folders from a recipe, on the main part
+}
+
+// HostMount is one folder a recipe gives the app, as a path on this machine.
+type HostMount struct {
+	Src, Dst string
+	RO       bool
+}
+
+func (m HostMount) spec() string {
+	if m.RO {
+		return m.Src + ":" + m.Dst + ":ro"
+	}
+	return m.Src + ":" + m.Dst
+}
+
+// withMounts adds the recipe's folders to a part's volumes; one written for the same place inside gives way.
+func withMounts(vols []any, mounts []HostMount) []any {
+	if len(mounts) == 0 {
+		return vols
+	}
+	taken := map[string]bool{}
+	for _, m := range mounts {
+		taken[m.Dst] = true
+	}
+	var out []any
+	for _, v := range vols {
+		inside := ""
+		switch x := v.(type) {
+		case string:
+			if parts := strings.Split(x, ":"); len(parts) >= 2 {
+				inside = parts[1]
+			}
+		case map[string]any:
+			inside, _ = x["target"].(string)
+		}
+		if taken[strings.TrimRight(inside, "/")] {
+			continue
+		}
+		out = append(out, v)
+	}
+	for _, m := range mounts {
+		out = append(out, m.spec())
+	}
+	return out
+}
+
+// mainName is the app's main part: the one Runtipi marks, the page's, or the only one.
+func (p *composePlan) mainName(in buildInput) string {
+	if p.yamlDoc == nil {
+		return ""
+	}
+	services, _ := p.yamlDoc["services"].(map[string]any)
+	names := make([]string, 0, len(services))
+	for n, s := range services {
+		names = append(names, n)
+		sm, _ := s.(map[string]any)
+		x, _ := sm["x-runtipi"].(map[string]any)
+		if main, _ := x["is_main"].(bool); main {
+			return n
+		}
+	}
+	if in.Custom != nil && in.Custom.Page.Service != "" {
+		if _, ok := services[in.Custom.Page.Service]; ok {
+			return in.Custom.Page.Service
+		}
+	}
+	sort.Strings(names)
+	if len(names) > 0 {
+		return names[0]
+	}
+	return ""
 }
 
 var varRe = regexp.MustCompile(`\$\{([A-Za-z0-9_]+)(:-[^}]*)?\}`)
@@ -439,7 +511,7 @@ func (p *composePlan) buildFromJSON(in buildInput) map[string]any {
 		if env := parseEnv(s.Environment); len(env) > 0 {
 			svc["environment"] = env
 		}
-		var vols []string
+		var vols []any
 		for _, v := range s.Volumes {
 			// The path inside may name the app's folder too: a few apps (ones that
 			// start containers themselves) need it at the same place inside and out.
@@ -448,6 +520,9 @@ func (p *composePlan) buildFromJSON(in buildInput) map[string]any {
 				spec += ":ro"
 			}
 			vols = append(vols, spec)
+		}
+		if s.IsMain {
+			vols = withMounts(vols, in.Mounts)
 		}
 		if len(vols) > 0 {
 			svc["volumes"] = vols
@@ -571,7 +646,8 @@ func (p *composePlan) buildFromYAML(in buildInput) map[string]any {
 	delete(doc, "version")
 	delete(doc, "x-runtipi")
 	services := doc["services"].(map[string]any)
-	for _, s := range services {
+	mainSvc := p.mainName(in)
+	for name, s := range services {
 		svc, ok := s.(map[string]any)
 		if !ok {
 			continue
@@ -610,6 +686,10 @@ func (p *composePlan) buildFromYAML(in buildInput) map[string]any {
 				}
 			}
 		}
+		if name == mainSvc && len(in.Mounts) > 0 {
+			vols, _ := svc["volumes"].([]any)
+			svc["volumes"] = withMounts(vols, in.Mounts)
+		}
 	}
 	return doc
 }
@@ -638,6 +718,7 @@ func (p *composePlan) customOverride(in buildInput) map[string]any {
 	if in.LAN != nil {
 		lanSvc = p.lanService(in)
 	}
+	mainSvc := p.mainName(in)
 	for _, name := range names {
 		svc, _ := services[name].(map[string]any)
 		o := map[string]any{"labels": map[string]any{"gmadmin.app": in.AppID}}
@@ -702,6 +783,14 @@ func (p *composePlan) customOverride(in buildInput) map[string]any {
 			if len(moved) > 0 {
 				o["volumes"] = moved // compose puts these in place of the ones for the same place inside
 			}
+		}
+		// the recipe's folders, on the main part (compose puts them in place of one for the same place inside)
+		if name == mainSvc && len(in.Mounts) > 0 {
+			moved, _ := o["volumes"].([]any)
+			for _, m := range in.Mounts {
+				moved = append(moved, m.spec())
+			}
+			o["volumes"] = moved
 		}
 		if env := in.Tell[name]; len(env) > 0 {
 			e := map[string]any{}

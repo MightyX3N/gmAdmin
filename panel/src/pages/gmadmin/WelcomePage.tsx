@@ -1,3 +1,4 @@
+import type { Slot } from '@/pages/hosting/RecipeFolders';
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { CheckCircle2Icon, Loader2Icon, UserIcon, UsersIcon } from "lucide-react";
@@ -19,6 +20,8 @@ export type RecipeInfo = {
     id: string, name: string, description: string, author: string,
     variables: Record<string, string>,
     game: { uuid: string, name: string, file: string, id: number | null },
+    /** its folders, what the host set for them, the plans it is for (null: every plan) */
+    slots?: Slot[], fixed?: Record<string, 'ask' | 'own' | number>, plans?: number[] | null,
 };
 type Who = 'me' | 'hosting';
 

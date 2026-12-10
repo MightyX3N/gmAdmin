@@ -28,7 +28,8 @@ const nasPrefix = "Network - "
 // fileRoot is where one app's files are.
 type fileRoot struct {
 	own string            // the app's own data folder
-	nas map[string]string // top-level name -> a picked folder on the NAS
+	nas map[string]string // top-level name -> a picked folder on the NAS, or a shared folder from a recipe
+	ro  map[string]bool   // those that are read-only (a shared folder the host shares read-only)
 }
 
 func (s *Server) filesOf(id string) (*fileRoot, error) {
@@ -36,7 +37,7 @@ func (s *Server) filesOf(id string) (*fileRoot, error) {
 	if err != nil {
 		return nil, errors.New("No such app.")
 	}
-	fr := &fileRoot{own: filepath.Join(s.C.Cfg.AppsDir(), a.ID, "data"), nas: map[string]string{}}
+	fr := &fileRoot{own: filepath.Join(s.C.Cfg.AppsDir(), a.ID, "data"), nas: map[string]string{}, ro: map[string]bool{}}
 	if err := os.MkdirAll(fr.own, 0o755); err != nil {
 		return nil, err
 	}
@@ -60,7 +61,37 @@ func (s *Server) filesOf(id string) (*fileRoot, error) {
 			fr.nas[name] = real
 		}
 	}
+	// shared folders a recipe gave it: always shown, read-only ones can't be changed here either
+	for _, mt := range s.Apps.FileMounts(a) {
+		name := mt.Name
+		for i := 2; fr.nas[name] != ""; i++ {
+			name = fmt.Sprintf("%s (%d)", mt.Name, i)
+		}
+		fr.nas[name] = mt.Path
+		if mt.ReadOnly {
+			fr.ro[name] = true
+		}
+	}
 	return fr, nil
+}
+
+var errReadOnly = errors.New("That folder is shared by the host as read-only: nothing in it can be changed here.")
+
+// resolveW is resolve for a change: refused in a read-only shared folder, and for a shared or NAS folder itself.
+func (fr *fileRoot) resolveW(rel string, linkItself bool) (abs, base string, err error) {
+	clean := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(rel, "\\", "/")), "/")
+	if clean != "" {
+		parts := strings.SplitN(clean, "/", 2)
+		if _, ok := fr.nas[parts[0]]; ok {
+			if fr.ro[parts[0]] {
+				return "", "", errReadOnly
+			}
+			if len(parts) == 1 && linkItself {
+				return "", "", errors.New("That folder isn't the app's own: it can't be renamed or deleted here.")
+			}
+		}
+	}
+	return fr.resolve(rel, linkItself)
 }
 
 var errOutside = errors.New("That path is outside the app's folder.")
@@ -113,6 +144,8 @@ type wingsStat struct {
 	Size      int64  `json:"size"`
 	Modified  string `json:"modified"`
 	ModeBits  string `json:"mode_bits"`
+	ReadOnly  bool   `json:"read_only,omitempty"` // a shared folder that can't be changed
+	Shared    bool   `json:"shared,omitempty"`    // a folder that isn't the app's own (shared or on the NAS)
 }
 
 func statOf(name, abs string) wingsStat {
@@ -172,6 +205,8 @@ func (s *Server) filesList(w http.ResponseWriter, r *http.Request) {
 		for _, n := range names {
 			st := statOf(n, fr.nas[n])
 			st.Name = n
+			st.ReadOnly = fr.ro[n]
+			st.Shared = true
 			out = append(out, st)
 		}
 	}
@@ -214,7 +249,7 @@ func (s *Server) filesWrite(w http.ResponseWriter, r *http.Request) {
 		filesFail(w, err)
 		return
 	}
-	abs, _, err := fr.resolve(r.URL.Query().Get("file"), false)
+	abs, _, err := fr.resolveW(r.URL.Query().Get("file"), false)
 	if err != nil || abs == fr.own {
 		filesFail(w, errors.Join(err, errors.New("Invalid file name.")))
 		return
@@ -263,7 +298,7 @@ func (s *Server) filesMkdir(w http.ResponseWriter, r *http.Request) {
 		filesFail(w, err)
 		return
 	}
-	abs, _, err := fr.resolve(path.Join(in.Path, in.Name), false)
+	abs, _, err := fr.resolveW(path.Join(in.Path, in.Name), false)
 	if err == nil {
 		err = os.MkdirAll(abs, 0o755)
 	}
@@ -306,12 +341,12 @@ func (s *Server) filesRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, f := range in.Files {
-		from, _, err := fr.resolve(path.Join(in.Root, f.From), true)
+		from, _, err := fr.resolveW(path.Join(in.Root, f.From), true)
 		if err != nil {
 			filesFail(w, err)
 			return
 		}
-		to, _, err := fr.resolve(path.Join(in.Root, f.To), false)
+		to, _, err := fr.resolveW(path.Join(in.Root, f.To), false)
 		if err != nil {
 			filesFail(w, err)
 			return
@@ -353,7 +388,7 @@ func (s *Server) filesDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, f := range in.Files {
-		abs, _, err := fr.resolve(path.Join(in.Root, f.Name), true)
+		abs, _, err := fr.resolveW(path.Join(in.Root, f.Name), true)
 		if err != nil {
 			filesFail(w, err)
 			return
@@ -386,7 +421,7 @@ func (s *Server) filesCompress(w http.ResponseWriter, r *http.Request) {
 		filesFail(w, err)
 		return
 	}
-	dir, base, err := fr.resolve(in.Root, false)
+	dir, base, err := fr.resolveW(in.Root, false)
 	if err != nil {
 		filesFail(w, err)
 		return
@@ -466,7 +501,7 @@ func (s *Server) filesDecompress(w http.ResponseWriter, r *http.Request) {
 		filesFail(w, err)
 		return
 	}
-	dir, _, err := fr.resolve(in.Root, false)
+	dir, _, err := fr.resolveW(in.Root, false)
 	if err != nil {
 		filesFail(w, err)
 		return

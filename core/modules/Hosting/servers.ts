@@ -34,16 +34,22 @@ export type UserRow = {
 const RUNNING_STATES = ['starting', 'running', 'stopping'];
 const runningSql = `state IN (${RUNNING_STATES.map((s) => `'${s}'`).join(',')})`;
 
-export const getPoolUsage = (userId: number, excludeServerId = 0) => {
+/** What an account's own pool has in use: its servers and apps that aren't on a plan (apps always run) */
+export const getPoolUsage = (userId: number, excludeServerId = 0, excludeAppId = 0) => {
     const row = one<any>(`SELECT
             COALESCE(SUM(CASE WHEN ${runningSql} THEN memory ELSE 0 END), 0) AS memory,
             COALESCE(SUM(CASE WHEN ${runningSql} THEN cpu ELSE 0 END), 0) AS cpu,
             COALESCE(SUM(disk), 0) AS disk,
             COUNT(*) AS servers
-        FROM servers WHERE owner_id = ? AND id != ?`, userId, excludeServerId);
+        FROM servers WHERE owner_id = ? AND id != ? AND subscription_id IS NULL`, userId, excludeServerId);
+    const apps = one<any>(`SELECT COALESCE(SUM(memory), 0) AS memory, COALESCE(SUM(cpu), 0) AS cpu, COALESCE(SUM(disk), 0) AS disk
+        FROM apps WHERE owner_id = ? AND id != ? AND subscription_id IS NULL`, userId, excludeAppId);
     const ports = one<any>(`SELECT COUNT(*) AS n FROM allocations a JOIN servers s ON s.id = a.server_id
-        WHERE s.owner_id = ? AND s.id != ?`, userId, excludeServerId)?.n ?? 0;
-    return { memory: row.memory as number, cpu: row.cpu as number, disk: row.disk as number, ports: ports as number, servers: row.servers as number };
+        WHERE s.owner_id = ? AND s.id != ? AND s.subscription_id IS NULL`, userId, excludeServerId)?.n ?? 0;
+    return {
+        memory: (row.memory + apps.memory) as number, cpu: (row.cpu + apps.cpu) as number, disk: (row.disk + apps.disk) as number,
+        ports: ports as number, servers: row.servers as number,
+    };
 };
 
 export const getPool = (user: UserRow) => {
@@ -244,6 +250,10 @@ export type CreateInput = {
     recipe?: Recipe;
     /** Paid with this plan of the owner (its resources): see billing.ts */
     subscriptionId?: number;
+    /** The folders its recipe gives it (sharedFolders.ts), already checked */
+    folders?: unknown[];
+    /** It has to go on this machine: a shared folder it gets is there */
+    mustNode?: number;
 };
 
 export const createServer = async (owner: UserRow, input: CreateInput, actor: { user?: UserRow, isAdmin: boolean, ip?: string }) => {
@@ -274,7 +284,12 @@ export const createServer = async (owner: UserRow, input: CreateInput, actor: { 
     const wantedNode = input.nodeId ? getNode(input.nodeId) : undefined;
     const nodeOk = !!wantedNode && (actor.isAdmin || (!!plan && wantedNode.group_id === plan.group_id && !!wantedNode.accepts_new && !wantedNode.whole_user_id));
     if (input.nodeId && !nodeOk) throw new UserError('That node can\'t be picked for this plan.');
-    const chosen = sub && plan
+    const must = input.mustNode ? getNode(input.mustNode) : undefined;
+    if (input.mustNode && !must) throw new UserError('The machine of its shared folder isn\'t there any more.');
+    if (must && plan && !actor.isAdmin && (plan.whole ? sub!.node_id !== must.id : !!plan.group_id && must.group_id !== plan.group_id)) {
+        throw new UserError(`Its shared folder is on ${must.local ? 'this machine' : must.name}, which the ${plan.name} plan doesn't use.`);
+    }
+    const chosen = must ? pickNode(size.disk, totalPorts, must.id, { ownerId: owner.id }) : sub && plan
         ? pickNode(size.disk, totalPorts, plan.whole ? sub.node_id ?? -1 : (nodeOk ? input.nodeId : undefined), { ownerId: owner.id, groupId: plan.group_id, notWhole: true })
         : pickNode(size.disk, totalPorts, actor.isAdmin ? input.nodeId : undefined, { ownerId: owner.id });
     const autoPorts = chosen.auto_ports ? await pickFreePorts(chosen, totalPorts, game) : null;
@@ -294,11 +309,11 @@ export const createServer = async (owner: UserRow, input: CreateInput, actor: { 
         if (size.memory > node.memory) throw new UserError('That is more RAM than any machine has.');
         const uuid = crypto.randomUUID();
         const res = run(`INSERT INTO servers (uuid, name, owner_id, node_id, game_id, memory, disk, cpu, image, startup,
-            environment, status, state, external_id, recipe, subscription_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'installing', 'offline', ?, ?, ?, ?)`,
+            environment, status, state, external_id, recipe, subscription_id, folders, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'installing', 'offline', ?, ?, ?, ?, ?)`,
         uuid, name, owner.id, node.id, game.id, size.memory, size.disk, size.cpu, image, game.startup,
         JSON.stringify(env), input.externalId ?? null,
         input.recipe ? JSON.stringify({ id: input.recipe.id, name: input.recipe.name, tasks: input.recipe.tasks, workshop: input.recipe.workshop }) : null,
-        sub?.id ?? null, Date.now());
+        sub?.id ?? null, JSON.stringify(input.folders ?? []), Date.now());
         const serverId = Number(res.lastInsertRowid);
         if (autoPorts) {
             for (const port of autoPorts) {
@@ -448,6 +463,8 @@ export const deleteServer = async (server: ServerRow, actor: { user?: UserRow, i
         //already gone on the node is fine
         if (!(error instanceof WingsError && error.status === 404) && !force) throw error;
     }
+    const { dropServerFolders } = await import('./sharedFolders');
+    await dropServerFolders(node, server as any);
     const pub = serverPublic(server.id);
     tx(() => {
         releasePorts(server);

@@ -7,6 +7,7 @@ import type { GameAdapter, SpawnContext } from '@modules/GameAdapters/types';
 import { one, run } from './db';
 import { hostingConfig } from './config';
 import { checkCanStart, getNode } from './servers';
+import { makeOwnFolders, prepareServerFolders } from './sharedFolders';
 import { WINGS_VOLUMES, wingsRequest, type NodeRow, type ServerRow } from './wings';
 import { WingsProcess } from './wingsProcess';
 import { localConfigDir } from './localNode';
@@ -88,7 +89,12 @@ export const startOnNode = async (adapter: GameAdapter, ctx: SpawnContext) => {
     //still running from before gmAdmin restarted (an update, a reboot of gmAdmin's container): gmAdmin attaches to it.
     //It already has its room on the node, so only a server that really starts has to fit
     const onNode = await wingsRequest<{ state?: string }>(node, 'GET', `/api/servers/${hosted.uuid}`, undefined, 10_000).catch(() => null);
-    if (!['starting', 'running'].includes(onNode?.state ?? '')) checkCanStart(hosted);
+    if (!['starting', 'running'].includes(onNode?.state ?? '')) {
+        checkCanStart(hosted);
+        //the folders its recipe gave it: temporary ones start empty, its own are made in its folder
+        await prepareServerFolders(node, hosted, true);
+        await makeOwnFolders(node, hosted);
+    }
 
     //every game starts with its egg's own startup command; a game gmAdmin knows more about (Garry's Mod)
     //puts its settings in the egg's variables and adds what gmAdmin needs at the end

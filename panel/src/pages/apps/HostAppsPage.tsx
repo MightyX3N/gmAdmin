@@ -1,3 +1,4 @@
+import type { Slot } from '@/pages/hosting/RecipeFolders';
 import { useState } from 'react';
 import { Loader2Icon, PlusIcon } from 'lucide-react';
 import { navigate } from 'wouter/use-browser-location';
@@ -155,7 +156,11 @@ function ComposeDialog({ open, onClose }: { open: boolean, onClose: () => void }
 }
 
 export type ReadyApps = {
-    recipes: { id: string, name: string, description: string, app: string, folders: { key: string, ask: string, make: string[] }[], setup: { kind: 'jellyfin', libraries: string[] } | null }[],
+    recipes: {
+        id: string, name: string, description: string, app: string, folders: { key: string, ask: string, make: string[] }[], setup: { kind: 'jellyfin', libraries: string[] } | null,
+        /** its folders (readonly/readwrite/temp-folders), what the host set for them, the plans it is for (null: all) */
+        slots: Slot[], fixed: Record<string, 'ask' | 'own' | number>, plans: number[] | null,
+    }[],
     own: { id: number, name: string, created: number, forAccounts: boolean }[],
 };
 

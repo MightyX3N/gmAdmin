@@ -399,6 +399,18 @@ const migrations: string[] = [
         record_ids TEXT NOT NULL DEFAULT '[]',
         created_at INTEGER NOT NULL
     );`,
+    //21: the host's shared folders (given to apps and game servers by recipes), and the folders each one got
+    `CREATE TABLE shared_folders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+        root TEXT NOT NULL,
+        path TEXT NOT NULL DEFAULT '',
+        mode TEXT NOT NULL DEFAULT 'ro',
+        created_at INTEGER NOT NULL
+    );
+    ALTER TABLE servers ADD COLUMN folders TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE apps ADD COLUMN folders TEXT NOT NULL DEFAULT '[]';`,
 ];
 
 export const openDb = (dataDir: string) => {

@@ -44,7 +44,35 @@ export type Recipe = {
     /** an app recipe's folders: the app's folder (its key) is a folder the person picks, with folders made in it */
     appFolders?: Record<string, { ask: string, make: string[], inside: string }>;
     /** gmAdmin's own first-time setup of the app, after it installed */
-    setup?: { jellyfin?: { libraries: { name: string, type: string, folder: string }[] } };
+    setup?: { jellyfin?: { libraries: { name: string, type: string, folder: string, slot?: string }[] } };
+    /** folders it gets (readonly-folders, readwrite-folders, temp-folders): each filled with a shared folder or its own */
+    slots: FolderSlot[];
+    /** plan-only: the plans (by name) that may use it; the host can change it on the recipe's Edit page */
+    planOnly: string[] | null;
+};
+/** A folder a recipe gives the app or server: read-only, read and write, or emptied every time it starts */
+export type FolderSlot = { key: string, kind: 'ro' | 'rw' | 'temp', to: string, ask: string, make: boolean };
+
+/** readonly-folders / readwrite-folders / temp-folders and plan-only, the same for game and app recipes */
+const parseSlots = (data: any): Pick<Recipe, 'slots' | 'planOnly'> => {
+    const slots: FolderSlot[] = [];
+    const seen = new Set<string>();
+    for (const [field, kind] of [['readonly-folders', 'ro'], ['readwrite-folders', 'rw'], ['temp-folders', 'temp']] as const) {
+        const list = data[field];
+        if (list === undefined || list === null) continue;
+        if (typeof list !== 'object' || Array.isArray(list)) throw new Error(`"${field}" must be a list of folders by name (films: { to: /media/films }).`);
+        for (const [key, v] of Object.entries<any>(list)) {
+            if (!/^[a-z0-9][\w-]{0,39}$/i.test(key)) throw new Error(`"${key}" isn't a folder name (letters, numbers, - and _).`);
+            if (seen.has(key)) throw new Error(`The folder "${key}" is listed twice.`);
+            seen.add(key);
+            const to = String(v?.to ?? '').replace(/\/+$/, '');
+            if (!to.startsWith('/') || to.split('/').some((x) => x === '..' || x === '.') || to === '') throw new Error(`The folder "${key}" needs "to": where it is seen inside (like /media/films).`);
+            slots.push({ key, kind, to, ask: String(v?.ask ?? key).slice(0, 60), make: !!v?.make });
+        }
+    }
+    const raw = data['plan-only'];
+    const planOnly = raw === undefined || raw === null ? null : (Array.isArray(raw) ? raw : [raw]).map((x) => String(x).trim()).filter(Boolean);
+    return { slots, planOnly: planOnly?.length ? planOnly : null };
 };
 export type RecipeIndexEntry = { id: string, name: string, description: string, url: string, game?: string, base?: RecipeIndexEntry };
 
@@ -157,6 +185,7 @@ export const parseRecipe = (id: string, raw: string): Recipe => {
         variables,
         tasks,
         workshop: workshop.map((w) => /^\d+$/.test(w) ? w : /[?&]id=(\d+)/.exec(w)?.[1] ?? '').filter(Boolean),
+        ...parseSlots(data),
     };
 };
 
@@ -175,13 +204,13 @@ const parseAppRecipe = (id: string, data: any): Recipe => {
     if (data.setup?.jellyfin) {
         const libs = Array.isArray(data.setup.jellyfin.libraries) ? data.setup.jellyfin.libraries : [];
         setup.jellyfin = {
-            libraries: libs.map((l: any) => ({ name: String(l?.name ?? ''), type: String(l?.type ?? 'mixed'), folder: String(l?.folder ?? '') }))
-                .filter((l: any) => l.name && l.folder),
+            libraries: libs.map((l: any) => ({ name: String(l?.name ?? ''), type: String(l?.type ?? 'mixed'), folder: String(l?.folder ?? ''), slot: l?.slot ? String(l.slot) : undefined }))
+                .filter((l: any) => l.name && (l.folder || l.slot)),
         };
     }
     return {
         id, name: String(data.name ?? id), description: String(data.description ?? ''), author: String(data.author ?? ''),
-        game: '', variables: {}, tasks: [], workshop: [], app: String(data.app), appFolders, setup,
+        game: '', variables: {}, tasks: [], workshop: [], app: String(data.app), appFolders, setup, ...parseSlots(data),
     };
 };
 

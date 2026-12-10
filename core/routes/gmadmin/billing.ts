@@ -2,7 +2,7 @@ const modulename = 'WebServer:Billing';
 import type { AuthedCtx, InitializedCtx } from '@modules/WebServer/ctxTypes';
 import { hostingEnabled, hostingUserFor } from '@modules/Hosting/accounts';
 import { all, one } from '@modules/Hosting/db';
-import { UserError, type UserRow } from '@modules/Hosting/servers';
+import { getPoolUsage, UserError, type UserRow } from '@modules/Hosting/servers';
 import {
     billingSummary, changePlan, creditSettings, freePlan, freeServerBlocked, freeSettings, freeTimeInfo, getPlan, getSub,
     listPlans, PERIODS, planGames, planGives, parsePrices, subLimits, subsOf, subUsage, balanceOf, type Period,
@@ -92,7 +92,7 @@ export const plansGet = wrap((ctx) => {
             const lim = subLimits(s);
             const used = subUsage(s.id);
             return {
-                id: s.id, name: p.name, kind: p.kind, period: s.period, games: planGames(p), groupId: p.group_id, whole: !!p.whole,
+                id: s.id, planId: p.id, name: p.name, kind: p.kind, period: s.period, games: planGames(p), groupId: p.group_id, whole: !!p.whole,
                 memory: lim.memory, disk: lim.disk === null ? null : lim.disk - used.disk, cpu: lim.cpu,
                 serversLeft: lim.servers === null ? null : lim.servers - used.servers,
             };
@@ -102,6 +102,14 @@ export const plansGet = wrap((ctx) => {
             planId: fp.id, name: fp.name, kind: fp.kind, blocked: freeBlocked, games: free.games, gives: planGives(fp), memory: fp.memory, disk: fp.disk, cpu: fp.cpu,
             time: freeTimeInfo(owner.id), locked: !!fp.locked,
         } : null,
+        //the account's own pool from the host (Accounts → its RAM and storage): a choice next to plans
+        pool: (() => {
+            const u = one<UserRow>('SELECT * FROM users WHERE id = ?', owner.id);
+            if (ctx.admin.isFullAdmin || !u?.can_create) return null;
+            const used = getPoolUsage(u.id);
+            const left = (limit: number | null, use: number) => limit === null ? null : Math.max(0, limit - use);
+            return { memory: left(u.limit_memory, used.memory), disk: left(u.limit_disk, used.disk), cpu: left(u.limit_cpu, used.cpu) };
+        })(),
         owner: { id: owner.id, username: owner.username },
         owners: [{ id: me.id, username: me.username }, ...owners.map((o) => ({ id: o.id, username: o.username }))],
         periods: PERIODS,

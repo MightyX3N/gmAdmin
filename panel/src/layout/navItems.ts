@@ -1,5 +1,5 @@
 import {
-    ActivityIcon, BanIcon, BookOpenIcon, CpuIcon, FolderIcon, Gamepad2Icon, GlobeIcon, HistoryIcon, HomeIcon, PlugIcon,
+    ActivityIcon, BanIcon, BookOpenIcon, CpuIcon, FolderIcon, LockIcon, Gamepad2Icon, GlobeIcon, HistoryIcon, HomeIcon, PlugIcon,
     PuzzleIcon, SettingsIcon, ShieldIcon, ClockIcon, SquareCheckIcon, TerminalIcon, UsersIcon, TagIcon, CircleDollarSignIcon, GiftIcon, SparklesIcon, type LucideIcon,
 } from 'lucide-react';
 
@@ -61,6 +61,7 @@ export const hostNavItems: NavItem[] = [
     { href: '/host/credits', label: 'Credits & payments', icon: CircleDollarSignIcon },
     { href: '/host/free', label: 'Free servers', icon: GiftIcon },
     { href: '/host/storage', label: 'Network folders', icon: FolderIcon },
+    { href: '/host/shared', label: 'Shared folders', icon: LockIcon },
     { href: '/host/sharing', label: 'Sharing online', icon: GlobeIcon },
     { href: '/host/assistant', label: 'Assistant', icon: SparklesIcon },
     { href: '/host/extensions', label: 'Extensions', icon: PlugIcon, also: ['/plugins'] },

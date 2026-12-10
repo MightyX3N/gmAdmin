@@ -63,10 +63,13 @@ it) and in **Add server → Apps → Ready-made**, to add it again. Someone addi
 settings, its ports and how it is reached; the file itself isn't shown to accounts.
 
 **App recipes** (Ready-made, next to your own apps) set a store app up a certain way. gmAdmin's own: **Jellyfin with
-your media** asks which network folder holds your media, makes `Films`, `Series` and `Music` in it (folders already
-there are used as they are), and does Jellyfin's first-time setup through its API: the admin you give, the language,
-and the three libraries. The setup runs after the install; its result is in the activity log. App recipes are YAML
-files like game recipes (`app:` instead of `game:`), see [recipe.md](recipe.md).
+your media** gives Jellyfin `Films`, `Series` and `Music` read-only, each one of your **shared folders** (Host area →
+Shared folders; one named like it is picked first) or a new folder of its own (filled on its Files page under
+`folders/`; you, the host, can also pick any folder on the machine), plus a temporary folder for its transcodes
+(emptied every start, not backed up). Then it does Jellyfin's first-time setup through its API: the admin you give,
+the language, and the three libraries. The setup runs after the install; its result is in the activity log. Accounts
+can add it too (their folders are your shared folders or their own, never the rest of your machine). App recipes are
+YAML files like game recipes (`app:` instead of `game:`), see [recipe.md](recipe.md#folders).
 
 The host decides which store apps accounts can add: **Host area → Library → Apps → Turn on**.
 
@@ -161,7 +164,11 @@ With plans in use, an account picks a plan when adding an app, like a server. Pl
 (**Host area → Plans**). An app on a plan counts as one of the plan's servers, always running, and gets the plan's
 RAM and CPU as Docker limits (all of the app's containers together, on machines where Docker uses systemd's cgroups;
 otherwise each container). Accounts don't pick the host's network folders, don't use the GPU and can't paste compose
-files (the host's own apps they can add when the host turns them on). A plan with nothing on it anymore ends.
+files (the host's own apps they can add when the host turns them on). An account's store app gets its folders on the
+machine of its own (`media/accounts/app-<id>`), not the folder every app of that kind shares. An app on no plan
+comes out of the account's pool ("Your pool" on Add server), RAM and storage it asks for, or what is left of it.
+A plan with nothing on it anymore ends. Shared folders in an app's Files page show at the top; read-only ones can't
+be changed there either.
 
 ## Moving from ZeroOS
 

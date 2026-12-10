@@ -7,7 +7,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { txToast } from "@/components/TxToaster";
-import { api, formatMb, useApi, type PoolInfo } from "@/pages/hosting/api";
+import { act, api, formatMb, useApi, type PoolInfo } from "@/pages/hosting/api";
+import { PERIOD_ADJ, PERIODS, type Period } from "@/pages/billing/bits";
 import { ConfirmButton, Empty, Field, PageTitle, SizeInput, copyText } from "@/pages/hosting/bits";
 import { cn } from "@/lib/utils";
 import { StackTable } from "@/components/gm/bits";
@@ -24,7 +25,10 @@ type AdminRow = {
     permissions: string[];
     servers: Record<string, string[]> | null;
     pool: (PoolInfo & { canCreate: boolean }) | null;
-    billing: { userId: number, credits: number, subs: { name: string, period: string, unpaid: boolean, graceLeft: number | null }[] } | null;
+    billing: {
+        userId: number, credits: number, email: string | null, emailChecked: boolean,
+        subs: { id: number, name: string, period: string, unpaid: boolean, graceLeft: number | null, servers: number, serversMax: number | null, paidUntil: number | null }[],
+    } | null;
 };
 type Limits = { memory?: number | null, disk?: number | null, cpu?: number | null, ports?: number | null };
 type AdminsResp = {
@@ -36,7 +40,7 @@ type AdminsResp = {
     myPermissions: string[];
     myServers: Record<string, string[]> | null;
     /** hosting on: accounts have pools */
-    hosting: { defaults: Limits } | null;
+    hosting: { defaults: Limits, emailReady: boolean } | null;
 };
 
 /** The legacy admin actions answer with { type, message } */
@@ -110,6 +114,10 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
     const startPool: Limits = editing?.pool?.limits ?? data.hosting?.defaults ?? {};
     const [canCreate, setCanCreate] = useState(editing?.pool?.canCreate ?? true);
     const [limits, setLimits] = useState<Limits>(startPool);
+    //email: the host can type it and say it's checked (no link needed)
+    const [email, setEmail] = useState(editing?.billing?.email ?? '');
+    const [emailChecked, setEmailChecked] = useState(editing?.billing?.emailChecked ?? false);
+    const emailChanged = email.trim() !== (editing?.billing?.email ?? '') || emailChecked !== (editing?.billing?.emailChecked ?? false);
 
     const isAll = perms.includes('all_permissions');
     const globalPerms = data.permissions.filter((p) => p.global);
@@ -138,6 +146,14 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
                 txToast.error({ title: 'Pool not saved', msg: (error as Error).message });
             }
         }
+        if (out && data.hosting && data.isFullAdmin && !isAll && emailChanged) {
+            try {
+                const r = await api<any>('POST', '/gmadmin/admins/email', { name: body.name, email: email.trim(), checked: emailChecked });
+                if (r?.error) throw new Error(r.error);
+            } catch (error) {
+                txToast.error({ title: 'Email not saved', msg: (error as Error).message });
+            }
+        }
         setSaving(false);
         if (!out) return;
         onSaved(out.type === 'showPassword' ? out.password : undefined);
@@ -164,6 +180,19 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
                             <Input value={discord} onChange={(e) => setDiscord(e.target.value)} />
                         </Field>
                     </div>
+
+                    {data.hosting && data.isFullAdmin && !isAll && (
+                        <Card className="p-4 grid gap-3" data-testid="email-editor">
+                            <div className="text-sm font-medium">Email</div>
+                            <Field label="Email" hint="Payments find the account by it. Free servers can need it checked.">
+                                <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" data-testid="acc-email" className="sm:max-w-sm" />
+                            </Field>
+                            <label className="flex items-start gap-2 text-sm">
+                                <Checkbox checked={emailChecked} onCheckedChange={(c) => setEmailChecked(c === true)} disabled={!email.trim()} data-testid="acc-email-checked" className="mt-0.5" />
+                                <span>Email checked<br /><span className="text-xs text-muted-foreground">You know it's theirs, so they don't need the link. Untick to make them check it.</span></span>
+                            </label>
+                        </Card>
+                    )}
 
                     {data.isFullAdmin && (
                         <label className="flex items-center gap-2 text-sm font-medium">
@@ -253,6 +282,10 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
                             )}
                         </Card>
                     )}
+
+                    {data.hosting && data.isFullAdmin && !isAll && editing?.billing && (
+                        <AccountPlans name={editing.name} userId={editing.billing.userId} start={editing.billing.subs} />
+                    )}
                 </div>
                 <DialogFooter>
                     <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
@@ -262,6 +295,94 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
                 </DialogFooter>
             </DialogContent>
         </Dialog>
+    );
+}
+
+type HostPlan = { id: number, name: string, free?: boolean, prices: Partial<Record<Period, number>> };
+type Sub = NonNullable<AdminRow['billing']>['subs'][number];
+
+/**
+ * An account's plans in the host's account editor: what it has (End removes the plan and its servers), and
+ * Give a plan: free from the host, or paid with the account's credits for a period
+ */
+function AccountPlans({ name, userId, start }: { name: string, userId: number, start: Sub[] }) {
+    const plansSwr = useApi<{ plans: HostPlan[] }>('/hosting/plans');
+    const plans = (plansSwr.data?.plans ?? []).filter((p) => !p.free);
+    const [subs, setSubs] = useState<Sub[]>(start);
+    const [planId, setPlanId] = useState<number | ''>('');
+    const [how, setHow] = useState<'host' | 'credits'>('host');
+    const [period, setPeriod] = useState<Period>('month');
+    const [busy, setBusy] = useState(false);
+    const plan = plans.find((p) => p.id === planId) ?? plans[0];
+    const periods = plan ? PERIODS.filter((p) => plan.prices[p] !== undefined) : [];
+    //the list again, as gmAdmin has it now
+    const reload = async () => {
+        const out = await api<AdminsResp>('GET', '/gmadmin/admins').catch(() => null);
+        const me = out?.admins?.find((a) => a.name === name);
+        if (me?.billing) setSubs(me.billing.subs);
+    };
+    const give = async () => {
+        if (!plan) return;
+        setBusy(true);
+        const ok = await act('POST', `/hosting/accounts/${userId}/plans`, how === 'credits' ? { planId: plan.id, period } : { planId: plan.id }, `Gave ${name} ${plan.name}.`);
+        setBusy(false);
+        if (ok) await reload();
+    };
+    const end = async (s: Sub) => {
+        if (await act('DELETE', `/hosting/subscriptions/${s.id}`, undefined, `Ended ${s.name}.`)) await reload();
+    };
+    const untilText = (s: Sub) => s.period === 'from the host' ? 'No end' : s.unpaid ? `Unpaid${s.graceLeft !== null ? `, ${s.graceLeft} day${s.graceLeft === 1 ? '' : 's'} left` : ''}`
+        : s.paidUntil ? `Paid until ${new Date(s.paidUntil).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : '—';
+    const howText = (s: Sub) => s.period === 'from the host' ? 'From you' : s.period === 'free' ? 'Free server' : s.period === 'paid elsewhere' ? 'Paid elsewhere' : `${s.period} · their credits`;
+    return (
+        <Card className="p-4 grid gap-3" data-testid="account-plans">
+            <div className="text-sm font-medium">Plans</div>
+            {subs.length ? (
+                <StackTable>
+                    <thead><tr className="text-left text-muted-foreground">{['Plan', 'How', 'Servers', 'Until', ''].map((h, i) => <th key={i} className="font-medium p-2 border-b">{h}</th>)}</tr></thead>
+                    <tbody>
+                        {subs.map((s) => (
+                            <tr key={s.id} data-sub={s.name} className="border-b last:border-b-0">
+                                <td className="p-2" data-label="Plan"><b>{s.name}</b></td>
+                                <td className="p-2" data-label="How">{howText(s)}</td>
+                                <td className="p-2" data-label="Servers">{s.serversMax === null ? `${s.servers}` : `${s.servers} of ${s.serversMax}`} server{(s.serversMax ?? s.servers) === 1 ? '' : 's'}</td>
+                                <td className="p-2" data-label="Until">{untilText(s)}</td>
+                                <td className="p-2 text-right"><ConfirmButton label="End" title={`End ${s.name}?`}
+                                    message={s.servers ? `Its ${s.servers} server${s.servers === 1 ? '' : 's'} and apps are removed with it.` : 'Nothing is on it yet.'} onConfirm={() => end(s)} /></td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </StackTable>
+            ) : <p className="text-sm text-muted-foreground m-0">No plans yet.</p>}
+            {plans.length > 0 && (
+                <div className="grid gap-3 border-t pt-3">
+                    <b className="text-sm">Give a plan</b>
+                    <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))]">
+                        <Field label="Plan">
+                            <select className="h-10 rounded-md border bg-background px-3 text-sm" value={plan?.id ?? ''} data-testid="give-plan"
+                                onChange={(e) => setPlanId(Number(e.target.value))}>
+                                {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                            </select>
+                        </Field>
+                        <Field label="How">
+                            <select className="h-10 rounded-md border bg-background px-3 text-sm" value={how} data-testid="give-how"
+                                onChange={(e) => setHow(e.target.value as 'host' | 'credits')}>
+                                <option value="host">Free from you</option>
+                                <option value="credits" disabled={!periods.length}>Paid with their credits</option>
+                            </select>
+                        </Field>
+                        <Field label="Period" hint="Only when paid with their credits.">
+                            <select className="h-10 rounded-md border bg-background px-3 text-sm" value={periods.includes(period) ? period : periods[0] ?? ''} disabled={how !== 'credits'}
+                                onChange={(e) => setPeriod(e.target.value as Period)}>
+                                {periods.map((p) => <option key={p} value={p}>{PERIOD_ADJ[p]}</option>)}
+                            </select>
+                        </Field>
+                    </div>
+                    <div><Button type="button" onClick={give} disabled={busy || !plan} data-testid="give-plan-btn">{busy && <Loader2Icon className="mr-2 h-4 w-4 animate-spin" />}Give plan</Button></div>
+                    <p className="text-xs text-muted-foreground m-0">Free from you: no credits, no end until you end it. Paid: taken from their credits now and each period, like when they pick it.</p>
+                </div>
+            )}
+        </Card>
     );
 }
 

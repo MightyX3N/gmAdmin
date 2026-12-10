@@ -1,8 +1,9 @@
+import { Tag } from '@/components/gm/bits';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import {
     ArchiveIcon, ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, CopyIcon, DownloadIcon, FileIcon, FilePlusIcon,
-    FileTextIcon, FolderIcon, FolderInputIcon, FolderOpenIcon, FolderPlusIcon, FolderUpIcon, HardDriveIcon,
+    FileTextIcon, LockIcon, FolderIcon, FolderInputIcon, FolderOpenIcon, FolderPlusIcon, FolderUpIcon, HardDriveIcon,
     Link2Icon, Loader2Icon, MoreVerticalIcon, PackageOpenIcon, PencilIcon, RefreshCwIcon, SearchIcon, Trash2Icon,
     UploadIcon, XIcon,
 } from "lucide-react";
@@ -150,9 +151,12 @@ export default function FilesPage() {
 
     const { hasPerm } = useAdminPerms();
     const target = useFilesTarget();
-    const canWrite = target.perms ? target.perms.write : hasPerm('server.files.write');
-    const canView = target.perms ? target.perms.view : canWrite || hasPerm('server.files.view');
+    const mayWrite = target.perms ? target.perms.write : hasPerm('server.files.write');
+    const canView = target.perms ? target.perms.view : mayWrite || hasPerm('server.files.view');
     const listSwr = useGmGet<ListResp>(canView ? `${target.api}/list?${withQuery(target, `path=${encodeURIComponent(currentPath)}`)}` : null);
+    //inside a read-only shared folder (or a temporary one) nothing can be changed
+    const canWrite = mayWrite && listSwr.data?.canWrite !== false;
+    const inMount = listSwr.data?.mount;
     const post = useGmPost();
     const upload = useUploader();
     const openConfirmDialog = useOpenConfirmDialog();
@@ -402,6 +406,15 @@ export default function FilesPage() {
             onDrop={onDrop}
         >
             <PageHeader title="Files" icon={<HardDriveIcon />} />
+            {inMount && (
+                <div className="rounded-xl border border-blue-800 bg-blue-950 px-3 py-2.5 text-sm flex gap-2.5 items-center" data-testid="mount-banner">
+                    <LockIcon className="size-4 text-blue-200 shrink-0" />
+                    <span>{inMount.temp ? <>A temporary folder: emptied every time it starts, and only the server itself uses what is in it.</>
+                        : inMount.readOnly ? <>Read-only: <b>{inMount.name}</b>, shared by the host. {target.query ? 'The app' : 'The server'} can read it; nothing here can be changed, added or deleted.</>
+                            : canWrite ? <><b>{inMount.name}</b>, shared by the host: what you change here changes for everyone who has it.</>
+                                : <><b>{inMount.name}</b>, shared by the host. It can't be changed from here.</>}</span>
+                </div>
+            )}
 
             {/* Path and toolbar */}
             <div className="flex flex-wrap items-center gap-2">
@@ -538,6 +551,10 @@ export default function FilesPage() {
                                 {entryIcon(entry)}
                                 <span className={cn("truncate", entry.broken && "line-through text-muted-foreground")}>{entry.name}</span>
                                 {entry.link && <Link2Icon className="size-3.5 shrink-0 text-muted-foreground" />}
+                                {entry.mount && <>
+                                    {entry.mount.temp ? <Tag>Temporary</Tag> : entry.mount.readOnly ? <Tag tone="blue"><LockIcon className="size-3 mr-1" />Read-only</Tag> : <Tag tone="amber">Shared</Tag>}
+                                    <span className="text-xs text-muted-foreground truncate hidden sm:inline" data-mount={entry.name}>{entry.mount.temp ? 'Emptied every time it starts' : `${entry.mount.name} · shared by the host`}</span>
+                                </>}
                             </button>
                             <div className="w-20 text-right text-sm text-muted-foreground hidden sm:block">
                                 {entry.type === 'file' ? formatBytes(entry.size) : ''}
@@ -558,7 +575,7 @@ export default function FilesPage() {
                                     <DropdownMenuItem onClick={() => download([p])}>
                                         <DownloadIcon className="size-4 mr-2" /> Download{entry.type === 'dir' ? ' as zip' : ''}
                                     </DropdownMenuItem>
-                                    {canWrite && (<>
+                                    {canWrite && !entry.mount && (<>
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem onClick={() => rename(entry)}><PencilIcon className="size-4 mr-2" /> Rename</DropdownMenuItem>
                                         <DropdownMenuItem onClick={() => setPicker({ action: 'move', paths: [p] })}><FolderInputIcon className="size-4 mr-2" /> Move</DropdownMenuItem>

@@ -18,11 +18,16 @@ export type FileEntry = {
     broken?: boolean;
     size?: number;
     mtime?: number;
+    /** a folder from its recipe: a shared folder of the host (read-only or not) or a temporary one */
+    mount?: MountInfo;
 };
+export type MountInfo = { name: string, readOnly: boolean, temp: boolean };
 export type ListResp = {
     path: string;
     entries: FileEntry[];
     canWrite: boolean;
+    /** the folder shown is (inside) one of those */
+    mount?: MountInfo;
 };
 
 export const joinPath = (...parts: string[]) => parts

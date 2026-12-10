@@ -1,3 +1,4 @@
+import { addShared, editShared, listShared, recipePlans, recipeSettings, removeShared, saveRecipeSettings, sharedPublic } from '../sharedFolders';
 import { serverContext } from '@lib/serverContext';
 import { hostingEnabled } from '../accounts';
 import { createHostedServer, removeHostedServer } from '../hostedServers';
@@ -454,6 +455,9 @@ export const addRoutes = (r: Router) => {
                 //changed: gmAdmin's recipe with the host's changes
                 origin: entry.base ? 'changed' : row ? (row.url ? 'link' : 'yours') : 'gmadmin',
                 url: row?.url ?? null, yaml: text, error,
+                //its folders and plan-only, and what the host set for them (the Edit page)
+                slots: recipe?.slots ?? [], planOnly: recipe?.planOnly ?? null,
+                settings: recipeSettings(entry.id), plans: recipe ? recipePlans(recipe) : null,
             });
         }
         return out;
@@ -491,6 +495,21 @@ export const addRoutes = (r: Router) => {
         //gmAdmin's own recipe: saved as the host's changed copy, which takes its place
         if (!(await listRecipeIndex()).some((e) => e.id === ctx.params.id)) throw new UserError('No such recipe.');
         return saveRecipe(String(body(ctx).yaml ?? ''), null, ctx.params.id);
+    }));
+    /** Which plans can use a recipe, and what its folders are filled with */
+    r.put('/recipes/:id/settings', handle(async (ctx) => {
+        const recipe = await loadRecipe(String(ctx.params.id)).catch(() => null);
+        if (!recipe) throw new UserError('No such recipe.');
+        saveRecipeSettings(recipe.id, body(ctx), recipe);
+        return { success: true };
+    }));
+    //MARK: Shared folders
+    r.get('/shared-folders', handle(async () => Promise.all(listShared().map(sharedPublic))));
+    r.post('/shared-folders', handle(async (ctx) => sharedPublic(await addShared(body(ctx)))));
+    r.patch('/shared-folders/:id', handle(async (ctx) => sharedPublic(await editShared(Number(ctx.params.id), body(ctx)))));
+    r.delete('/shared-folders/:id', handle(async (ctx) => {
+        await removeShared(Number(ctx.params.id));
+        return { success: true };
     }));
     r.post('/recipes/:id/toggle', handle((ctx) => {
         const off = recipesOff().filter((id) => id !== ctx.params.id);

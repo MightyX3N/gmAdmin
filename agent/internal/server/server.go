@@ -319,6 +319,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/folders/roots", s.signedIn(s.folderRoots))
 	mux.HandleFunc("GET /api/folders", s.signedIn(s.folders))
 	mux.HandleFunc("POST /api/folders", s.signedIn(s.makeFolder))
+	// folders for game servers (Wings): shared folders, temporary folders, and what is in a shared folder
+	mux.HandleFunc("PUT /api/wings/shared/{name}", s.need("system.manage", s.wingsSharedPut))
+	mux.HandleFunc("DELETE /api/wings/shared/{name}", s.need("system.manage", s.wingsSharedDelete))
+	mux.HandleFunc("POST /api/wings/temp", s.need("system.manage", s.wingsTemp))
+	mux.HandleFunc("DELETE /api/wings/temp/{uuid}", s.need("system.manage", s.wingsTempDelete))
+	mux.HandleFunc("GET /api/shared/files", s.need("system.manage", s.sharedFiles))
+	mux.HandleFunc("GET /api/shared/download", s.need("system.manage", s.sharedDownload))
 
 	// sharing (playit)
 	mux.HandleFunc("GET /api/sharing", s.signedIn(s.sharing))
@@ -414,6 +421,7 @@ func (s *Server) background(ctx context.Context) {
 	s.migrateSharing()
 	go s.Apps.KeepForwards()
 	go s.Store.KeepConnected(ctx, s.Apps.NASBack)
+	go s.keepWingsShared(ctx)
 	go s.Apps.KeepDiscovery()
 	go s.Apps.KeepLAN()
 	go func() {

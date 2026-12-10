@@ -12,6 +12,7 @@ import { randomToken } from './auth';
 import { hostingConfig } from './config';
 import { UserError } from './servers';
 import { buildNodeConfig, DEFAULT_WINGS_PORT, localWingsRestarting, wingsRequest, type NodeRow } from './wings';
+import { WINGS_SHARED, WINGS_TEMP } from './sharedFolders';
 
 /**
  * This machine as a node: the gmAdmin image has Wings in it, started by the container's entrypoint.
@@ -99,6 +100,9 @@ const writeConfig = (id: Identity) => {
                     token: doc.token,
                     remote: doc.remote,
                     api: { ...(existing.api ?? {}), host: doc.api.host, port: doc.api.port },
+                    //where shared and temporary folders for servers are (sharedFolders.ts)
+                    allowed_mounts: [...new Set([...(Array.isArray(existing.allowed_mounts) ? existing.allowed_mounts : []), ...doc.allowed_mounts])],
+                    BlockBaseDirMount: false,
                     system: {
                         ...(existing.system ?? {}),
                         username,
@@ -155,11 +159,13 @@ export const initLocalNode = async () => {
             setTimeout(() => {
                 try {
                     const doc: any = yaml.load(fs.readFileSync(path.join(configDir, 'config.yml'), 'utf8'));
-                    if (Number(doc?.api?.port) === want.daemonPort) return;
+                    //its port, and the places shared and temporary folders for servers are (sharedFolders.ts)
+                    const mountsOk = Array.isArray(doc?.allowed_mounts) && doc.allowed_mounts.includes(WINGS_SHARED) && doc.allowed_mounts.includes(WINGS_TEMP) && doc?.BlockBaseDirMount === false;
+                    if (Number(doc?.api?.port) === want.daemonPort && mountsOk) return;
                     writeConfig(want);
                     fs.writeFileSync(path.join(configDir, '.restart'), String(Date.now()));
                     localWingsRestarting();
-                    console.log(`[local node] Wings had port ${doc?.api?.port}: restarting it on ${want.daemonPort}.`);
+                    console.log(Number(doc?.api?.port) !== want.daemonPort ? `[local node] Wings had port ${doc?.api?.port}: restarting it on ${want.daemonPort}.` : '[local node] Restarting Wings with the places for shared folders.');
                 } catch { }
             }, wait).unref?.();
         }

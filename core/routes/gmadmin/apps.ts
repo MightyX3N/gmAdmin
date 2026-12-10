@@ -1,11 +1,12 @@
 const modulename = 'WebServer:Apps';
+import { appMounts, checkRecipePlan, fillSlots, recipePlans, recipeSettings } from '@modules/Hosting/sharedFolders';
 import { checkWay, domainPublic, domainsFor, nameOf, namePublic, nodeIpOf, nodeWays, removeName, setHostName, setOwnName } from '@modules/Hosting/domains';
 import { finishAppRecipe, getOwnApp, keepOwnApp, listAppRecipes, listOwnApps, prepareAppRecipe } from '@modules/Hosting/appRecipes';
 import { nanoid } from 'nanoid';
 import consoleFactory from '@lib/console';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { all, one, run } from '@modules/Hosting/db';
-import { UserError, type UserRow } from '@modules/Hosting/servers';
+import { getPoolUsage, UserError, type UserRow } from '@modules/Hosting/servers';
 import { agentNode, agentOf, agentRaw, agentRequest } from '@modules/Hosting/agent';
 import {
     APP_PERMS, appNode, appPermsFor, fetchKindName, getApp, newAppUuid, pickAppNode, removeApp, saveApp, type AppPerm, type AppRow,
@@ -137,11 +138,17 @@ export const appInstall = wrap(async (ctx) => {
         if (!isHost && Object.keys(recipe.appFolders ?? {}).length) throw new UserError('Only the host can add that app: it uses folders on this machine.');
         b.storeId = recipe.app;
     }
+    //the recipe's folders (shared folders go with their machine)
+    const fill = recipe?.slots.length ? fillSlots(recipe, b.slotFolders, { isHost, forApp: true }) : null;
+    if (recipe) {
+        const planId = b.subscriptionId ? getSub(Number(b.subscriptionId))?.plan_id ?? null : b.planId ? Number(b.planId) : null;
+        checkRecipePlan(recipe, isHost, planId);
+    }
     if (!custom && !isHost && !one('SELECT 1 FROM app_store WHERE store_id = ? AND for_accounts = 1', String(b.storeId ?? ''))) {
         throw new UserError('That app isn\'t offered here.');
     }
     //accounts don't pick folders on the host's NAS: an app's files stay in its own folder
-    const folders = isHost ? b.folders ?? {} : {};
+    const folders: Record<string, any> = isHost ? b.folders ?? {} : {};
     if (!isHost && b.gpu) b.gpu = false;
     //the plan: like servers
     let subId: number | undefined;
@@ -165,8 +172,22 @@ export const appInstall = wrap(async (ctx) => {
             newSubId = subscribe(owner, plan, { period: b.period, source: 'credits' }).id;
         }
         subId = newSubId;
-    } else if (!isHost && plansInUse()) {
+    } else if (!isHost && plansInUse() && !(b.pool && owner.can_create)) {
         throw new UserError('Pick a plan for the app.');
+    }
+    //not on a plan: an account's app comes out of its own pool, like its servers (apps always run)
+    if (!subId && !isHost) {
+        if (!owner.can_create) throw new UserError('Your account can\'t add apps. Ask the host.');
+        const used = getPoolUsage(owner.id);
+        //not asked: it gets what is left of the pool (like on a plan)
+        if (!size.memory && owner.limit_memory !== null) size.memory = Math.max(0, owner.limit_memory - used.memory);
+        if (!size.disk && owner.limit_disk !== null) size.disk = Math.max(0, owner.limit_disk - used.disk);
+        if (!size.cpu && owner.limit_cpu !== null) size.cpu = Math.max(0, owner.limit_cpu - used.cpu);
+        if ((owner.limit_memory !== null && !size.memory) || (owner.limit_disk !== null && !size.disk)) throw new UserError('Your account has no room left for an app. Ask the host, or remove something.');
+        const over = (limit: number | null, use: number, want: number) => limit !== null && use + want > limit;
+        if (over(owner.limit_memory, used.memory, size.memory)) throw new UserError(`That's more RAM than your account has left (${Math.max(0, owner.limit_memory! - used.memory)} MB).`);
+        if (over(owner.limit_disk, used.disk, size.disk)) throw new UserError(`That's more storage than your account has left (${Math.max(0, owner.limit_disk! - used.disk)} MB).`);
+        if (over(owner.limit_cpu, used.cpu, size.cpu)) throw new UserError('That\'s more CPU than your account has left.');
     }
     const sub = subId ? getSub(subId) : undefined;
     const plan = sub ? getPlan(sub.plan_id) : undefined;
@@ -183,7 +204,25 @@ export const appInstall = wrap(async (ctx) => {
             if (!size.cpu && plan.cpu) size.cpu = Math.max(0, plan.cpu - used.cpu);
             checkFitsSub(sub, size, { running: true }); //apps always run
         }
-        const node = pickAppNode(b.nodeId ? Number(b.nodeId) : undefined, { groupId: plan?.group_id, wholeNodeId: plan?.whole ? sub?.node_id : null, ownerId: owner.id });
+        let node: NodeRow;
+        try {
+            node = pickAppNode(fill?.nodeId ?? (b.nodeId ? Number(b.nodeId) : undefined), { groupId: plan?.group_id, wholeNodeId: plan?.whole && !fill?.nodeId ? sub?.node_id : null, ownerId: owner.id });
+            if (fill?.nodeId && node.id !== fill.nodeId) throw new UserError('');
+        } catch (error) {
+            if (!fill?.nodeId) throw error;
+            const n = one<NodeRow>('SELECT * FROM nodes WHERE id = ?', fill.nodeId);
+            throw new UserError(`Its shared folder is on ${n?.local ? 'this machine' : n?.name ?? 'another machine'}, which ${plan ? `the ${plan.name} plan doesn't use` : 'can\'t take this app'}.`);
+        }
+        const mounts = fill ? appMounts(fill.folders) : [];
+        const appUuid = newAppUuid();
+        //an account's store app gets folders of its own on the machine (not the folder every app of that kind shares)
+        if (!isHost && !custom) {
+            const sa = await agentRequest<any>(node, 'GET', `/api/store/${encodeURIComponent(String(b.storeId))}`, undefined, 30_000).catch(() => null);
+            for (const f of (sa?.app?.folders ?? []) as { key: string }[]) {
+                const part = f.key.replace(/\$\{[^}]*\}/g, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'data';
+                folders[f.key] = { root: 'local', path: `/accounts/app-${appUuid}/${part}` };
+            }
+        }
         const limits = size.memory || size.cpu ? { memoryMb: size.memory || 0, cpuPercent: size.cpu || 0 } : undefined;
         const name = String(b.name ?? '').trim().slice(0, 64);
         //the way it is reached must be one its machine offers
@@ -193,16 +232,17 @@ export const appInstall = wrap(async (ctx) => {
         const out = custom
             ? await agentRequest<{ job: string, appId: string }>(node, 'POST', '/api/custom', {
                 name, compose: b.compose, page: b.page ?? {}, folders, env: b.env ?? {}, files: b.files ?? {}, net: b.net ?? 'home',
-                tell: b.tell ?? [], outside: b.outside ?? [], limits, domain: b.domain, ports,
+                tell: b.tell ?? [], outside: b.outside ?? [], limits, domain: b.domain, ports, mounts,
             }, 120_000)
             : await agentRequest<{ job: string, appId: string }>(node, 'POST', '/api/apps', {
-                storeId: b.storeId, env: b.env ?? {}, folders, gpu: !!b.gpu, net: b.net ?? 'home', outside: b.outside ?? [], name, limits, domain: b.domain, ports,
+                storeId: b.storeId, env: b.env ?? {}, folders, gpu: !!b.gpu, net: b.net ?? 'home', outside: b.outside ?? [], name, limits, domain: b.domain, ports, mounts,
             }, 120_000);
         const kindName = await fetchKindName(node, out.appId);
         const app = saveApp({
-            uuid: newAppUuid(), name: name || kindName || String(b.storeId ?? 'App'), kind_name: kindName, owner_id: owner.id, node_id: node.id, agent_id: out.appId,
+            uuid: appUuid, name: name || kindName || String(b.storeId ?? 'App'), kind_name: kindName, owner_id: owner.id, node_id: node.id, agent_id: out.appId,
             store_id: custom ? '' : String(b.storeId), subscription_id: subId ?? null, memory: size.memory, disk: size.disk, cpu: size.cpu,
         });
+        if (fill) run('UPDATE apps SET folders = ? WHERE id = ?', JSON.stringify(fill.folders), app.id);
         if (owner.id !== me.id) {
             const { addServerToShare } = await import('@modules/Hosting/shares');
             await addServerToShare(owner.id, me.id, `app-${app.uuid}`);
@@ -483,6 +523,8 @@ export const readyApps = wrap(async (ctx) => {
             id: r.id, name: r.name, description: r.description, app: r.app,
             folders: Object.entries(r.appFolders ?? {}).map(([key, f]) => ({ key, ask: f.ask, make: f.make })),
             setup: r.setup?.jellyfin ? { kind: 'jellyfin', libraries: r.setup.jellyfin.libraries.map((l) => l.name) } : null,
+            //its folders (readonly/readwrite/temp-folders), what the host set for them, and the plans it is for
+            slots: r.slots, fixed: recipeSettings(r.id).folders ?? {}, plans: recipePlans(r),
         })),
         own: listOwnApps().filter((o) => isHost || o.for_accounts).map((o) => ({ id: o.id, name: o.name, created: o.created_at, forAccounts: !!o.for_accounts })),
     };

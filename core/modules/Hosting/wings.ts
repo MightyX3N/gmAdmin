@@ -1,3 +1,4 @@
+import { WINGS_SHARED, WINGS_TEMP, wingsMounts } from './sharedFolders';
 import crypto from 'node:crypto';
 import { SignJWT } from 'jose';
 import { all, one } from './db';
@@ -201,7 +202,8 @@ export const buildSettings = (server: ServerFull) => {
             default: { ip: main.ip, port: main.port },
             mappings,
         },
-        mounts: [],
+        //the folders its recipe gave it: the host's shared folders and its temporary ones
+        mounts: wingsMounts(server),
         egg: {
             id: server.game.uuid,
             file_denylist: JSON.parse(server.game.file_denylist || '[]'),
@@ -306,6 +308,11 @@ export const buildNodeConfig = (node: NodeRow, hubUrl: string, apiHost = '0.0.0.
     `    cert: /etc/letsencrypt/live/${node.fqdn}/fullchain.pem`,
     `    key: /etc/letsencrypt/live/${node.fqdn}/privkey.pem`,
     `  upload_limit: 1024`,
+    //shared folders and servers' temporary folders (sharedFolders.ts); they can go inside the server's own folder
+    `allowed_mounts:`,
+    `  - ${WINGS_SHARED}`,
+    `  - ${WINGS_TEMP}`,
+    `BlockBaseDirMount: false`,
     `system:`,
     `  data: ${WINGS_VOLUMES}`,
     `  sftp:`,

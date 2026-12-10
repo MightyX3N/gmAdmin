@@ -1,4 +1,10 @@
 const modulename = 'WebServer:Files';
+import { Readable } from 'node:stream';
+import { getShared, serverFolders, type GivenFolder } from '@modules/Hosting/sharedFolders';
+import { currentHostedServer } from '@modules/Hosting/runner';
+import { getNode } from '@modules/Hosting/servers';
+import { agentOf, agentRequest } from '@modules/Hosting/agent';
+import type { NodeRow, ServerRow } from '@modules/Hosting/wings';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -146,17 +152,122 @@ const looksBinary = async (absPath: string) => {
 };
 
 
+/** A request to a machine's agent, answered as a stream */
+const agentFetch = async (node: NodeRow, p: string) => {
+    const a = agentOf(node);
+    if (!a) throw new FilesError('The server\'s machine has no agent.');
+    const res = await fetch(a.url + p, { headers: { Authorization: `Bearer ${a.token}` }, signal: AbortSignal.timeout(120_000) });
+    if (!res.ok || !res.body) {
+        let msg = `The agent answered ${res.status}.`;
+        try { msg = (await res.json())?.error ?? msg; } catch { }
+        throw new FilesError(msg);
+    }
+    return res;
+};
+/** The same, read into memory (at most max bytes and one more, to tell it is bigger) */
+const agentRaw = async (node: NodeRow, p: string, max: number) => {
+    const res = await agentFetch(node, p);
+    const chunks: Buffer[] = [];
+    let n = 0;
+    for await (const c of Readable.fromWeb(res.body as any)) {
+        chunks.push(c as Buffer);
+        n += (c as Buffer).length;
+        if (n > max) break;
+    }
+    return Buffer.concat(chunks);
+};
+
+//MARK: A server's folders from its recipe (shared folders and temporary ones), shown in its Files page
+//They are mounted into its container, so they aren't in its own folder: a shared folder is listed (read-only)
+//through its machine's agent, a temporary one only by name.
+const relClean = (p: unknown) => String(p ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+type ServerMount = { rel: string, g: GivenFolder, hosted: ServerRow };
+const serverMountsOf = (ctx: AuthedCtx): ServerMount[] => {
+    if (isApp(ctx)) return [];
+    const hosted = currentHostedServer();
+    if (!hosted) return [];
+    return serverFolders((hosted as any).folders)
+        .filter((g) => g.to.startsWith('/home/container/') && (g.shared || g.kind === 'temp'))
+        .map((g) => ({ rel: g.to.slice('/home/container/'.length), g, hosted }));
+};
+const mountAt = (mounts: ServerMount[], rel: string) => mounts.find((m) => rel === m.rel || rel.startsWith(`${m.rel}/`));
+const mountInfo = (m: ServerMount) => ({ name: m.g.label, readOnly: m.g.kind === 'temp' ? false : m.g.readOnly, temp: m.g.kind === 'temp' });
+const sharedQuery = (m: ServerMount, rel: string, key: 'dir' | 'file') => {
+    const f = getShared(m.g.shared!);
+    if (!f) throw new FilesError('That shared folder isn\'t there any more.');
+    const sub = rel.slice(m.rel.length).replace(/^\/+/, '');
+    return `root=${encodeURIComponent(f.root)}&path=${encodeURIComponent(f.path)}&${key}=${encodeURIComponent(sub)}`;
+};
+const mountNode = (m: ServerMount) => {
+    const node = getNode(m.hosted.node_id);
+    if (!node) throw new FilesError('The server\'s machine isn\'t there any more.');
+    return node;
+};
+/** A folder inside one of them */
+const mountListing = async (ctx: AuthedCtx, m: ServerMount, rel: string) => {
+    if (m.g.kind === 'temp') return { path: rel, entries: [], canWrite: false, mount: mountInfo(m) };
+    const list = await agentRequest<any[]>(mountNode(m), 'GET', `/api/shared/files?${sharedQuery(m, rel, 'dir')}`, undefined, 30_000);
+    return {
+        path: rel, canWrite: false, mount: mountInfo(m),
+        entries: (list ?? []).map((e) => ({ name: String(e.name), type: e.directory ? 'dir' : 'file', size: e.directory ? undefined : Number(e.size) || 0, mtime: Date.parse(e.modified) || 0 })),
+    };
+};
+/** The server's own listing, with its mounted folders marked (and shown, when the folder isn't made yet) */
+const withMounts = (ctx: AuthedCtx, out: { path: string, entries: any[], canWrite: boolean }) => {
+    const here = relClean(out.path);
+    for (const m of serverMountsOf(ctx)) {
+        const parent = m.rel.includes('/') ? m.rel.slice(0, m.rel.lastIndexOf('/')) : '';
+        if (parent !== here) continue;
+        const name = m.rel.slice(m.rel.lastIndexOf('/') + 1);
+        let e = out.entries.find((x) => x.name === name);
+        if (!e) out.entries.push(e = { name, type: 'dir' });
+        e.type = 'dir';
+        e.mount = mountInfo(m);
+        delete e.size;
+    }
+    return out;
+};
+const refuseInMount = (ctx: AuthedCtx, rels: unknown[]) => {
+    const mounts = serverMountsOf(ctx);
+    for (const r of rels) {
+        const m = mountAt(mounts, relClean(r));
+        if (!m) continue;
+        throw new FilesError(m.g.kind === 'temp'
+            ? `${m.g.label} is a temporary folder: only the server itself uses it.`
+            : m.g.readOnly ? `${m.g.label} is shared by the host as read-only: nothing in it can be changed.`
+                : `${m.g.label} is a shared folder: it can't be changed from the Files page.`);
+    }
+};
+
 /**
  * MARK: GET /gmadmin/files/list?path=
  */
 export const filesList = async (ctx: AuthedCtx) => {
     if (!canView(ctx)) return noViewPerm(ctx);
     try {
+        const inMount = mountAt(serverMountsOf(ctx), relClean(ctx.query.path));
+        if (inMount) return ctx.send(await mountListing(ctx, inMount, relClean(ctx.query.path)));
         const rt = await targetOf(ctx);
         if (rt) {
             const dir = remoteRel(ctx.query.path ?? '', { allowRoot: true });
             const list = await remote.remoteList(rt, dir);
-            return ctx.send({
+            //an app: its shared folders are marked by its agent (read-only ones can't be changed)
+            if (rt.app) {
+                const top = relClean(dir).split('/')[0];
+                const roots = top && relClean(dir) !== '' ? await remote.remoteList(rt, '/') : list;
+                const inside = top ? roots.find((e) => e.name === top && e.shared) : undefined;
+                return ctx.send({
+                    path: dir,
+                    entries: list.filter((e) => !e.name.endsWith(UPLOAD_SUFFIX)).map((e) => ({
+                        name: e.name, type: e.directory ? 'dir' : 'file', link: e.symlink || undefined,
+                        size: e.directory ? undefined : e.size, mtime: e.mtimeMs,
+                        mount: relClean(dir) === '' && e.shared ? { name: e.name, readOnly: !!e.readOnly, temp: false } : undefined,
+                    })),
+                    canWrite: canWrite(ctx) && !inside?.readOnly,
+                    mount: inside && relClean(dir) !== '' ? { name: inside.name, readOnly: !!inside.readOnly, temp: false } : undefined,
+                });
+            }
+            return ctx.send(withMounts(ctx, {
                 path: dir,
                 entries: list.filter((e) => !e.name.endsWith(UPLOAD_SUFFIX)).map((e) => ({
                     name: e.name,
@@ -166,7 +277,7 @@ export const filesList = async (ctx: AuthedCtx) => {
                     mtime: e.mtimeMs,
                 })),
                 canWrite: canWrite(ctx),
-            });
+            }));
         }
         const root = await getRoot();
         const dir = await resolveSafe(root, ctx.query.path ?? '', { allowRoot: true });
@@ -189,11 +300,11 @@ export const filesList = async (ctx: AuthedCtx) => {
                 mtime: st?.mtimeMs,
             };
         }));
-        return ctx.send({
+        return ctx.send(withMounts(ctx, {
             path: toRel(root, dir),
             entries: entries.filter((e) => !e.name.endsWith(UPLOAD_SUFFIX)),
             canWrite: canWrite(ctx),
-        });
+        }));
     } catch (error) {
         return sendError(ctx, error);
     }
@@ -206,6 +317,14 @@ export const filesList = async (ctx: AuthedCtx) => {
 export const filesRead = async (ctx: AuthedCtx) => {
     if (!canView(ctx)) return noViewPerm(ctx);
     try {
+        const inMount = mountAt(serverMountsOf(ctx), relClean(ctx.query.path));
+        if (inMount) {
+            if (inMount.g.kind === 'temp') throw new FilesError('File or folder not found.');
+            const buf = Buffer.from(await agentRaw(mountNode(inMount), `/api/shared/download?${sharedQuery(inMount, relClean(ctx.query.path), 'file')}`, MAX_EDIT_SIZE));
+            if (buf.length > MAX_EDIT_SIZE) return ctx.send({ tooBig: true, size: buf.length, mtime: 0, readOnly: true });
+            if (buf.subarray(0, 8000).includes(0)) return ctx.send({ binary: true, size: buf.length, mtime: 0, readOnly: true });
+            return ctx.send({ content: buf.toString('utf8'), size: buf.length, mtime: 0, readOnly: true });
+        }
         const rt = await targetOf(ctx);
         if (rt) {
             const rel = remoteRel(ctx.query.path);
@@ -245,6 +364,22 @@ export const filesDownload = async (ctx: AuthedCtx) => {
         return ctx.body = 'You don\'t have permission to view the server files.';
     }
     try {
+        //one file of a shared folder: from its machine's agent
+        const one_ = Array.isArray(ctx.query.path) ? (ctx.query.path.length === 1 ? ctx.query.path[0] : undefined) : ctx.query.path;
+        const inMount = one_ !== undefined ? mountAt(serverMountsOf(ctx), relClean(one_)) : undefined;
+        if (inMount) {
+            if (inMount.g.kind === 'temp') throw new FilesError('File or folder not found.');
+            const res = await agentFetch(mountNode(inMount), `/api/shared/download?${sharedQuery(inMount, relClean(one_), 'file')}`);
+            ctx.attachment(path.basename(relClean(one_)));
+            const len = Number(res.headers.get('content-length'));
+            if (len) ctx.length = len;
+            ctx.type = 'application/octet-stream';
+            ctx.body = Readable.fromWeb(res.body as any);
+            return;
+        }
+        if (Array.isArray(ctx.query.path) ? ctx.query.path.some((p) => mountAt(serverMountsOf(ctx), relClean(p))) : false) {
+            throw new FilesError('Download the shared folder\'s files one at a time.');
+        }
         const rt = await targetOf(ctx);
         if (rt) return await remoteDownload(ctx, rt);
         const root = await getRoot();
@@ -362,6 +497,7 @@ const remoteUploadTmp = (rt: remote.RemoteTarget, rel: string) => {
 export const filesUpload = async (ctx: AuthedCtx) => {
     if (!canWrite(ctx)) return noWritePerm(ctx);
     try {
+        refuseInMount(ctx, [ctx.query.path]);
         const rt = await targetOf(ctx);
         if (rt) return await remoteUpload(ctx, rt);
         const root = await getRoot();
@@ -660,6 +796,8 @@ export const filesAction = async (ctx: AuthedCtx) => {
     const action = (ctx as any).params.action as string;
     const body = (ctx.request.body ?? {}) as ActionBody;
     try {
+        const b = body as any;
+        refuseInMount(ctx, [b.path, b.dest, ...(Array.isArray(b.paths) ? b.paths : []), b.from, b.to, b.path && b.name ? `${b.path}/${b.name}` : undefined].filter((x) => typeof x === 'string'));
         const rt = await targetOf(ctx);
         if (rt) return await remoteAction(ctx, rt, action, body);
         const root = await getRoot();

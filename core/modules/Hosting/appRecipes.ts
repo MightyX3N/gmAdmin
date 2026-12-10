@@ -92,6 +92,9 @@ export const finishAppRecipe = async (node: NodeRow, agentAppId: string, jobId: 
         const u = new URL(agentUrl);
         const base = `http://${u.hostname.includes(':') && !u.hostname.startsWith('[') ? `[${u.hostname}]` : u.hostname}:${port}`;
         await jellyfinSetup(base, inputs.admin!, recipe.setup.jellyfin.libraries.map((l) => {
+            //a library on one of the recipe's folders (readonly-folders...), or a folder in its picked folder
+            const slot = l.slot ? recipe.slots.find((s) => s.key === l.slot) : undefined;
+            if (slot) return { ...l, path: slot.to };
             const [key, f] = Object.entries(recipe.appFolders ?? {})[0] ?? [];
             return { ...l, path: key ? `${f.inside}/${l.folder}` : `/media/${l.folder}` };
         }));
