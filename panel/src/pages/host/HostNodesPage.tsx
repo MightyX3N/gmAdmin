@@ -7,7 +7,7 @@ import { act, useApi } from '@/pages/hosting/api';
 
 export type NodeMeasured = {
     at: number, memoryTotal: number, diskTotal: number, cpuThreads: number, memoryUsed: number, diskUsed: number, cpuUsed: number,
-    ownMemoryPeak: number, ownCpuPeak: number, ownDisk: number, os?: string, online: boolean, error?: string,
+    ownMemoryPeak: number, ownCpuPeak: number, ownDisk: number, os?: string, online: boolean, starting?: boolean, error?: string,
 };
 export type HostNode = {
     ways: import('@/pages/address/bits').Ways;
@@ -33,12 +33,12 @@ function NodeCard({ n }: { n: HostNode }) {
     const online = !!m?.online;
     return (
         <Section
-            title={<span className="inline-flex gap-2 items-center flex-wrap">{n.name}<StatusPill kind={online ? 'online' : 'stopped'} />{n.groupName && <Tag tone="blue">{n.groupName}</Tag>}</span>}
+            title={<span className="inline-flex gap-2 items-center flex-wrap">{n.name}<StatusPill kind={online ? 'online' : m?.starting ? 'starting' : 'offline'} />{n.groupName && <Tag tone="blue">{n.groupName}</Tag>}</span>}
             extra={<Link href={`/host/nodes/${n.id}`} className="inline-flex items-center h-9 px-3 rounded-md border text-sm font-medium hover:bg-secondary">Settings</Link>}
         >
             <div className="text-sm text-muted-foreground" data-node={n.name}>
                 Players join on <b className="text-foreground">{n.publicIp === '0.0.0.0' ? n.fqdn : n.publicIp}</b> · Wings · {n.usage.servers} server{n.usage.servers === 1 ? '' : 's'}
-                {!online && m?.error ? <span className="text-destructive-inline"> · Not answering: {m.error}</span> : !m ? ' · Not measured yet' : null}
+                {!online && m?.starting ? ' · Starting with gmAdmin…' : !online && m?.error ? <span className="text-destructive-inline"> · Not answering: {m.error}</span> : !m ? ' · Not measured yet' : null}
             </div>
             {n.wholeUser && (
                 <div className="rounded-xl border border-blue-800 bg-blue-950 px-3 py-2.5 text-sm">

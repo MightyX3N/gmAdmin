@@ -103,6 +103,13 @@ echo "TOKEN $(cat /host/etc/gmadmin/agent.token)"
 `;
 
 /** Runs a script in a short-lived helper from gmAdmin's own image, with the machine's files at /host; returns its output */
+/** The image gmAdmin's container runs, for helpers. Its ID can be gone after a download moved the tag (Docker's
+ * containerd image store drops untagged images), then the image by name is the same gmAdmin or a newer one. */
+const ownImage = async (self) => {
+    const byId = await docker('GET', `/images/${encodeURIComponent(self.Image)}/json`).then(() => true, () => false);
+    return byId || !self.Config?.Image ? self.Image : self.Config.Image;
+};
+
 const helper = async (image, script, onLine) => {
     const created = await docker('POST', '/containers/create', {
         Image: image,
@@ -173,10 +180,10 @@ const install = async () => {
         const s = log.split(/\r?\n/).filter((l) => l.startsWith('STEP '));
         if (s.length) writeStatus({ state: 'running', step: s[s.length - 1].slice(5).trim() });
     };
-    const log = await helper(self.Image, SCRIPT, steps);
+    const log = await helper(await ownImage(self), SCRIPT, steps);
     const note = log.split(/\r?\n/).filter((l) => l.startsWith('NOTE ')).map((l) => l.slice(5).trim()).join(' ');
-    if (/MODE container/.test(log)) await agentContainer(self.Image);
-    const wait = await helper(self.Image, WAIT);
+    if (/MODE container/.test(log)) await agentContainer(await ownImage(self));
+    const wait = await helper(await ownImage(self), WAIT);
     const token = /TOKEN (\S+)/.exec(wait)?.[1];
     if (!token) throw new Error('The agent didn\'t give its key.');
     fs.writeFileSync(TOKEN_OUT, token.trim() + '\n', { mode: 0o600 });
@@ -207,7 +214,7 @@ const probeUpdate = async () => {
     const self = await docker('GET', `/containers/${ownContainerId()}/json`);
     const wd = self.Config?.Labels?.['com.docker.compose.project.working_dir'] ?? '';
     if (!wd) return { how: 'none', why: 'gmAdmin wasn\'t started with Docker Compose.' };
-    const log = await helper(self.Image, `[ -x /host/usr/local/bin/gmadmin ] && [ -f /host${wd}/docker-compose.yml ] && grep -q '^DIR="\${GMADMIN_DIR:-' /host/usr/local/bin/gmadmin && echo "HAS command"
+    const log = await helper(await ownImage(self), `[ -x /host/usr/local/bin/gmadmin ] && [ -f /host${wd}/docker-compose.yml ] && grep -q '^DIR="\${GMADMIN_DIR:-' /host/usr/local/bin/gmadmin && echo "HAS command"
 chroot /host docker compose version >/dev/null 2>&1 && echo "HAS compose"
 true`);
     if (/HAS command/.test(log)) return { how: 'command', dir: wd };
@@ -227,15 +234,33 @@ const runUpdate = async () => {
     try { from = String(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'build.json'), 'utf8')).commit ?? '').replace(/[^0-9a-f]/g, ''); } catch { }
     //w <state> <error>: the status file, written on the machine (gmAdmin's /data) so the new gmAdmin reads it
     const writer = `w() { printf '{"state":"%s","from":"${from}","at":%s000,"error":"%s"}' "$1" "$(date +%s)" "$2" > ${sh(out)}.tmp && chown ${PUID}:${PGID} ${sh(out)}.tmp && mv ${sh(out)}.tmp ${sh(out)}; }`;
+    //the project name, files and folder gmAdmin was started with, so Compose replaces this container instead of making
+    //a second one with the same name (a folder name, -p or a .env file can make the name differ from the folder's), and
+    //./ paths stay the same (with -f, Compose would take the compose file's folder; an app manager can run it elsewhere)
+    const labels = self.Config?.Labels ?? {};
+    const project = labels['com.docker.compose.project'] ?? '';
+    const files = String(labels['com.docker.compose.project.config_files'] ?? '').split(',').filter(Boolean);
+    const composeEnv = [
+        project ? `COMPOSE_PROJECT_NAME=${sh(project)}` : '',
+        files.length && !files.some((f) => f.includes(':')) ? `COMPOSE_FILE=${sh(files.join(':'))}` : '',
+    ].filter(Boolean).join(' ');
+    //settings files: Compose reads only the project folder's .env by itself, but an app manager (ZeroOS, gmAdmin's
+    //agent) can run gmAdmin from a folder under its own and give it the .env next to the compose file as well.
+    //Which of them are there is looked at on the machine (EF, in the helper below), the project folder's first.
+    const envCandidates = [...new Set([probe.dir, files[0] ? path.posix.dirname(files[0]) : ''].filter(Boolean)
+        .map((d) => path.posix.join(d, '.env')))].filter((f) => !/[\s,'"$`\\]/.test(f));
+    const findEnv = `EF=""; for f in ${envCandidates.map(sh).join(' ')}; do [ -f "/host$f" ] && EF="\${EF:+$EF,}$f"; done`;
+    const composeEnvFiles = ' ${EF:+COMPOSE_ENV_FILES=$EF}';
     const cmd = probe.how === 'command'
-        ? `chroot /host env HOME=/root GMADMIN_DIR=${sh(probe.dir)} /usr/local/bin/gmadmin update`
-        : `chroot /host env HOME=/root sh -c ${sh(`cd ${sh(probe.dir)} && docker compose pull -q && docker compose up -d`)}`;
+        ? `chroot /host env HOME=/root ${composeEnv}${composeEnvFiles} GMADMIN_DIR=${sh(probe.dir)} /usr/local/bin/gmadmin update`
+        : `chroot /host env HOME=/root ${composeEnv}${composeEnvFiles} sh -c ${sh(`cd ${sh(probe.dir)} && docker compose --project-directory . pull -q && docker compose --project-directory . up -d`)}`;
     writeJson(UPDATE_STATUS, { state: 'running', from, how: probe.how });
     //started, not waited for: gmAdmin (and this process) is replaced while it runs
     const created = await docker('POST', '/containers/create', {
-        Image: self.Image,
+        Image: await ownImage(self),
         User: 'root',
         Entrypoint: ['/bin/sh', '-c', `${writer}
+${findEnv}
 if OUT="$(${cmd} 2>&1)"; then w done ""; else w failed "$(printf '%s' "$OUT" | tail -n 3 | tr -d '"\\\\' | tr '\\n' ' ')"; fi`],
         Labels: { 'gmadmin.helper': 'update' },
         HostConfig: { Privileged: true, PidMode: 'host', NetworkMode: 'host', Binds: ['/:/host'], AutoRemove: true },

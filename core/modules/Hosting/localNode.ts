@@ -11,7 +11,7 @@ const console = consoleFactory('Hosting');
 import { randomToken } from './auth';
 import { hostingConfig } from './config';
 import { UserError } from './servers';
-import { buildNodeConfig, DEFAULT_WINGS_PORT, wingsRequest, type NodeRow } from './wings';
+import { buildNodeConfig, DEFAULT_WINGS_PORT, localWingsRestarting, wingsRequest, type NodeRow } from './wings';
 
 /**
  * This machine as a node: the gmAdmin image has Wings in it, started by the container's entrypoint.
@@ -143,6 +143,7 @@ export const initLocalNode = async () => {
             run('UPDATE nodes SET daemon_port = ? WHERE local = 1', id.daemonPort);
             writeConfig(id);
             fs.writeFileSync(path.join(configDir, '.restart'), String(Date.now()));
+            localWingsRestarting();
             console.log(`[local node] Wings moves from port ${old} to ${id.daemonPort}, so apps can have the common ports.`);
         }
         writeConfig(id);
@@ -157,6 +158,7 @@ export const initLocalNode = async () => {
                     if (Number(doc?.api?.port) === want.daemonPort) return;
                     writeConfig(want);
                     fs.writeFileSync(path.join(configDir, '.restart'), String(Date.now()));
+                    localWingsRestarting();
                     console.log(`[local node] Wings had port ${doc?.api?.port}: restarting it on ${want.daemonPort}.`);
                 } catch { }
             }, wait).unref?.();

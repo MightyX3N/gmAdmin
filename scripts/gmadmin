@@ -14,6 +14,12 @@ KEEP="$DIR/versions"          # what each update kept: the image before it, the 
 AGENT=/usr/local/bin/gmadmin-agent
 PORT="${TXHOST_TXA_PORT:-40120}"
 cd "$DIR" 2>/dev/null || { echo "gmAdmin isn't installed in $DIR." >&2; exit 1; }
+# the Compose project gmAdmin was started as (it can differ from this folder's name), so Compose finds its container
+if [ -z "${COMPOSE_PROJECT_NAME:-}" ]; then
+    COMPOSE_PROJECT_NAME="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' gmadmin 2>/dev/null || true)"
+    [ "$COMPOSE_PROJECT_NAME" = "<no value>" ] && COMPOSE_PROJECT_NAME=""
+    [ -n "$COMPOSE_PROJECT_NAME" ] && export COMPOSE_PROJECT_NAME || unset COMPOSE_PROJECT_NAME
+fi
 
 ok() { printf '\033[32m✓\033[0m %s\n' "$1"; }
 bad() { printf '\033[31m✗\033[0m %s\n' "$1"; }

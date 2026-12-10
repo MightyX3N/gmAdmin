@@ -35,6 +35,7 @@ const PILLS = {
     eula: ['Waiting: EULA', 'bg-amber-950 text-amber-300'],
     crashloop: ['Stopped: keeps crashing', 'bg-red-950 text-red-300'],
     failed: ['Install failed', 'bg-red-950 text-red-300'],
+    offline: ['Not answering', 'bg-red-950 text-red-300'],
     installing: ['Installing', 'bg-blue-950 text-blue-300'],
     suspended: ['Suspended', 'bg-amber-950 text-amber-300'],
     notset: ['Not set up', 'bg-secondary text-muted-foreground'],

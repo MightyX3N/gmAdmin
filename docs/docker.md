@@ -73,6 +73,8 @@ docker compose pull
 docker compose up -d
 ```
 
+Update now starts gmAdmin again the way it was started: the same Compose project name, files and folder, also when an app manager like ZeroOS runs it. By hand, start it the same way as its manager does (for ZeroOS: `docker compose -p zeroos-gmadmin --project-directory data/files -f docker-compose.yml -f zeroos.yml --env-file .env up -d` in its app folder); a plain `docker compose up -d` there makes a new gmAdmin with an empty data folder.
+
 Game servers keep running while the gmAdmin container is replaced; gmAdmin picks them up again when it's back. To update a game itself, **Reinstall** on the server's Node settings page runs its install again (and its recipe's steps).
 
 ## Building the image yourself

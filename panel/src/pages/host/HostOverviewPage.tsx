@@ -11,7 +11,7 @@ import { api } from '@/pages/hosting/api';
 import { txToast } from '@/components/TxToaster';
 
 type OverviewNode = {
-    id: number; name: string; publicIp: string; local: boolean; online: boolean;
+    id: number; name: string; publicIp: string; local: boolean; online: boolean; starting?: boolean;
     live: { cpuPercent: number, memoryUsed: number, memoryTotal: number, diskUsed: number, diskTotal: number } | null;
     usage: { servers: number };
 };
@@ -74,7 +74,8 @@ export default function HostOverviewPage() {
         if (p.install === 'install_failed') attention.push({ text: `${s.name}: the install failed.`, who: `${s.name} · ${s.owner?.username ?? ''}`, act: () => openServer(p.id, '/server/console'), button: 'Open', red: true });
     }
     for (const n of nodes) {
-        if (!n.online) attention.push({ text: `${n.name} doesn't answer.`, who: n.name, act: () => navigate(`/host/nodes/${n.id}`), button: 'View node', red: true });
+        //Wings on this machine starting with gmAdmin is not a problem
+        if (!n.online && !n.starting) attention.push({ text: `${n.name} doesn't answer.`, who: n.name, act: () => navigate(`/host/nodes/${n.id}`), button: 'View node', red: true });
         else if (n.live && pct(n.live.diskUsed, n.live.diskTotal) >= 80) attention.push({ text: `${n.name}: storage is ${pct(n.live.diskUsed, n.live.diskTotal)}% full.`, who: n.name, act: () => navigate(`/host/nodes/${n.id}`), button: 'View node' });
     }
 
@@ -99,7 +100,7 @@ export default function HostOverviewPage() {
             <Tile label="Servers and apps" value={String(servers.length + apps.length)}
                 sub={[`${servers.length} game server${servers.length === 1 ? '' : 's'}`, `${apps.length} app${apps.length === 1 ? '' : 's'}`, `${running + appsRunning} running`, waiting && `${waiting} waiting`, (failed + appsBroken) > 0 && `${failed + appsBroken} failed`].filter(Boolean).join(' · ')} />
             <Tile label="Players online" value={String(players)} sub={`across ${withPlayers} server${withPlayers === 1 ? '' : 's'}`} />
-            <Tile label="Nodes" value={`${onlineNodes} of ${nodes.length} online`} sub={nodes.map((n) => n.name).join(', ')} />
+            <Tile label="Nodes" value={`${onlineNodes} of ${nodes.length} online`} sub={nodes.map((n) => n.starting ? `${n.name} (starting)` : n.name).join(', ')} />
             <Tile label="Accounts" value={String(accounts)} sub="that can log in" />
         </div>
 
@@ -118,13 +119,13 @@ export default function HostOverviewPage() {
                 {nodes.map((n) => (
                     <a key={n.id} href={`/host/nodes/${n.id}`} onClick={(e) => { e.preventDefault(); navigate(`/host/nodes/${n.id}`); }}
                         className="rounded-xl border bg-card p-4 flex flex-col gap-2.5 min-w-0 hover:bg-secondary/40">
-                        <div className="flex justify-between gap-2 flex-wrap"><b>{n.name}</b><StatusPill kind={n.online ? 'online' : 'failed'} /></div>
+                        <div className="flex justify-between gap-2 flex-wrap"><b>{n.name}</b><StatusPill kind={n.online ? 'online' : n.starting ? 'starting' : 'offline'} /></div>
                         <div className="text-xs text-muted-foreground">{n.publicIp} · {n.usage.servers} server{n.usage.servers === 1 ? '' : 's'}</div>
                         {n.live ? <>
                             <UsageRow label="CPU" text={`${Math.round(n.live.cpuPercent)}%`} value={n.live.cpuPercent} />
                             <UsageRow label="RAM" text={`${formatMb(n.live.memoryUsed)} / ${formatMb(n.live.memoryTotal)}`} value={pct(n.live.memoryUsed, n.live.memoryTotal)} />
                             <UsageRow label="Storage" text={`${formatMb(n.live.diskUsed)} / ${formatMb(n.live.diskTotal)}`} value={pct(n.live.diskUsed, n.live.diskTotal)} />
-                        </> : <div className="text-sm text-red-300">Not reachable.</div>}
+                        </> : n.starting ? <div className="text-sm text-muted-foreground">Starting with gmAdmin…</div> : <div className="text-sm text-red-300">Not reachable.</div>}
                     </a>
                 ))}
             </div>

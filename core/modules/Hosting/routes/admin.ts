@@ -10,7 +10,7 @@ import { getGame, getLibrary, importFromLibrary, listGames, parseEgg, upsertGame
 import { UserError, createServer, deleteServer, getServer, serverPublic, setSuspended, updateServer } from '../servers';
 import { createUser, deleteUser, getUser, listUsers, updateUser, userPublic } from '../users';
 import { WEBHOOK_EVENTS, deliver } from '../webhooks';
-import { buildNodeConfig, DEFAULT_WINGS_PORT, isGmodGame, nodeBaseUrl, wingsRequest, type NodeRow } from '../wings';
+import { buildNodeConfig, DEFAULT_WINGS_PORT, isGmodGame, nodeBaseUrl, nodeStarting, wingsRequest, type NodeRow } from '../wings';
 import { kindsForGame } from '@routes/gmadmin/content';
 import { agentOf } from '../agent';
 import { addDomain, defaultWays, domainPublic, editDomain, listDomains, nodeWays, removeDomain, setDefaultWays, setNodeWays } from '../domains';
@@ -77,7 +77,7 @@ const nodePublic = (n: NodeRow) => {
         headroomOff: !!n.headroom_off,
         wholeAllowed: !!n.whole_allowed,
         wholeUser: n.whole_user_id ? { id: n.whole_user_id, username: one<{ username: string }>('SELECT username FROM users WHERE id = ?', n.whole_user_id)?.username ?? '?', since: n.whole_since ?? null } : null,
-        measured: measuredOf(n),
+        measured: ((m) => m && !m.online ? { ...m, starting: nodeStarting(n) } : m)(measuredOf(n)),
         headroom: headroomOf(n),
         cpu: n.cpu,
         //ports servers use here, next to each other as ranges, with the server's name
@@ -175,7 +175,7 @@ export const addRoutes = (r: Router) => {
                     },
                 };
             } catch (error) {
-                return { ...pub, online: false, live: null, error: (error as Error).message };
+                return { ...pub, online: false, starting: nodeStarting(n), live: null, error: (error as Error).message };
             }
         }));
         const servers = all<any>('SELECT id, uuid, node_id, owner_id, memory, disk, cpu FROM servers ORDER BY name COLLATE NOCASE');
@@ -292,7 +292,7 @@ export const addRoutes = (r: Router) => {
             const info = await wingsRequest<any>(n, 'GET', '/api/system', undefined, 5000);
             return { online: true, version: info?.version, info };
         } catch (error) {
-            return { online: false, error: (error as Error).message, url: nodeBaseUrl(n) };
+            return { online: false, starting: nodeStarting(n), error: (error as Error).message, url: nodeBaseUrl(n) };
         }
     }));
     r.patch('/nodes/:id', handle((ctx) => {

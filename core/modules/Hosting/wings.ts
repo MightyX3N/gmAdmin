@@ -86,6 +86,16 @@ export class WingsError extends Error {
 /**
  * Calls the Wings API of a node
  */
+/*
+ * Wings on this machine starts with gmAdmin (and again when gmAdmin moves its port). Until it has answered once since
+ * then, a node that doesn't answer is still starting, not down. Given up after a few minutes: then it is down.
+ */
+const LOCAL_START_GRACE = 3 * 60_000;
+let localStartedAt = Date.now();
+let localAnswered = false;
+export const localWingsRestarting = () => { localStartedAt = Date.now(); localAnswered = false; };
+export const nodeStarting = (node: Pick<NodeRow, 'local'>) => !!node.local && !localAnswered && Date.now() - localStartedAt < LOCAL_START_GRACE;
+
 export const wingsRequest = async <T = any>(node: NodeRow, method: string, path: string, body?: unknown, timeoutMs = 15_000): Promise<T> => {
     let resp: Response;
     try {
@@ -105,6 +115,7 @@ export const wingsRequest = async <T = any>(node: NodeRow, method: string, path:
     const text = await resp.text();
     let data: any = null;
     try { data = text ? JSON.parse(text) : null; } catch { }
+    if (node.local) localAnswered = true;
     if (!resp.ok) {
         const msg = data?.error ?? data?.errors?.[0]?.detail ?? text.slice(0, 200) ?? `HTTP ${resp.status}`;
         throw new WingsError(`The node "${node.name}" answered: ${msg}`, resp.status);
