@@ -2,12 +2,14 @@
  * What payment extensions (global extensions, like Ko-fi) can do: find the account a payment is for, give credits
  * or a plan, and put payments gmAdmin can't match in the host's "Unmatched payments" list.
  */
+import { getTier, listTiers } from './pools';
 import { formatMoney } from './currency';
 import { serverContext } from '@lib/serverContext';
-import { one, run } from './db';
+import { getSetting, one, run, setSetting } from './db';
+import { giveCredits, paymenterOn, paymenterState } from './paymenter';
 import { UserError, type UserRow } from './servers';
 import {
-    addCredits, creditSettings, creditsForMoney, extendExternal, getPlan, inHostCurrency, listPlans, subscribe, type SubRow,
+    creditSettings, creditsForMoney, inHostCurrency, type SubRow,
 } from './billing';
 
 const userPublicMin = (u: UserRow) => ({ id: u.id, username: u.username });
@@ -56,17 +58,22 @@ export const addUnmatched = (p: UnmatchedInput) => {
 };
 
 /**
- * A plan paid elsewhere until a time: the same membership (ref) is extended, else a new one starts.
+ * A tier paid elsewhere until a time (a membership): the account's pool is that tier until then. The same
+ * membership (ref) is extended; a new one replaces what the account had.
  */
 export const givePlanUntil = (user: UserRow, planId: number, until: number, ref: string, source: string) => {
-    const plan = getPlan(planId);
-    if (!plan) throw new UserError('No such plan.');
+    const tier = getTier(planId);
+    if (!tier) throw new UserError('No such tier.');
     const existing = one<SubRow>('SELECT * FROM subscriptions WHERE user_id = ? AND source = ? AND ref = ?', user.id, source, ref);
     if (existing) {
-        extendExternal(existing, until);
+        run('UPDATE subscriptions SET paid_until = MAX(COALESCE(paid_until, 0), ?), plan_id = ?, status = \'active\', unpaid_since = NULL WHERE id = ?', until, tier.id, existing.id);
         return existing.id;
     }
-    return subscribe(user, plan, { source, until, ref }).id;
+    run('DELETE FROM subscriptions WHERE user_id = ?', user.id);
+    run('UPDATE users SET pool_kind = NULL WHERE id = ?', user.id);
+    const now = Date.now();
+    return Number(run(`INSERT INTO subscriptions (user_id, plan_id, period, price, paid_until, status, source, ref, ticked_at, created_at)
+        VALUES (?, ?, 'external', 0, ?, 'active', ?, ?, ?, ?)`, user.id, tier.id, until, source, ref, now, now).lastInsertRowid);
 };
 
 /** How accounts pay with an extension (shown on their Credits & billing page) */
@@ -77,6 +84,19 @@ export const howToPayList = () => [...payInfos.values()].map((fn) => {
     try { return fn(); } catch { return null; }
 }).filter((x): x is HowToPay => !!x && typeof x.url === 'string' && /^https:\/\//.test(x.url));
 
+/**
+ * Who charges the prices of Pricing: Paymenter (Host area → Payments), or an extension that told gmAdmin how
+ * accounts pay (api.payments.howToPay). null: nothing can be bought (accounts get the first tier and what the host gives).
+ * The API is the third way: a billing system of its own changes pools through /api/application.
+ */
+export const billingSystem = () => {
+    const pm = paymenterState();
+    if (pm?.on) return { kind: 'paymenter' as const, name: 'Paymenter', url: pm.url };
+    const ways = howToPayList();
+    if (ways.length) return { kind: 'extension' as const, name: ways.map((w) => w.name).join(', '), url: ways[0].url };
+    return null;
+};
+
 /** The object global extensions get as api.payments */
 export const paymentsApi = (pluginId: string) => Object.freeze({
     /** What accounts see under "Get credits": the payment page and how their payment finds their account */
@@ -86,8 +106,8 @@ export const paymentsApi = (pluginId: string) => Object.freeze({
         const s = creditSettings();
         return { name: s.name, currency: s.currency, rates: { ...s.rates } };
     },
-    /** The host's plans */
-    plans: () => listPlans().map((p) => ({ id: p.id, name: p.name })),
+    /** The host's tiers (what a membership can give) */
+    plans: () => listTiers().map((p) => ({ id: p.id, name: p.name })),
     /** Finds the account of a payment: by email, then Discord id, then an account code (on its own or in a message) */
     findAccount: (by: { email?: string, discordId?: string, code?: string, text?: string }) => {
         const u = findAccountFor(by);
@@ -109,9 +129,17 @@ export const paymentsApi = (pluginId: string) => Object.freeze({
      * Gives paid credits. ref: the payment's id at the payment service, so the same payment never counts twice
      * (returns false when it already did).
      */
-    addCredits: (accountId: number, amount: number, opts: { what: string, ref: string }) => {
+    addCredits: async (accountId: number, amount: number, opts: { what: string, ref: string }) => {
         if (!opts?.ref) throw new Error('addCredits needs a ref (the payment\'s id)');
-        return addCredits(accountId, Math.floor(amount), 'paid', String(opts.what ?? 'Payment'), `${pluginId}:${opts.ref}`);
+        //credits are kept by Paymenter
+        if (!paymenterOn()) throw new Error('Credits are kept by Paymenter, which isn\'t set up (Host area → Payments).');
+        const user = one<UserRow>('SELECT * FROM users WHERE id = ?', accountId);
+        if (!user) throw new Error('No such account.');
+        const key = `paid_ref_${pluginId}:${opts.ref}`;
+        if (getSetting(key)) return false;
+        await giveCredits(user, Math.floor(amount), String(opts.what ?? 'Payment'));
+        setSetting(key, String(Date.now()));
+        return true;
     },
     /** Gives a plan until a time (a membership): each payment of the same membership (ref) extends it */
     givePlan: (accountId: number, planId: number, opts: { until: number, ref: string }) => {

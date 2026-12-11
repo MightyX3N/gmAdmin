@@ -7,6 +7,8 @@ import { act, minText, useApi, type PoolInfo, type Server } from "./api";
 const capFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 import { ConfirmButton, Empty, Field, PageTitle, PoolBars, SizeInput, StatusBadge, copyText } from "./bits";
 import { VariableFields } from "./NewServerPage";
+import { MoveCard, type MoveInfo } from "@/pages/billing/MoveCard";
+import { ItemPoolCard, TransferItemDialog, usePools, type ItemPool } from "@/pages/billing/Pools";
 
 type NodeServerResp = {
     server: Server | null;
@@ -16,6 +18,10 @@ type NodeServerResp = {
     canManage?: boolean;
     /** the owner's pool (hosting) */
     pool?: PoolInfo | null;
+    /** its node class and where it can move */
+    move?: MoveInfo | null;
+    /** the pool it is in (its owner's main pool or an extra pool) */
+    poolInfo?: ItemPool | null;
 };
 
 /**
@@ -23,6 +29,7 @@ type NodeServerResp = {
  */
 export default function NodeServerPage() {
     const swr = useApi<NodeServerResp>('/gmadmin/node-server', { refreshInterval: 5000 });
+    const pools = usePools();
     const server = swr.data?.server;
     const [name, setName] = useState('');
     const [memory, setMemory] = useState<number | null>(0);
@@ -32,6 +39,7 @@ export default function NodeServerPage() {
     const [env, setEnv] = useState<Record<string, string>>({});
     const [ports, setPorts] = useState('');
     const [saving, setSaving] = useState(false);
+    const [transfer, setTransfer] = useState(false);
     const [loadedFor, setLoadedFor] = useState<number | null>(null);
 
     //fill the form once per server (refreshes shouldn't overwrite what's being typed)
@@ -99,6 +107,12 @@ export default function NodeServerPage() {
                 </div>
             </Card>
 
+            {swr.data?.poolInfo && swr.data.pool && canManage && pools.data && (pools.data.pools.length > 0 || swr.data.poolInfo.poolId !== null) && (
+                <ItemPoolCard kind="server" id={server.uuid} info={swr.data.poolInfo} pools={pools.data} onDone={() => { swr.mutate(); pools.mutate(); }} />
+            )}
+            {swr.data?.move && canManage && (swr.data.move.to.length > 0 || swr.data.move.state) && (
+                <MoveCard move={swr.data.move} kind="server" path="/gmadmin/node-server/move" onChanged={() => swr.mutate()} />
+            )}
             {swr.data?.pool && (
                 <Card className="p-4 grid gap-2">
                     <div className="text-sm font-medium">Your pool</div>
@@ -169,6 +183,16 @@ export default function NodeServerPage() {
                         onConfirm={reinstall}
                     />}
             </Card>
+            {swr.data?.poolInfo && swr.data.pool && canManage && (
+                <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <div className="font-medium">Transfer</div>
+                        <p className="text-sm text-muted-foreground">Give this server to another account. It becomes theirs when they accept.</p>
+                    </div>
+                    <Button variant="outline" onClick={() => setTransfer(true)}>Transfer</Button>
+                </Card>
+            )}
+            {transfer && <TransferItemDialog kind="server" id={server.uuid} name={server.name} onClose={(done) => { setTransfer(false); if (done) swr.mutate(); }} />}
         </div>
     );
 }

@@ -1,0 +1,32 @@
+# WordPress, with its database, set up: no setup screen to click through.
+$engine: 4
+# The settings are asked for before it installs; the setup steps run after, in order.
+# A setting or step marked host-only: true is only for host servers (Host area → Host servers → Add):
+# accounts adding this recipe don't see them, and gmAdmin refuses them if they are sent anyway.
+name: WordPress
+description: WordPress with its database, set up.
+author: gmAdmin
+app: wordpress
+settings:
+  title:    { ask: "Site title", default: "My website" }
+  language: { ask: "Language", from: languages, default: en_US }
+  admin:    { ask: "Admin account", make: wp-admin }
+  signin:   { ask: "Sign in with gmAdmin", host-only: true, hint: "Adds a \"Sign in with gmAdmin\" button to WordPress. The first time someone uses it, they get a WordPress account. No second password." }
+  roles:    { ask: "Roles in step", host-only: true, hint: "Roles given in gmAdmin are given in WordPress too (Host area → Roles)." }
+  accounts: { ask: "Accounts made in WordPress come to gmAdmin", host-only: true, hint: "Someone who signs up on the website gets a gmAdmin account with the User role." }
+  main:     { ask: "It is the main website", host-only: true, hint: "Your domain itself goes to WordPress; gmAdmin stays on its own address." }
+setup:
+  # wp is WP-CLI (wp-cli.org). gmAdmin adds the address, the title and the admin to "wp core install".
+  - wp core install
+  - wp language core install {{language}} --activate
+  - wp rewrite structure /%postname%/
+  # gmAdmin's own steps: its plugin (roles and accounts), and sign-in with the OpenID Connect Generic Client plugin
+  - if: signin
+    host-only: true
+    run: gmadmin-signin
+  - if: roles
+    host-only: true
+    run: gmadmin-roles
+  - if: accounts
+    host-only: true
+    run: gmadmin-accounts

@@ -8,12 +8,14 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { txToast } from "@/components/TxToaster";
 import { act, api, formatMb, useApi, type PoolInfo } from "@/pages/hosting/api";
-import { PERIOD_ADJ, PERIODS, type Period } from "@/pages/billing/bits";
+import type { NodeClass, PoolFull } from "@/pages/billing/PoolCard";
 import { ConfirmButton, Empty, Field, PageTitle, SizeInput, copyText } from "@/pages/hosting/bits";
 import { cn } from "@/lib/utils";
 import { StackTable } from "@/components/gm/bits";
 import { useOpenPromptDialog } from "@/hooks/dialogs";
 import { Cr } from "@/pages/billing/bits";
+import { navigate } from "wouter/use-browser-location";
+import { RoleTag } from "@/pages/host/roles/rolesApi";
 
 type Perm = { id: string, label: string, global: boolean, dangerous: boolean, group: 'players' | 'panel' };
 type AdminRow = {
@@ -26,11 +28,11 @@ type AdminRow = {
     servers: Record<string, string[]> | null;
     pool: (PoolInfo & { canCreate: boolean }) | null;
     billing: {
-        userId: number, credits: number, email: string | null, emailChecked: boolean,
-        subs: { id: number, name: string, period: string, unpaid: boolean, graceLeft: number | null, servers: number, serversMax: number | null, paidUntil: number | null }[],
+        userId: number, credits: number | null, email: string | null, emailChecked: boolean,
+        pool: PoolFull, classes: NodeClass[], roles: { id: number, name: string, color: string, system: string | null }[],
     } | null;
 };
-type Limits = { memory?: number | null, disk?: number | null, cpu?: number | null, ports?: number | null };
+type Limits = { memory?: number | null, disk?: number | null, cpu?: number | null, ports?: number | null, servers?: number | null };
 type AdminsResp = {
     admins: AdminRow[];
     permissions: Perm[];
@@ -40,7 +42,7 @@ type AdminsResp = {
     myPermissions: string[];
     myServers: Record<string, string[]> | null;
     /** hosting on: accounts have pools */
-    hosting: { defaults: Limits, emailReady: boolean } | null;
+    hosting: { defaults: Limits, emailReady: boolean, mode: 'tiers' | 'units', tiers: { id: number, name: string }[] } | null;
 };
 
 /** The legacy admin actions answer with { type, message } */
@@ -110,10 +112,17 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
     const [scope, setScope] = useState<'all' | 'some'>(editing?.servers || editorLimited ? 'some' : 'all');
     const [servers, setServers] = useState<Record<string, string[]>>(editing?.servers ?? {});
     const [saving, setSaving] = useState(false);
-    //hosting: if they can make servers, and in what pool
-    const startPool: Limits = editing?.pool?.limits ?? data.hosting?.defaults ?? {};
+    //hosting: if they can make servers, and their pool: a tier, the size they bought per unit, or its own size
+    const acPool = editing?.billing?.pool;
+    const startPool: Limits = acPool?.limits ?? editing?.pool?.limits ?? data.hosting?.defaults ?? {};
     const [canCreate, setCanCreate] = useState(editing?.pool?.canCreate ?? true);
     const [limits, setLimits] = useState<Limits>(startPool);
+    const tiers = data.hosting?.mode === 'tiers' ? data.hosting.tiers : [];
+    const startKind = !acPool || acPool.kind === 'own' || acPool.kind === 'open' ? (tiers.length || data.hosting?.mode === 'units' ? (acPool?.kind === 'own' ? 'own' : isNew ? (tiers[0] ? `t${tiers[0].id}` : 'units') : 'own') : 'own')
+        : acPool.kind === 'tier' ? `t${acPool.tierId}` : 'units';
+    const [poolKind, setPoolKind] = useState<string>(startKind);
+    const startClasses = Object.fromEntries((editing?.billing?.classes ?? []).filter((c) => !c.included).map((c) => [c.id, !!c.has]));
+    const [classes, setClasses] = useState<Record<number, boolean>>(startClasses);
     //email: the host can type it and say it's checked (no link needed)
     const [email, setEmail] = useState(editing?.billing?.email ?? '');
     const [emailChecked, setEmailChecked] = useState(editing?.billing?.emailChecked ?? false);
@@ -140,7 +149,11 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
         const out = await adminAction(isNew ? 'add' : 'edit', body);
         if (out && data.hosting && data.isFullAdmin && !isAll) {
             try {
-                const r = await api<any>('POST', '/gmadmin/admins/hosting', { name: body.name, canCreate, limits });
+                //only what changed: giving a tier again would end what they paid for
+                const poolPart = poolKind === 'own' ? (poolKind !== startKind || JSON.stringify(limits) !== JSON.stringify(startPool) ? { limits } : {})
+                    : poolKind === startKind ? {} : poolKind === 'units' ? { free: true } : { tierId: Number(poolKind.slice(1)) };
+                const classPart = JSON.stringify(classes) !== JSON.stringify(startClasses) ? { classes } : {};
+                const r = await api<any>('POST', '/gmadmin/admins/hosting', { name: body.name, canCreate, ...poolPart, ...classPart });
                 if (r?.error) throw new Error(r.error);
             } catch (error) {
                 txToast.error({ title: 'Pool not saved', msg: (error as Error).message });
@@ -180,19 +193,6 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
                             <Input value={discord} onChange={(e) => setDiscord(e.target.value)} />
                         </Field>
                     </div>
-
-                    {data.hosting && data.isFullAdmin && !isAll && (
-                        <Card className="p-4 grid gap-3" data-testid="email-editor">
-                            <div className="text-sm font-medium">Email</div>
-                            <Field label="Email" hint="Payments find the account by it. Free servers can need it checked.">
-                                <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" data-testid="acc-email" className="sm:max-w-sm" />
-                            </Field>
-                            <label className="flex items-start gap-2 text-sm">
-                                <Checkbox checked={emailChecked} onCheckedChange={(c) => setEmailChecked(c === true)} disabled={!email.trim()} data-testid="acc-email-checked" className="mt-0.5" />
-                                <span>Email checked<br /><span className="text-xs text-muted-foreground">You know it's theirs, so they don't need the link. Untick to make them check it.</span></span>
-                            </label>
-                        </Card>
-                    )}
 
                     {data.isFullAdmin && (
                         <label className="flex items-center gap-2 text-sm font-medium">
@@ -258,34 +258,80 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
 
                     {data.hosting && data.isFullAdmin && !isAll && (
                         <Card className="p-4 grid gap-3" data-testid="pool-editor">
-                            <div className="text-sm font-medium">Hosting</div>
+                            <div className="text-sm font-medium">Pool</div>
                             <label className="flex items-center gap-2 text-sm">
                                 <Checkbox checked={canCreate} onCheckedChange={(c) => setCanCreate(c === true)} data-testid="pool-can-create" />
-                                Can make their own servers on the nodes, in this pool
+                                Can make their own servers and apps on the nodes, from this pool
                             </label>
-                            <div className="grid gap-3 sm:grid-cols-4">
-                                <Field label="RAM"><SizeInput value={limits.memory ?? null} allowEmpty placeholder="No limit" onChange={(v) => setLimits({ ...limits, memory: v })} /></Field>
-                                <Field label="Storage"><SizeInput value={limits.disk ?? null} allowEmpty placeholder="No limit" onChange={(v) => setLimits({ ...limits, disk: v })} /></Field>
-                                <Field label="CPU (%)">
-                                    <Input inputMode="numeric" placeholder="No limit" value={limits.cpu ?? ''}
-                                        onChange={(e) => setLimits({ ...limits, cpu: e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')) })} />
-                                </Field>
-                                <Field label="Ports">
-                                    <Input inputMode="numeric" placeholder="No limit" value={limits.ports ?? ''} data-testid="pool-ports"
-                                        onChange={(e) => setLimits({ ...limits, ports: e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')) })} />
-                                </Field>
-                            </div>
-                            {editing?.pool && (
-                                <p className="text-xs text-muted-foreground">
-                                    Using now: {formatMb(editing.pool.used.memory)} RAM (running), {formatMb(editing.pool.used.disk)} storage, {editing.pool.used.ports} ports.
+                            {(tiers.length > 0 || data.hosting.mode === 'units') && (
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                    <Field label={data.hosting.mode === 'units' ? 'Size' : 'Tier'} hint="Or set its own size below.">
+                                        <select className="h-10 rounded-md border bg-background px-3 text-sm" value={poolKind} data-testid="pool-tier" onChange={(e) => setPoolKind(e.target.value)}>
+                                            {tiers.map((t) => <option key={t.id} value={`t${t.id}`}>{t.name}</option>)}
+                                            {data.hosting.mode === 'units' && <option value="units">{acPool?.kind === 'units' && acPool.paid ? 'What they bought (per unit)' : 'The free pool'}</option>}
+                                            <option value="own">Its own size</option>
+                                        </select>
+                                    </Field>
+                                    <Field label="Paid until">
+                                        <Input disabled value={poolKind !== startKind ? '—' : acPool?.paid?.source === 'host' || acPool?.kind === 'own' ? 'Given by you: no end.' : acPool?.paid?.until ? new Date(acPool.paid.until).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : acPool?.paid?.period === 'external' ? 'Paid elsewhere' : 'Nothing to pay'} />
+                                    </Field>
+                                </div>
+                            )}
+                            {poolKind === 'own' && (
+                                <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,140px),1fr))]">
+                                    <Field label="RAM"><SizeInput value={limits.memory ?? null} allowEmpty placeholder="No limit" onChange={(v) => setLimits({ ...limits, memory: v })} /></Field>
+                                    <Field label="Storage"><SizeInput value={limits.disk ?? null} allowEmpty placeholder="No limit" onChange={(v) => setLimits({ ...limits, disk: v })} /></Field>
+                                    <Field label="CPU (%)">
+                                        <Input inputMode="numeric" placeholder="No limit" value={limits.cpu ?? ''}
+                                            onChange={(e) => setLimits({ ...limits, cpu: e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')) })} />
+                                    </Field>
+                                    <Field label="Ports">
+                                        <Input inputMode="numeric" placeholder="No limit" value={limits.ports ?? ''} data-testid="pool-ports"
+                                            onChange={(e) => setLimits({ ...limits, ports: e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')) })} />
+                                    </Field>
+                                    <Field label="Servers and apps">
+                                        <Input inputMode="numeric" placeholder="No limit" value={limits.servers ?? ''} data-testid="pool-servers"
+                                            onChange={(e) => setLimits({ ...limits, servers: e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')) })} />
+                                    </Field>
+                                </div>
+                            )}
+                            {acPool && (
+                                <p className="text-xs text-muted-foreground m-0">
+                                    Using now: {formatMb(acPool.used.memory)} RAM, {formatMb(acPool.used.disk)} storage, {acPool.used.servers} server{acPool.used.servers === 1 ? '' : 's'} and apps.
                                 </p>
                             )}
                         </Card>
                     )}
 
-                    {data.hosting && data.isFullAdmin && !isAll && editing?.billing && (
-                        <AccountPlans name={editing.name} userId={editing.billing.userId} start={editing.billing.subs} />
+                    {data.hosting && data.isFullAdmin && !isAll && editing?.billing && editing.billing.classes.length > 1 && (
+                        <Card className="p-4 grid gap-3" data-testid="class-editor">
+                            <div className="text-sm font-medium">Node classes</div>
+                            <div className="flex gap-4 flex-wrap">
+                                {editing.billing.classes.map((c) => (
+                                    <label key={c.id} className="flex items-center gap-2 text-sm" data-class={c.name}>
+                                        <Checkbox checked={c.included || !!classes[c.id]} disabled={c.included}
+                                            onCheckedChange={(v) => setClasses({ ...classes, [c.id]: v === true })} />
+                                        {c.name}
+                                    </label>
+                                ))}
+                            </div>
+                            <p className="text-xs text-muted-foreground m-0">Ticked here: given by you, free.</p>
+                        </Card>
                     )}
+
+                    {data.hosting && data.isFullAdmin && !isAll && (
+                        <Card className="p-4 grid gap-3" data-testid="email-editor">
+                            <div className="text-sm font-medium">Email</div>
+                            <Field label="Email" hint="Payments find the account by it. Free servers can need it checked.">
+                                <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" data-testid="acc-email" className="sm:max-w-sm" />
+                            </Field>
+                            <label className="flex items-start gap-2 text-sm">
+                                <Checkbox checked={emailChecked} onCheckedChange={(c) => setEmailChecked(c === true)} disabled={!email.trim()} data-testid="acc-email-checked" className="mt-0.5" />
+                                <span>Email checked<br /><span className="text-xs text-muted-foreground">You know it's theirs, so they don't need the link. Untick to make them check it.</span></span>
+                            </label>
+                        </Card>
+                    )}
+
                 </div>
                 <DialogFooter>
                     <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
@@ -295,94 +341,6 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
                 </DialogFooter>
             </DialogContent>
         </Dialog>
-    );
-}
-
-type HostPlan = { id: number, name: string, free?: boolean, prices: Partial<Record<Period, number>> };
-type Sub = NonNullable<AdminRow['billing']>['subs'][number];
-
-/**
- * An account's plans in the host's account editor: what it has (End removes the plan and its servers), and
- * Give a plan: free from the host, or paid with the account's credits for a period
- */
-function AccountPlans({ name, userId, start }: { name: string, userId: number, start: Sub[] }) {
-    const plansSwr = useApi<{ plans: HostPlan[] }>('/hosting/plans');
-    const plans = (plansSwr.data?.plans ?? []).filter((p) => !p.free);
-    const [subs, setSubs] = useState<Sub[]>(start);
-    const [planId, setPlanId] = useState<number | ''>('');
-    const [how, setHow] = useState<'host' | 'credits'>('host');
-    const [period, setPeriod] = useState<Period>('month');
-    const [busy, setBusy] = useState(false);
-    const plan = plans.find((p) => p.id === planId) ?? plans[0];
-    const periods = plan ? PERIODS.filter((p) => plan.prices[p] !== undefined) : [];
-    //the list again, as gmAdmin has it now
-    const reload = async () => {
-        const out = await api<AdminsResp>('GET', '/gmadmin/admins').catch(() => null);
-        const me = out?.admins?.find((a) => a.name === name);
-        if (me?.billing) setSubs(me.billing.subs);
-    };
-    const give = async () => {
-        if (!plan) return;
-        setBusy(true);
-        const ok = await act('POST', `/hosting/accounts/${userId}/plans`, how === 'credits' ? { planId: plan.id, period } : { planId: plan.id }, `Gave ${name} ${plan.name}.`);
-        setBusy(false);
-        if (ok) await reload();
-    };
-    const end = async (s: Sub) => {
-        if (await act('DELETE', `/hosting/subscriptions/${s.id}`, undefined, `Ended ${s.name}.`)) await reload();
-    };
-    const untilText = (s: Sub) => s.period === 'from the host' ? 'No end' : s.unpaid ? `Unpaid${s.graceLeft !== null ? `, ${s.graceLeft} day${s.graceLeft === 1 ? '' : 's'} left` : ''}`
-        : s.paidUntil ? `Paid until ${new Date(s.paidUntil).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : '—';
-    const howText = (s: Sub) => s.period === 'from the host' ? 'From you' : s.period === 'free' ? 'Free server' : s.period === 'paid elsewhere' ? 'Paid elsewhere' : `${s.period} · their credits`;
-    return (
-        <Card className="p-4 grid gap-3" data-testid="account-plans">
-            <div className="text-sm font-medium">Plans</div>
-            {subs.length ? (
-                <StackTable>
-                    <thead><tr className="text-left text-muted-foreground">{['Plan', 'How', 'Servers', 'Until', ''].map((h, i) => <th key={i} className="font-medium p-2 border-b">{h}</th>)}</tr></thead>
-                    <tbody>
-                        {subs.map((s) => (
-                            <tr key={s.id} data-sub={s.name} className="border-b last:border-b-0">
-                                <td className="p-2" data-label="Plan"><b>{s.name}</b></td>
-                                <td className="p-2" data-label="How">{howText(s)}</td>
-                                <td className="p-2" data-label="Servers">{s.serversMax === null ? `${s.servers}` : `${s.servers} of ${s.serversMax}`} server{(s.serversMax ?? s.servers) === 1 ? '' : 's'}</td>
-                                <td className="p-2" data-label="Until">{untilText(s)}</td>
-                                <td className="p-2 text-right"><ConfirmButton label="End" title={`End ${s.name}?`}
-                                    message={s.servers ? `Its ${s.servers} server${s.servers === 1 ? '' : 's'} and apps are removed with it.` : 'Nothing is on it yet.'} onConfirm={() => end(s)} /></td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </StackTable>
-            ) : <p className="text-sm text-muted-foreground m-0">No plans yet.</p>}
-            {plans.length > 0 && (
-                <div className="grid gap-3 border-t pt-3">
-                    <b className="text-sm">Give a plan</b>
-                    <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))]">
-                        <Field label="Plan">
-                            <select className="h-10 rounded-md border bg-background px-3 text-sm" value={plan?.id ?? ''} data-testid="give-plan"
-                                onChange={(e) => setPlanId(Number(e.target.value))}>
-                                {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                            </select>
-                        </Field>
-                        <Field label="How">
-                            <select className="h-10 rounded-md border bg-background px-3 text-sm" value={how} data-testid="give-how"
-                                onChange={(e) => setHow(e.target.value as 'host' | 'credits')}>
-                                <option value="host">Free from you</option>
-                                <option value="credits" disabled={!periods.length}>Paid with their credits</option>
-                            </select>
-                        </Field>
-                        <Field label="Period" hint="Only when paid with their credits.">
-                            <select className="h-10 rounded-md border bg-background px-3 text-sm" value={periods.includes(period) ? period : periods[0] ?? ''} disabled={how !== 'credits'}
-                                onChange={(e) => setPeriod(e.target.value as Period)}>
-                                {periods.map((p) => <option key={p} value={p}>{PERIOD_ADJ[p]}</option>)}
-                            </select>
-                        </Field>
-                    </div>
-                    <div><Button type="button" onClick={give} disabled={busy || !plan} data-testid="give-plan-btn">{busy && <Loader2Icon className="mr-2 h-4 w-4 animate-spin" />}Give plan</Button></div>
-                    <p className="text-xs text-muted-foreground m-0">Free from you: no credits, no end until you end it. Paid: taken from their credits now and each period, like when they pick it.</p>
-                </div>
-            )}
-        </Card>
     );
 }
 
@@ -409,7 +367,7 @@ export default function AdminsPage({ embedded }: { embedded?: boolean }) {
     const openPrompt = useOpenPromptDialog();
     const giveCredits = (a: AdminRow) => openPrompt({
         title: `Give credits to ${a.name}`,
-        message: 'A minus number takes credits away. Given credits are kept apart from paid ones.',
+        message: 'A minus number takes credits away. They are kept on the billing site.',
         placeholder: '500',
         submitLabel: 'Give',
         onSubmit: async (v) => {
@@ -446,7 +404,7 @@ export default function AdminsPage({ embedded }: { embedded?: boolean }) {
                     <StackTable>
                         <table className="w-full text-sm">
                             <thead><tr className="text-left text-muted-foreground">
-                                {['Name', 'Role', 'Servers', 'Plan', 'Credits', ''].map((h, i) => <th key={i} className="font-medium p-2 border-b whitespace-nowrap">{h}</th>)}
+                                {['Name', 'Roles', 'Servers', 'Pool', 'Credits', ''].map((h, i) => <th key={i} className="font-medium p-2 border-b whitespace-nowrap">{h}</th>)}
                             </tr></thead>
                             <tbody>
                                 {sorted.map((a) => {
@@ -455,26 +413,25 @@ export default function AdminsPage({ embedded }: { embedded?: boolean }) {
                                         <tr key={a.name} className="border-b last:border-b-0" data-admin={a.name}>
                                             <td className="p-2.5 font-semibold">{a.name}{a.isSelf && <Badge variant="secondary" className="ml-2">You</Badge>}</td>
                                             <td className="p-2.5">
-                                                <span className={role === 'Host'
-                                                    ? 'inline-flex text-xs font-semibold px-2.5 py-[3px] rounded-full bg-amber-950 text-amber-300'
-                                                    : 'inline-flex text-xs font-semibold px-2.5 py-[3px] rounded-full bg-secondary text-foreground'}>{role}</span>
+                                                {a.billing?.roles.length ? <span className="inline-flex gap-1 flex-wrap">{a.billing.roles.map((r) => <RoleTag key={r.id} name={r.name} color={r.color} />)}</span>
+                                                    : <span className={role === 'Host'
+                                                        ? 'inline-flex text-xs font-semibold px-2.5 py-[3px] rounded-full bg-amber-950 text-amber-300'
+                                                        : 'inline-flex text-xs font-semibold px-2.5 py-[3px] rounded-full bg-secondary text-foreground'}>{role}</span>}
                                             </td>
                                             <td className="p-2.5">{role === 'Host' ? 'All' : a.pool?.used.servers ?? 0}</td>
-                                            <td className="p-2.5">{a.billing?.subs.length
-                                                ? a.billing.subs.map((b, i) => <div key={i} className="whitespace-nowrap">{b.name} · {b.period}</div>)
-                                                : a.pool && role !== 'Host'
-                                                    ? <span className="text-muted-foreground whitespace-nowrap">Pool: {formatMb(a.pool.used.memory)} / {formatMb(a.pool.limits.memory)} RAM</span>
-                                                    : role === 'Server admin' ? accessText(a, data.servers) : '—'}</td>
+                                            <td className="p-2.5">{a.billing && role !== 'Host'
+                                                ? <span className="whitespace-nowrap">{a.billing.pool.name}{a.billing.pool.classes.length > 1 ? ` · ${a.billing.pool.classes.slice(1).join(', ')}` : ''}</span>
+                                                : role === 'Server admin' ? accessText(a, data.servers) : '—'}</td>
                                             <td className="p-2.5 whitespace-nowrap">{a.billing ? <>
-                                                <Cr n={a.billing.credits} />
-                                                {a.billing.subs.filter((b) => b.unpaid).map((b, i) => <span key={i} className="text-amber-300 text-xs"> · {b.graceLeft !== null ? `grace, ${b.graceLeft} day${b.graceLeft === 1 ? '' : 's'} left` : 'not paid'}</span>)}
+                                                {a.billing.credits !== null ? <Cr n={a.billing.credits} /> : '—'}
+                                                {a.billing.pool.paid?.status === 'unpaid' && <span className="text-amber-300 text-xs"> · not paid</span>}
                                             </> : '—'}</td>
                                             <td className="p-2.5">
                                                 <div className="flex gap-1.5 justify-end">
-                                                    {a.billing && <Button size="sm" variant="outline" onClick={() => giveCredits(a)} aria-label={`Give credits to ${a.name}`}>Give credits</Button>}
+                                                    {a.billing && a.billing.credits !== null && <Button size="sm" variant="outline" onClick={() => giveCredits(a)} aria-label={`Give credits to ${a.name}`}>Give credits</Button>}
                                                     <Button size="sm" variant="outline" disabled={a.isSelf || (a.master && !data.canEditMaster)}
                                                         title={a.isSelf ? 'Change your own account from the menu at the top right' : undefined}
-                                                        onClick={() => setDialog({ open: true, editing: a, key: Date.now() })} aria-label={`Edit ${a.name}`}>Edit</Button>
+                                                        onClick={() => a.billing ? navigate(`/host/accounts/${a.billing.userId}`) : setDialog({ open: true, editing: a, key: Date.now() })} aria-label={`Edit ${a.name}`}>Edit</Button>
                                                     {!a.master && !a.isSelf && (
                                                         <ConfirmButton label="Delete" size="sm" title={`Delete ${a.name}?`}
                                                             message="They can't log in anymore, and lose their in-game admin menu."

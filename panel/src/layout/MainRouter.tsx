@@ -52,8 +52,12 @@ import { SourcePickPage } from "@/pages/server/SourcePages";
 import HostAccountsPage from "@/pages/host/HostAccountsPage";
 import HostSettingsPage from "@/pages/host/HostSettingsPage";
 import ServerHistoryPage from "@/pages/server/ServerHistoryPage";
-import HostPlansPage from "@/pages/host/HostPlansPage";
-import HostCreditsPage from "@/pages/host/HostCreditsPage";
+import HostPricingPage from "@/pages/host/HostPricingPage";
+import HostServersPage from "@/pages/host/HostServersPage";
+import HostRolesPage from "@/pages/host/roles/HostRolesPage";
+import HostRoleEditPage from "@/pages/host/roles/HostRoleEditPage";
+import HostAccountEditPage from "@/pages/host/HostAccountEditPage";
+import HostPaymentsPage from "@/pages/host/HostPaymentsPage";
 import HostFreePage from "@/pages/host/HostFreePage";
 import BillingPage from "@/pages/billing/BillingPage";
 import SharedPage from "@/pages/billing/SharedPage";
@@ -125,22 +129,26 @@ const allRoutes: RouteType[] = [
     { path: '/app/:id/backups', title: 'Backups & updates', Page: <AppBackupsPage /> },
     { path: '/app/:id/admins', title: 'Admins', Page: <AppAdminsPage /> },
     { path: '/app/:id/settings', title: 'Settings', Page: <AppSettingsPage /> },
-    { path: '/host/apps', title: 'App library', permission: 'all_permissions', Page: <HostAppsPage /> },
-    { path: '/host/import', title: 'Import from ZeroOS', permission: 'all_permissions', Page: <HostImportPage /> },
-    { path: '/host/storage', title: 'Network folders & storage', permission: 'all_permissions', Page: <HostStoragePage /> },
-    { path: '/host/shared', title: 'Shared folders', permission: 'all_permissions', Page: <HostSharedPage /> },
-    { path: '/host/sharing', title: 'Sharing online', permission: 'all_permissions', Page: <HostSharePage /> },
-    { path: '/host/assistant', title: 'Assistant', permission: 'all_permissions', Page: <HostAssistantPage /> },
+    { path: '/host/servers', title: 'Host servers', permission: 'host.servers', Page: <HostServersPage /> },
+    { path: '/host/roles', title: 'Roles', permission: 'host.roles', Page: <HostRolesPage /> },
+    { path: '/host/roles/:id', title: 'Role', permission: 'host.roles', Page: <HostRoleEditPage /> },
+    { path: '/host/accounts/:id', title: 'Account', permission: 'host.accounts', Page: <HostAccountEditPage /> },
+    { path: '/host/apps', title: 'App library', permission: 'host.library', Page: <HostAppsPage /> },
+    { path: '/host/import', title: 'Import from ZeroOS', permission: 'host.library', Page: <HostImportPage /> },
+    { path: '/host/storage', title: 'Network folders & storage', permission: 'host.library', Page: <HostStoragePage /> },
+    { path: '/host/shared', title: 'Shared folders', permission: 'host.library', Page: <HostSharedPage /> },
+    { path: '/host/sharing', title: 'Sharing online', permission: 'host.settings', Page: <HostSharePage /> },
+    { path: '/host/assistant', title: 'Assistant', permission: 'host.settings', Page: <HostAssistantPage /> },
     {
         path: '/host/nodes',
         title: 'Nodes',
-        permission: 'all_permissions',
+        permission: 'host.nodes',
         Page: <HostNodesPage />
     },
     {
         path: '/host/accounts',
         title: 'Hosting',
-        permission: 'all_permissions',
+        permission: 'host.accounts',
         Page: <HostAccountsPage />
     },
     {
@@ -164,27 +172,27 @@ const allRoutes: RouteType[] = [
         Page: <SharedPage />
     },
     {
-        path: '/host/plans',
-        title: 'Plans',
-        permission: 'all_permissions',
-        Page: <HostPlansPage />
+        path: '/host/pricing',
+        title: 'Pricing',
+        permission: 'host.pricing',
+        Page: <HostPricingPage />
     },
     {
         path: '/host/credits',
-        title: 'Credits & payments',
-        permission: 'all_permissions',
-        Page: <HostCreditsPage />
+        title: 'Payments',
+        permission: 'host.credits',
+        Page: <HostPaymentsPage />
     },
     {
         path: '/host/free',
         title: 'Free servers',
-        permission: 'all_permissions',
+        permission: 'host.pricing',
         Page: <HostFreePage />
     },
     {
         path: '/host/library',
         title: 'Game library',
-        permission: 'all_permissions',
+        permission: 'host.library',
         Page: <GamesPage />
     },
     {
@@ -265,25 +273,25 @@ const allRoutes: RouteType[] = [
     {
         path: '/host',
         title: 'Host area',
-        permission: 'all_permissions',
+        permission: 'host.overview',
         Page: <HostOverviewPage />
     },
     {
         path: '/host/pages',
         title: 'Website pages',
-        permission: 'all_permissions',
+        permission: 'host.pages',
         Page: <HostPagesPage />
     },
     {
         path: '/host/recipes',
         title: 'Recipes',
-        permission: 'all_permissions',
+        permission: 'host.library',
         Page: <HostRecipesPage />
     },
     {
         path: '/host/settings',
         title: 'Host settings',
-        permission: 'all_permissions',
+        permission: 'host.settings',
         Page: <HostSettingsPage />
     },
     {

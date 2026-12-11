@@ -2,11 +2,11 @@ const modulename = 'WebServer:Billing';
 import type { AuthedCtx, InitializedCtx } from '@modules/WebServer/ctxTypes';
 import { hostingEnabled, hostingUserFor } from '@modules/Hosting/accounts';
 import { all, one } from '@modules/Hosting/db';
-import { getPoolUsage, UserError, type UserRow } from '@modules/Hosting/servers';
-import {
-    billingSummary, changePlan, creditSettings, freePlan, freeServerBlocked, freeSettings, freeTimeInfo, getPlan, getSub,
-    listPlans, PERIODS, planGames, planGives, parsePrices, subLimits, subsOf, subUsage, balanceOf, type Period,
-} from '@modules/Hosting/billing';
+import { UserError, type UserRow } from '@modules/Hosting/servers';
+import { accountCode, firstTierBlocked } from '@modules/Hosting/billing';
+import { classesOf, listClasses, listTiers, poolOf, poolPublicOf, pricing } from '@modules/Hosting/pools';
+import { billingOf, creditRate } from '@modules/Hosting/paymenter';
+import { billingSystem, howToPayList } from '@modules/Hosting/payments';
 import {
     acceptShare, assertShareOwner, editShare, getShare, invite, ownersSharingCreate, removeShare, shareAllows, sharesOf,
 } from '@modules/Hosting/shares';
@@ -37,29 +37,44 @@ const billingOwner = (ctx: AuthedCtx) => {
 };
 
 /**
- * GET /gmadmin/billing?owner=: credits, what the account pays for, free time, history
+ * GET /gmadmin/billing?owner=: the short Credits & billing page: the pool, the credits (kept by Paymenter) and
+ * the billing site's links (Upgrade, Add credits, Invoices, What renews). Without a billing system: the pool, and
+ * asking the host.
  */
-export const billingGet = wrap((ctx) => {
+export const billingGet = wrap(async (ctx) => {
     const user = billingOwner(ctx);
     const me = meOf(ctx);
+    const p = pricing();
+    const pool = poolPublicOf(user);
+    const pm = await billingOf(user);
+    //what renews the pool, and the next tier up (or the size, per unit)
+    const tiers = listTiers();
+    const at = pool.tierId ? tiers.findIndex((t) => t.id === pool.tierId) : 0;
+    const next = p.mode === 'units' ? 'units' : tiers[at + 1] ? `tier:${tiers[at + 1].id}` : null;
+    const svc = pm && 'services' in pm ? (pm.services as any[]).find((x) => x.what === (pool.kind === 'units' ? 'units' : `tier:${pool.tierId}`)) : null;
+    const rate = creditRate();
     return {
-        ...billingSummary(user as any),
         account: { id: user.id, username: user.username, mine: user.id === me.id },
-        //accounts whose billing this one may also see
         others: all<{ owner_id: number }>('SELECT owner_id FROM shares WHERE user_id = ? AND status = \'accepted\'', me.id)
             .filter((r) => shareAllows(r.owner_id, me.id, 'billing'))
             .map((r) => ({ id: r.owner_id, username: one<{ username: string }>('SELECT username FROM users WHERE id = ?', r.owner_id)?.username ?? '?' })),
-        //plans it can change to
-        plans: listPlans().filter((p) => p.self_pick && !p.free).map((p) => ({ id: p.id, name: p.name, prices: parsePrices(p), gives: planGives(p), whole: !!p.whole })),
-        //payment extensions tell accounts how to pay
+        pool,
+        billing: billingSystem(),
+        paymenter: pm && 'credits' in pm ? {
+            credits: pm.credits, url: pm.url, links: pm.links,
+            upgrade: next && pm.buy?.[next] ? pm.buy[next] : null,
+            renews: svc ? { at: svc.expires_at, credits: Math.round(svc.price * rate), unit: svc.period?.unit ?? null, status: svc.status, url: svc.url } : null,
+            open: (pm.open as any[]).length,
+        } : pm ? { error: (pm as any).error, url: pm.url } : null,
+        payWith: howToPayList(),
+        code: accountCode(user as any),
+        email: /@admins\.gmadmin$/.test(user.email) ? null : user.email,
         hasEmail: !!emailOf(user),
-        emailChecked: !!(user as any).email_checked,
-        emailReady: emailReady(),
     };
 });
 
 /**
- * GET /gmadmin/plans?owner=: what the Add server page offers: plans to pay for, plans with room, a free server
+ * GET /gmadmin/plans?owner=: what the Add server page shows: the pool it is made from and the node classes to put it on
  */
 export const plansGet = wrap((ctx) => {
     const me = meOf(ctx);
@@ -67,72 +82,27 @@ export const plansGet = wrap((ctx) => {
     const ownerId = Number(ctx.query.owner ?? 0);
     const owner = ownerId && ownerId !== me.id ? owners.find((o) => o.id === ownerId) : me;
     if (!owner) throw new UserError('You can\'t make servers for that account.');
-    const settings = creditSettings();
-    const free = freeSettings();
-    const fp = freePlan();
-    const freeBlocked = fp ? freeServerBlocked(owner as any) : 'There are no free servers here.';
+    const pool = poolOf(owner);
     return {
-        name: settings.name,
-        rates: settings.rates,
-        credits: balanceOf(owner.id),
-        //plans are in use: accounts pick one (the host can make servers without)
-        inUse: listPlans().length > 0,
+        name: 'credits',
+        billing: billingSystem(),
         isHost: ctx.admin.isFullAdmin,
-        plans: listPlans().filter((p) => (p.self_pick || ctx.admin.isFullAdmin) && !p.free).map((p) => ({
-            id: p.id, name: p.name, kind: p.kind, prices: parsePrices(p), gives: planGives(p), games: planGames(p), whole: !!p.whole, groupId: p.group_id,
-            memory: p.memory, disk: p.disk, cpu: p.cpu, servers: p.servers, billed: p.billed, locked: !!p.locked,
-        })),
-        //plans the account has with room for another server
-        withRoom: subsOf(owner.id).filter((s) => {
-            const lim = subLimits(s);
-            const used = subUsage(s.id);
-            return s.period !== 'free' && (lim.servers === null || used.servers < lim.servers) && (lim.disk === null || used.disk < lim.disk);
-        }).map((s) => {
-            const p = getPlan(s.plan_id)!;
-            const lim = subLimits(s);
-            const used = subUsage(s.id);
-            return {
-                id: s.id, planId: p.id, name: p.name, kind: p.kind, period: s.period, games: planGames(p), groupId: p.group_id, whole: !!p.whole,
-                memory: lim.memory, disk: lim.disk === null ? null : lim.disk - used.disk, cpu: lim.cpu,
-                serversLeft: lim.servers === null ? null : lim.servers - used.servers,
-            };
-        }),
-        free: fp && free.enabled ? {
-            groupId: fp.group_id,
-            planId: fp.id, name: fp.name, kind: fp.kind, blocked: freeBlocked, games: free.games, gives: planGives(fp), memory: fp.memory, disk: fp.disk, cpu: fp.cpu,
-            time: freeTimeInfo(owner.id), locked: !!fp.locked,
-        } : null,
-        //the account's own pool from the host (Accounts → its RAM and storage): a choice next to plans
-        pool: (() => {
-            const u = one<UserRow>('SELECT * FROM users WHERE id = ?', owner.id);
-            if (ctx.admin.isFullAdmin || !u?.can_create) return null;
-            const used = getPoolUsage(u.id);
-            const left = (limit: number | null, use: number) => limit === null ? null : Math.max(0, limit - use);
-            return { memory: left(u.limit_memory, used.memory), disk: left(u.limit_disk, used.disk), cpu: left(u.limit_cpu, used.cpu) };
-        })(),
+        pool: ctx.admin.isFullAdmin && owner.id === me.id ? null : poolPublicOf(owner),
+        //the first tier may need a checked email
+        blocked: !ctx.admin.isFullAdmin && pool.kind === 'tier' && listTiers()[0]?.id === pool.tier?.id ? firstTierBlocked(owner as any) : null,
+        //node classes it has (new servers go on the first, unless another is picked)
+        classes: (ctx.admin.isFullAdmin ? listClasses() : classesOf(owner)).map((c) => ({ id: c.id, name: c.name })),
         owner: { id: owner.id, username: owner.username },
         owners: [{ id: me.id, username: me.username }, ...owners.map((o) => ({ id: o.id, username: o.username }))],
-        periods: PERIODS,
-        //machines accounts can pick (by plan group); none picked: gmAdmin picks
-        nodes: all<{ id: number, name: string, group_id: number | null, local: number }>('SELECT id, name, group_id, local FROM nodes WHERE accepts_new = 1 AND whole_user_id IS NULL ORDER BY local DESC, name COLLATE NOCASE')
-            .map((n) => ({ id: n.id, name: n.local ? 'This machine' : n.name, groupId: n.group_id })),
+        //machines the host can pick (accounts pick a node class)
+        nodes: ctx.admin.isFullAdmin ? all<{ id: number, name: string, group_id: number | null, local: number }>('SELECT id, name, group_id, local FROM nodes WHERE accepts_new = 1 ORDER BY local DESC, name COLLATE NOCASE')
+            .map((n) => ({ id: n.id, name: n.local ? 'This machine' : n.name, groupId: n.group_id })) : [],
     };
 });
 
-/**
- * POST /gmadmin/billing/change {subscriptionId, planId, period}: moves a plan's servers to another plan or period
- */
-export const billingChange = wrap(async (ctx) => {
-    const me = meOf(ctx);
-    const b = ctx.request.body as any;
-    const sub = getSub(Number(b?.subscriptionId));
-    if (!sub || (sub.user_id !== me.id && !ctx.admin.isFullAdmin)) throw new UserError('That plan isn\'t yours.');
-    const plan = getPlan(Number(b?.planId));
-    if (!plan) throw new UserError('No such plan.');
-    if (!PERIODS.includes(b?.period)) throw new UserError('Pick how often to pay.');
-    await changePlan(sub, plan, b.period as Period, ctx.admin.isFullAdmin);
-    ctx.admin.logAction(`Changed a plan to ${plan.name} (${b.period}).`);
-    return { success: true };
+/** POST /gmadmin/billing/change: buying is done on the billing site now */
+export const billingChange = wrap(async () => {
+    throw new UserError('Buying is done on the billing site (Credits & billing → Upgrade).');
 });
 
 //MARK: Sharing

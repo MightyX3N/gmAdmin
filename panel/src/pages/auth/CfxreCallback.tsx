@@ -1,3 +1,4 @@
+import { goBack } from './Login';
 import { useAuth } from "@/hooks/auth";
 import { ApiOauthCallbackErrorResp, ApiOauthCallbackReq, ApiOauthCallbackResp } from "@shared/authApiTypes";
 import { useEffect, useRef, useState } from "react";
@@ -27,7 +28,7 @@ export default function CfxreCallback() {
             if ('errorCode' in data || 'errorTitle' in data) {
                 setErrorData(data);
             } else {
-                setAuthData(data);
+                if (!goBack()) setAuthData(data);
             }
         } catch (error) {
             setErrorData(processFetchError(error));

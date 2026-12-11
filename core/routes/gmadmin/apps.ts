@@ -1,20 +1,24 @@
 const modulename = 'WebServer:Apps';
 import { appMounts, checkRecipePlan, fillSlots, recipePlans, recipeSettings } from '@modules/Hosting/sharedFolders';
 import { checkWay, domainPublic, domainsFor, nameOf, namePublic, nodeIpOf, nodeWays, removeName, setHostName, setOwnName } from '@modules/Hosting/domains';
+import { SETTING_LISTS } from '@modules/Hosting/recipes';
 import { finishAppRecipe, getOwnApp, keepOwnApp, listAppRecipes, listOwnApps, prepareAppRecipe } from '@modules/Hosting/appRecipes';
 import { nanoid } from 'nanoid';
 import consoleFactory from '@lib/console';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { all, one, run } from '@modules/Hosting/db';
+import { emitEvent } from '@modules/Hosting/webhooks';
+import { itemPoolInfo } from '@modules/Hosting/extraPools';
+import { usedBy } from '@modules/Hosting/hostServers';
 import { getPoolUsage, UserError, type UserRow } from '@modules/Hosting/servers';
 import { agentNode, agentOf, agentRaw, agentRequest } from '@modules/Hosting/agent';
 import {
     APP_PERMS, appNode, appPermsFor, fetchKindName, getApp, newAppUuid, pickAppNode, removeApp, saveApp, type AppPerm, type AppRow,
 } from '@modules/Hosting/apps';
 import { hostingEnabled, hostingUserFor } from '@modules/Hosting/accounts';
-import {
-    cancelNewSub, checkFitsSub, freePlan, freeServerBlocked, getPlan, getSub, plansInUse, subscribe, subUsage,
-} from '@modules/Hosting/billing';
+import { firstTierBlocked } from '@modules/Hosting/billing';
+import { appMoveState, clearMoveError, moveApp, moveChoices } from '@modules/Hosting/moving';
+import { appStartSize, checkRoomForOne, classesOf, fmtMb, hasClass, listTiers, poolOf, tierIdsOf, withPool } from '@modules/Hosting/pools';
 import { shareAllows } from '@modules/Hosting/shares';
 import type { NodeRow } from '@modules/Hosting/wings';
 const console = consoleFactory(modulename);
@@ -77,7 +81,11 @@ export const storeApp = wrap(async (ctx) => {
     const d = await agentRequest<any>(node, 'GET', `/api/store/${encodeURIComponent(sid)}`);
     //folders on the host's NAS are for the host's own apps
     if (!ctx.admin.isFullAdmin) d.app.folders = (d.app.folders ?? []).map((f: any) => ({ ...f, nasOnly: false }));
-    return { ...d, node: { id: node.id, name: node.local ? 'This machine' : node.name }, nodes: nodes.map((n) => ({ id: n.id, name: n.local ? 'This machine' : n.name, groupId: n.group_id })), isHost: ctx.admin.isFullAdmin, ways: nodeWays(node) };
+    return { ...d, node: { id: node.id, name: node.local ? 'This machine' : node.name }, nodes: nodes.map((n) => ({ id: n.id, name: n.local ? 'This machine' : n.name, groupId: n.group_id })), isHost: ctx.admin.isFullAdmin, ways: nodeWays(node), startSize: appStartSize(sid),
+        //web addresses it can get: names on the host's domains offered to this person (and their name, for a suggestion)
+        domains: domainsFor({ isHost: ctx.admin.isFullAdmin, planIds: tierIdsOf(hostingUserFor(ctx.admin.name, ctx.admin.isFullAdmin).id) }).map(domainPublic),
+        me: ctx.admin.name.toLowerCase(),
+    };
 });
 
 /** GET /gmadmin/store/:sid/icon */
@@ -107,10 +115,18 @@ export const composeCheck = wrap(async (ctx) => {
  * planId+period | subscriptionId | free }
  */
 export const appInstall = wrap(async (ctx) => {
-    const b = body(ctx);
     const isHost = ctx.admin.isFullAdmin;
     if (!isHost && !hostingEnabled()) throw new UserError('Only the host can add apps.');
     const me = hostingUserFor(ctx.admin.name, isHost);
+    return installApp(body(ctx), { me, isHost, log: (t) => ctx.admin.logAction(t) });
+});
+
+/**
+ * Installs an app for an account (or for the host: hostOwned). Used by the panel, and by the application API
+ * (me: the account it is for, isHost: true) to make apps in a pool it gives.
+ */
+export const installApp = async (b: any, opts: { me: UserRow, isHost: boolean, log: (text: string) => void }) => {
+    const { me, isHost } = opts;
     let owner = me;
     if (b.ownerId && Number(b.ownerId) !== me.id) {
         const other = one<UserRow>('SELECT * FROM users WHERE id = ?', Number(b.ownerId));
@@ -140,79 +156,58 @@ export const appInstall = wrap(async (ctx) => {
     }
     //the recipe's folders (shared folders go with their machine)
     const fill = recipe?.slots.length ? fillSlots(recipe, b.slotFolders, { isHost, forApp: true }) : null;
-    if (recipe) {
-        const planId = b.subscriptionId ? getSub(Number(b.subscriptionId))?.plan_id ?? null : b.planId ? Number(b.planId) : null;
-        checkRecipePlan(recipe, isHost, planId);
-    }
+    const pool = poolOf(owner);
+    if (recipe) checkRecipePlan(recipe, isHost, pool.tier?.id ?? null);
     if (!custom && !isHost && !one('SELECT 1 FROM app_store WHERE store_id = ? AND for_accounts = 1', String(b.storeId ?? ''))) {
         throw new UserError('That app isn\'t offered here.');
     }
     //accounts don't pick folders on the host's NAS: an app's files stay in its own folder
     const folders: Record<string, any> = isHost ? b.folders ?? {} : {};
     if (!isHost && b.gpu) b.gpu = false;
-    //the plan: like servers
-    let subId: number | undefined;
-    let newSubId: number | undefined;
+    //an account's app comes out of one of its pools, like its servers (apps always run); the host's own apps out of none
+    const hostOwned = isHost && !!b.hostOwned;
+    const poolId: number | null = hostOwned || b.poolId === undefined || b.poolId === null || b.poolId === '' ? null : Number(b.poolId);
+    if (poolId !== null && !one('SELECT 1 FROM pools WHERE id = ? AND user_id = ?', poolId, owner.id)) throw new UserError('That pool isn\'t yours.');
+    //its size: what was asked for, else what apps of its kind used here (with some extra), else what the host set
     const size = { memory: Number(b.memory ?? 0), disk: Number(b.disk ?? 0), cpu: Number(b.cpu ?? 0) };
-    if (b.subscriptionId) {
-        const sub = getSub(Number(b.subscriptionId));
-        if (!sub || sub.user_id !== owner.id) throw new UserError('That plan isn\'t yours.');
-        subId = sub.id;
-    } else if (b.planId) {
-        const plan = getPlan(Number(b.planId));
-        if (!plan) throw new UserError('That plan doesn\'t exist.');
-        if (plan.kind === 'games') throw new UserError(`The ${plan.name} plan is for games only.`);
-        if (b.period === 'free') {
-            if (plan.id !== freePlan()?.id) throw new UserError('That plan isn\'t free.');
-            const blocked = freeServerBlocked(owner as any);
-            if (blocked) throw new UserError(blocked);
-            newSubId = subscribe(owner, plan, { source: 'free' }).id;
-        } else {
-            if (!plan.self_pick && !isHost) throw new UserError('That plan can only be given by the host.');
-            newSubId = subscribe(owner, plan, { period: b.period, source: 'credits' }).id;
-        }
-        subId = newSubId;
-    } else if (!isHost && plansInUse() && !(b.pool && owner.can_create)) {
-        throw new UserError('Pick a plan for the app.');
+    if (!size.memory || !size.disk) {
+        const start = appStartSize(custom ? '' : String(b.storeId ?? ''));
+        if (!size.memory) size.memory = start.memory;
+        if (!size.disk) size.disk = start.disk;
     }
-    //not on a plan: an account's app comes out of its own pool, like its servers (apps always run)
-    if (!subId && !isHost) {
+    if (size.memory < 64 || size.disk < 64) throw new UserError('An app needs at least 64 MB of RAM and of storage.');
+    if (!isHost) {
         if (!owner.can_create) throw new UserError('Your account can\'t add apps. Ask the host.');
-        const used = getPoolUsage(owner.id);
-        //not asked: it gets what is left of the pool (like on a plan)
-        if (!size.memory && owner.limit_memory !== null) size.memory = Math.max(0, owner.limit_memory - used.memory);
-        if (!size.disk && owner.limit_disk !== null) size.disk = Math.max(0, owner.limit_disk - used.disk);
-        if (!size.cpu && owner.limit_cpu !== null) size.cpu = Math.max(0, owner.limit_cpu - used.cpu);
-        if ((owner.limit_memory !== null && !size.memory) || (owner.limit_disk !== null && !size.disk)) throw new UserError('Your account has no room left for an app. Ask the host, or remove something.');
-        const over = (limit: number | null, use: number, want: number) => limit !== null && use + want > limit;
-        if (over(owner.limit_memory, used.memory, size.memory)) throw new UserError(`That's more RAM than your account has left (${Math.max(0, owner.limit_memory! - used.memory)} MB).`);
-        if (over(owner.limit_disk, used.disk, size.disk)) throw new UserError(`That's more storage than your account has left (${Math.max(0, owner.limit_disk! - used.disk)} MB).`);
-        if (over(owner.limit_cpu, used.cpu, size.cpu)) throw new UserError('That\'s more CPU than your account has left.');
-    }
-    const sub = subId ? getSub(subId) : undefined;
-    const plan = sub ? getPlan(sub.plan_id) : undefined;
-    if (plan?.kind === 'games') {
-        if (newSubId) cancelNewSub(newSubId);
-        throw new UserError(`The ${plan.name} plan is for games only.`);
-    }
-    try {
-        if (sub && plan) {
-            //not asked: the app gets what is left of the plan
-            const used = subUsage(sub.id);
-            if (!size.memory && plan.memory) size.memory = Math.max(0, plan.memory - used.memory);
-            if (!size.disk && plan.disk) size.disk = Math.max(0, plan.disk - used.disk);
-            if (!size.cpu && plan.cpu) size.cpu = Math.max(0, plan.cpu - used.cpu);
-            checkFitsSub(sub, size, { running: true }); //apps always run
+        if (poolId === null && pool.kind === 'tier' && pool.tier?.id === listTiers()[0]?.id) {
+            const blocked = firstTierBlocked(owner as any);
+            if (blocked) throw new UserError(blocked);
         }
+        checkRoomForOne(owner, poolId);
+        const lim = withPool(owner, poolId);
+        const used = getPoolUsage(owner.id, 0, 0, poolId);
+        const left = (limit: number | null, use: number) => limit === null ? null : Math.max(0, limit - use);
+        //an app never takes the whole pool by itself: what it gets is what was asked or its starting size
+        const over = (limit: number | null, use: number, want: number) => limit !== null && use + want > limit;
+        if (over(lim.limit_memory, used.memory, size.memory)) throw new UserError(`That's more RAM than ${poolId === null ? 'your pool' : 'that pool'} has left (${fmtMb(left(lim.limit_memory, used.memory)!)}). Give it less, or make room.`);
+        if (over(lim.limit_disk, used.disk, size.disk)) throw new UserError(`That's more storage than ${poolId === null ? 'your pool' : 'that pool'} has left (${fmtMb(left(lim.limit_disk, used.disk)!)}).`);
+        if (over(lim.limit_cpu, used.cpu, size.cpu)) throw new UserError('That\'s more CPU than your pool has left.');
+    }
+    {
+        //its node class: the one picked (the account must have it), else the first one the account has
+        const poolClass = poolId !== null ? one<{ group_id: number | null }>('SELECT group_id FROM pools WHERE id = ?', poolId)?.group_id ?? null : null;
+        let classId: number | null = b.classId ? Number(b.classId) : poolClass;
+        if (classId !== null && classId !== poolClass && !hostOwned && !hasClass(owner, classId)) throw new UserError('You don\'t have those nodes. Get them in Credits & billing first.');
+        if (classId === null && !isHost && !fill?.nodeId) classId = classesOf(owner).find((c) => one('SELECT id FROM nodes WHERE group_id = ? AND accepts_new = 1 LIMIT 1', c.id))?.id ?? null;
         let node: NodeRow;
         try {
-            node = pickAppNode(fill?.nodeId ?? (b.nodeId ? Number(b.nodeId) : undefined), { groupId: plan?.group_id, wholeNodeId: plan?.whole && !fill?.nodeId ? sub?.node_id : null, ownerId: owner.id });
+            node = pickAppNode(fill?.nodeId ?? (isHost && b.nodeId ? Number(b.nodeId) : undefined), { groupId: fill?.nodeId ? null : classId, ownerId: owner.id });
             if (fill?.nodeId && node.id !== fill.nodeId) throw new UserError('');
         } catch (error) {
             if (!fill?.nodeId) throw error;
             const n = one<NodeRow>('SELECT * FROM nodes WHERE id = ?', fill.nodeId);
-            throw new UserError(`Its shared folder is on ${n?.local ? 'this machine' : n?.name ?? 'another machine'}, which ${plan ? `the ${plan.name} plan doesn't use` : 'can\'t take this app'}.`);
+            throw new UserError(`Its shared folder is on ${n?.local ? 'this machine' : n?.name ?? 'another machine'}, which can't take this app.`);
         }
+        if (!isHost && node.group_id !== poolClass && !hasClass(owner, node.group_id ?? null)) throw new UserError('Its shared folder is on nodes you don\'t have.');
         const mounts = fill ? appMounts(fill.folders) : [];
         const appUuid = newAppUuid();
         //an account's store app gets folders of its own on the machine (not the folder every app of that kind shares)
@@ -220,27 +215,50 @@ export const appInstall = wrap(async (ctx) => {
             const sa = await agentRequest<any>(node, 'GET', `/api/store/${encodeURIComponent(String(b.storeId))}`, undefined, 30_000).catch(() => null);
             for (const f of (sa?.app?.folders ?? []) as { key: string }[]) {
                 const part = f.key.replace(/\$\{[^}]*\}/g, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'data';
-                folders[f.key] = { root: 'local', path: `/accounts/app-${appUuid}/${part}` };
+                folders[f.key] = { root: 'local', path: `/accounts/${owner.uuid}/app-${appUuid}/${part}` };
             }
         }
-        const limits = size.memory || size.cpu ? { memoryMb: size.memory || 0, cpuPercent: size.cpu || 0 } : undefined;
+        const limits = { memoryMb: size.memory, cpuPercent: size.cpu || 0 };
         const name = String(b.name ?? '').trim().slice(0, 64);
         //the way it is reached must be one its machine offers
         checkWay(node, String(b.net ?? 'home'));
-        if (recipe) Object.assign(folders, await prepareAppRecipe(node, recipe, b.recipe ?? { folders: {} }));
+        if (recipe) Object.assign(folders, await prepareAppRecipe(node, recipe, b.recipe ?? { folders: {} }, hostOwned));
+        //domainName: a web address on the host's domains (the domain itself only for the host), or the owner's own
+        let pickedName: { kind: 'host', domainId: number, label: string } | { kind: 'own', fqdn: string } | null = null;
+        if (String(b.net ?? '') === 'domain' && b.domainName?.kind) {
+            const ways = nodeWays(node);
+            if (b.domainName.kind === 'host') {
+                if (!ways.hostDomains) throw new UserError('Names on the host\'s domains aren\'t offered on this machine.');
+                if (!domainsFor({ isHost, planIds: tierIdsOf(owner.id) }).some((d) => d.id === Number(b.domainName.domainId))) throw new UserError('That domain isn\'t offered to you.');
+                if (b.domainName.label === '@' && !isHost) throw new UserError('Only the host can use a domain itself.');
+                pickedName = { kind: 'host', domainId: Number(b.domainName.domainId), label: String(b.domainName.label ?? '') };
+            } else {
+                if (!ways.ownDomains) throw new UserError('Own domains aren\'t offered on this machine.');
+                pickedName = { kind: 'own', fqdn: String(b.domainName.fqdn ?? '') };
+            }
+            const ip = await nodeIpOf(node);
+            if (!ip) throw new UserError('The machine\'s address isn\'t known yet (Host area → Nodes).');
+            const target = `app:${appUuid}`;
+            b.domain = pickedName.kind === 'host' ? await setHostName(target, pickedName.domainId, pickedName.label, { ip, port: 443 }) : await setOwnName(target, pickedName.fqdn, { ip, port: 443 });
+        }
         const ports = b.ports && typeof b.ports === 'object' ? Object.fromEntries(Object.entries(b.ports).map(([k, v]) => [k, Number(v)])) : undefined;
-        const out = custom
-            ? await agentRequest<{ job: string, appId: string }>(node, 'POST', '/api/custom', {
+        const out = await (custom
+            ? agentRequest<{ job: string, appId: string }>(node, 'POST', '/api/custom', {
                 name, compose: b.compose, page: b.page ?? {}, folders, env: b.env ?? {}, files: b.files ?? {}, net: b.net ?? 'home',
-                tell: b.tell ?? [], outside: b.outside ?? [], limits, domain: b.domain, ports, mounts,
+                tell: b.tell ?? [], outside: b.outside ?? [], limits, domain: b.domain, ports, mounts, account: owner.is_admin ? '' : owner.uuid,
             }, 120_000)
-            : await agentRequest<{ job: string, appId: string }>(node, 'POST', '/api/apps', {
-                storeId: b.storeId, env: b.env ?? {}, folders, gpu: !!b.gpu, net: b.net ?? 'home', outside: b.outside ?? [], name, limits, domain: b.domain, ports, mounts,
-            }, 120_000);
+            : agentRequest<{ job: string, appId: string }>(node, 'POST', '/api/apps', {
+                storeId: b.storeId, env: b.env ?? {}, folders, gpu: !!b.gpu, net: b.net ?? 'home', outside: b.outside ?? [], name, limits, domain: b.domain, ports, mounts, account: owner.is_admin ? '' : owner.uuid,
+            }, 120_000)).catch(async (error) => {
+            //the name made for it goes again
+            if (pickedName) await removeName(`app:${appUuid}`).catch(() => { });
+            throw error;
+        });
         const kindName = await fetchKindName(node, out.appId);
         const app = saveApp({
             uuid: appUuid, name: name || kindName || String(b.storeId ?? 'App'), kind_name: kindName, owner_id: owner.id, node_id: node.id, agent_id: out.appId,
-            store_id: custom ? '' : String(b.storeId), subscription_id: subId ?? null, memory: size.memory, disk: size.disk, cpu: size.cpu,
+            store_id: custom ? '' : String(b.storeId), subscription_id: null, memory: size.memory, disk: size.disk, cpu: size.cpu,
+            pool_id: poolId, host_owned: hostOwned ? 1 : 0,
         });
         if (fill) run('UPDATE apps SET folders = ? WHERE id = ?', JSON.stringify(fill.folders), app.id);
         if (owner.id !== me.id) {
@@ -249,34 +267,55 @@ export const appInstall = wrap(async (ctx) => {
         }
         //a pasted compose file the host keeps in the Library
         if (custom && isHost && b.keep) keepOwnApp(app.name, String(b.compose), b.page ?? {});
-        if (recipe) finishAppRecipe(node, out.appId, out.job, recipe, b.recipe ?? { folders: {} }, { userId: owner.id, appId: app.id }).catch(() => { });
-        ctx.admin.logAction(`Added the app ${app.name}${recipe ? ` (recipe: ${recipe.name})` : ''}.`);
+        if (recipe) finishAppRecipe(node, out.appId, out.job, recipe, b.recipe ?? { folders: {} }, { userId: owner.id, appId: app.id, appUuid: app.uuid, hostServer: hostOwned }).catch(() => { });
+        if (hostOwned && b.helpers) {
+            const { giveHelpers } = await import('@modules/Hosting/hostServers');
+            await giveHelpers('app', app.uuid, b.helpers);
+        }
+        opts.log(`Added the app ${app.name}${recipe ? ` (recipe: ${recipe.name})` : ''}.`);
+        watchAppInstall(node, out.job, app);
         return { success: true, id: app.uuid, job: out.job };
-    } catch (error) {
-        if (newSubId) cancelNewSub(newSubId);
-        throw error;
     }
-});
+};
+
+/** Tells webhooks when an app's install is done (app.installed / app.install_failed) */
+const watchAppInstall = (node: NodeRow, job: string, app: AppRow) => {
+    const started = Date.now();
+    const look = async () => {
+        if (Date.now() - started > 30 * 60_000) return;
+        const j = await agentRequest<any>(node, 'GET', `/api/jobs/${encodeURIComponent(job)}`, undefined, 10_000).catch(() => null);
+        if (j?.done && !j.error) return emitEvent('app.installed', { id: app.uuid, name: app.name, owner: one<{ uuid: string }>('SELECT uuid FROM users WHERE id = ?', app.owner_id)?.uuid });
+        if (j?.done) return emitEvent('app.install_failed', { id: app.uuid, name: app.name, error: j.error });
+        setTimeout(() => { look().catch(() => { }); }, 5000);
+    };
+    setTimeout(() => { look().catch(() => { }); }, 5000);
+};
 
 //MARK: One app
 /** GET /gmadmin/apps/:id: the app as its agent knows it, with its owner, plan and what this admin may do */
 export const appGet = wrap(async (ctx) => {
     const { app, node, perms } = await appFor(ctx, 'any');
     const d = await agentRequest<any>(node, 'GET', agentPath(app));
-    const sub = app.subscription_id ? getSub(app.subscription_id) : undefined;
-    const plan = sub ? getPlan(sub.plan_id) : undefined;
+    const ownerRow = one<UserRow>('SELECT * FROM users WHERE id = ?', app.owner_id);
+    const pool = ownerRow && !ownerRow.is_admin ? poolOf(ownerRow) : null;
     const owner = one<{ username: string }>('SELECT username FROM users WHERE id = ?', app.owner_id)?.username ?? null;
     return {
         ...d,
         gm: {
             id: app.uuid, name: app.name, owner, node: { id: node.id, name: node.local ? 'This machine' : node.name, ip: node.public_ip !== '0.0.0.0' ? node.public_ip : node.fqdn },
-            plan: plan ? { name: plan.name, locked: !!plan.locked, free: sub?.period === 'free' } : null,
+            plan: pool ? { name: pool.name, locked: pool.locked, free: pool.kind === 'tier' && pool.tier?.id === listTiers()[0]?.id } : null,
+            //its node class, where it can move to, and how far a move is
+            move: ownerRow ? { ...moveChoices(ownerRow, app.node_id), state: appMoveState(app) } : null,
             perms, isHost: ctx.admin.isFullAdmin, isOwner: ctx.admin.isFullAdmin || one<{ id: number }>('SELECT id FROM users WHERE username = ? COLLATE NOCASE', ctx.admin.name)?.id === app.owner_id,
             limits: { memory: app.memory, disk: app.disk, cpu: app.cpu },
+            poolInfo: itemPoolInfo('app', app),
+            mine: one<{ id: number }>('SELECT id FROM users WHERE username = ? COLLATE NOCASE', ctx.admin.name)?.id === app.owner_id,
+            hostOwned: !!app.host_owned,
+            usedBy: usedBy('app', app),
             //how it may be reached on its machine, and its name
             ways: nodeWays(node),
             dnsName: namePublic(nameOf(`app:${app.uuid}`)),
-            domains: domainsFor({ isHost: ctx.admin.isFullAdmin, planIds: all<{ plan_id: number }>('SELECT DISTINCT plan_id FROM subscriptions WHERE user_id = ?', app.owner_id).map((r) => r.plan_id) }).map(domainPublic),
+            domains: domainsFor({ isHost: ctx.admin.isFullAdmin, planIds: tierIdsOf(app.owner_id) }).map(domainPublic),
         },
     };
 });
@@ -356,7 +395,7 @@ export const appNet = wrap(async (ctx) => {
         if (!ip) throw new UserError('The machine\'s address isn\'t known yet (Host area → Nodes).');
         if (b.name.kind === 'host') {
             if (!ways.hostDomains) throw new UserError('Names on the host\'s domains aren\'t offered on this machine.');
-            const allowed = domainsFor({ isHost: ctx.admin.isFullAdmin, planIds: all<{ plan_id: number }>('SELECT DISTINCT plan_id FROM subscriptions WHERE user_id = ?', app.owner_id).map((r) => r.plan_id) });
+            const allowed = domainsFor({ isHost: ctx.admin.isFullAdmin, planIds: tierIdsOf(app.owner_id) });
             if (!allowed.some((d) => d.id === Number(b.name.domainId))) throw new UserError('That domain isn\'t offered to you.');
             domain = await setHostName(target, Number(b.name.domainId), b.name.label, { ip, port: 443 });
         } else {
@@ -419,6 +458,20 @@ export const appComposeSave = wrap(async (ctx) => {
 });
 
 /** PUT /gmadmin/apps/:id/name */
+/** POST /gmadmin/apps/:id/move {classId}: moves it to a machine of that node class (the owner must have the class) */
+export const appMove = wrap(async (ctx) => {
+    const { app } = await appFor(ctx, 'app.settings');
+    const me = hostingUserFor(ctx.admin.name, ctx.admin.isFullAdmin);
+    if (!ctx.admin.isFullAdmin && me.id !== app.owner_id) throw new UserError('Only the app\'s owner can move it.');
+    if (body(ctx).dismiss) {
+        clearMoveError('apps', app.id);
+        return { success: true };
+    }
+    const state = await moveApp(app, Number(body(ctx).classId), { userId: me.id, ip: ctx.ip });
+    ctx.admin.logAction(`Started moving the app ${app.name} to ${state.toName} (${state.className}).`);
+    return { success: true, state };
+});
+
 export const appRename = wrap(async (ctx) => {
     const { app } = await appFor(ctx, 'app.settings');
     const name = String(body(ctx).name ?? '').trim();
@@ -434,13 +487,9 @@ export const appRemove = wrap(async (ctx) => {
     const me = hostingUserFor(ctx.admin.name, ctx.admin.isFullAdmin);
     const isOwner = me.id === app.owner_id || shareAllows(app.owner_id, me.id, 'delete');
     if (!ctx.admin.isFullAdmin && !isOwner) throw new UserError('Only the app\'s owner can remove it.');
+    const { checkDelete } = await import('@modules/Hosting/hostServers');
+    checkDelete('app', app, ctx.query.confirm);
     await removeApp(app, String(ctx.query.data ?? '') === '1', { userId: me.id, ip: ctx.ip });
-    //a plan with nothing on it anymore ends
-    const sub = app.subscription_id ? getSub(app.subscription_id) : undefined;
-    if (sub && !one('SELECT id FROM servers WHERE subscription_id = ? LIMIT 1', sub.id) && !one('SELECT id FROM apps WHERE subscription_id = ? LIMIT 1', sub.id)) {
-        const { endSubscription } = await import('@modules/Hosting/billing');
-        await endSubscription(sub, 'Its last app was removed');
-    }
     ctx.admin.logAction(`Removed the app ${app.name}.`);
     return { success: true };
 });
@@ -504,7 +553,7 @@ export const folderMake = wrap(async (ctx) => {
 //MARK: The host's app list
 /** POST /gmadmin/store/:sid/accounts {on}: accounts can add this app (or not) */
 export const storeForAccounts = wrap(async (ctx) => {
-    if (!ctx.admin.isFullAdmin) throw new UserError('Only the host can do this.');
+    if (!ctx.admin.hostCan('host.library')) throw new UserError('Only the host can do this.');
     const sid = String((ctx as any).params.sid ?? '');
     const on = !!body(ctx).on;
     run('INSERT INTO app_store (store_id, for_accounts) VALUES (?, ?) ON CONFLICT(store_id) DO UPDATE SET for_accounts = excluded.for_accounts', sid, on ? 1 : 0);
@@ -517,12 +566,20 @@ export const storeForAccounts = wrap(async (ctx) => {
 /** GET /gmadmin/ready-apps: app recipes and the host's own apps this person may add */
 export const readyApps = wrap(async (ctx) => {
     const isHost = ctx.admin.isFullAdmin;
-    const recipes = (await listAppRecipes()).filter((r) => isHost || !Object.keys(r.appFolders ?? {}).length);
+    //accounts: recipes of store apps the host turned on for them (and none with folders anywhere on the machine)
+    const on = new Set(all<{ store_id: string }>('SELECT store_id FROM app_store WHERE for_accounts = 1').map((r) => r.store_id));
+    const recipes = (await listAppRecipes()).filter((r) => isHost || (!Object.keys(r.appFolders ?? {}).length && on.has(String(r.app))));
     return {
         recipes: recipes.map((r) => ({
             id: r.id, name: r.name, description: r.description, app: r.app,
             folders: Object.entries(r.appFolders ?? {}).map(([key, f]) => ({ key, ask: f.ask, make: f.make })),
             setup: r.setup?.jellyfin ? { kind: 'jellyfin', libraries: r.setup.jellyfin.libraries.map((l) => l.name) } : null,
+            //what it asks before it installs (host-only ones only for the host), with the lists to pick from
+            settings: (r.settings ?? []).filter((x) => isHost || !x.hostOnly).map((x) => ({
+                key: x.key, ask: x.ask, kind: x.kind, hint: x.hint, default: x.default, hostOnly: x.hostOnly,
+                options: x.from ? SETTING_LISTS[x.from] : undefined,
+            })),
+            hasHostOnly: (r.settings ?? []).some((x) => x.hostOnly),
             //its folders (readonly/readwrite/temp-folders), what the host set for them, and the plans it is for
             slots: r.slots, fixed: recipeSettings(r.id).folders ?? {}, plans: recipePlans(r),
         })),
@@ -537,12 +594,31 @@ export const ownAppGet = wrap(async (ctx) => {
     const out = await agentRequest<any>(node, 'POST', '/api/custom/check', { compose: own.compose });
     return {
         id: own.id, name: own.name, vars: out.check?.vars ?? [], clashes: out.check?.clashes ?? [], services: out.check?.services ?? [],
-        playitLinked: !!out.playitLinked, isHost: ctx.admin.isFullAdmin, ways: nodeWays(node),
+        playitLinked: !!out.playitLinked, isHost: ctx.admin.isFullAdmin, ways: nodeWays(node), startSize: appStartSize(''),
     };
 });
+/**
+ * POST /gmadmin/own-apps {compose, name, page, forAccounts}: a pasted docker-compose.yml goes in the Library (nothing is
+ * installed: it is added from Add server → Apps, like the store apps)
+ */
+export const ownAppAdd = wrap(async (ctx) => {
+    if (!ctx.admin.hostCan('host.library')) throw new UserError('Only the host changes the Library.');
+    const b = body(ctx);
+    const compose = String(b.compose ?? '');
+    if (!compose.trim()) throw new UserError('Paste a docker-compose.yml first.');
+    const name = String(b.name ?? '').trim().slice(0, 64);
+    if (!name) throw new UserError('Give it a name.');
+    //the agent checks it the same way as when it is installed
+    const check = await agentRequest<any>(storeNode(), 'POST', '/api/custom/check', { compose });
+    if (!check?.check?.services?.length) throw new UserError('That compose file runs nothing.');
+    const id = keepOwnApp(name, compose, b.page ?? {}, !!b.forAccounts);
+    ctx.admin.logAction(`Added ${name} to the Library (a pasted docker-compose.yml).`);
+    return { success: true, id };
+});
+
 /** PUT /gmadmin/own-apps/:id {forAccounts} · DELETE: the host's own apps in the Library */
 export const ownAppSet = wrap(async (ctx) => {
-    if (!ctx.admin.isFullAdmin) throw new UserError('Only the host changes the Library.');
+    if (!ctx.admin.hostCan('host.library')) throw new UserError('Only the host changes the Library.');
     const id = Number(ctx.params.id);
     if (ctx.method === 'DELETE') {
         run('DELETE FROM own_apps WHERE id = ?', id);

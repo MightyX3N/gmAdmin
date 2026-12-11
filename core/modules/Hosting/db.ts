@@ -411,6 +411,130 @@ const migrations: string[] = [
     );
     ALTER TABLE servers ADD COLUMN folders TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE apps ADD COLUMN folders TEXT NOT NULL DEFAULT '[]';`,
+    //22: one pool per account (plans become the tiers of an upgrade path, or a size bought per unit), node classes
+    //(node groups an account buys access to), and moving servers between nodes. Plans and what accounts paid
+    //for are removed: accounts start on the first tier, their servers stay.
+    `ALTER TABLE users ADD COLUMN limit_servers INTEGER;
+    ALTER TABLE users ADD COLUMN pool_kind TEXT;
+    ALTER TABLE plans ADD COLUMN ports INTEGER;
+    ALTER TABLE plans ADD COLUMN time_minutes INTEGER;
+    ALTER TABLE plans ADD COLUMN time_per TEXT;
+    ALTER TABLE subscriptions ADD COLUMN memory INTEGER;
+    ALTER TABLE subscriptions ADD COLUMN disk INTEGER;
+    ALTER TABLE subscriptions ADD COLUMN cpu INTEGER;
+    ALTER TABLE subscriptions ADD COLUMN servers INTEGER;
+    ALTER TABLE subscriptions ADD COLUMN ports INTEGER;
+    ALTER TABLE node_groups ADD COLUMN prices TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE node_groups ADD COLUMN description TEXT NOT NULL DEFAULT '';
+    ALTER TABLE node_groups ADD COLUMN sort INTEGER NOT NULL DEFAULT 0;
+    UPDATE node_groups SET sort = id;
+    CREATE TABLE class_access (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        group_id INTEGER NOT NULL REFERENCES node_groups(id) ON DELETE CASCADE,
+        period TEXT NOT NULL,
+        price INTEGER NOT NULL DEFAULT 0,
+        paid_until INTEGER,
+        last_paid INTEGER NOT NULL DEFAULT 0,
+        last_given INTEGER NOT NULL DEFAULT 0,
+        source TEXT NOT NULL DEFAULT 'credits',
+        created_at INTEGER NOT NULL,
+        UNIQUE (user_id, group_id)
+    );
+    ALTER TABLE servers ADD COLUMN move_to INTEGER REFERENCES nodes(id) ON DELETE SET NULL;
+    ALTER TABLE servers ADD COLUMN move_state TEXT;
+    ALTER TABLE apps ADD COLUMN move_state TEXT;
+    UPDATE servers SET subscription_id = NULL;
+    UPDATE apps SET subscription_id = NULL;
+    UPDATE nodes SET whole_user_id = NULL, whole_since = NULL;
+    DELETE FROM subscriptions;
+    DELETE FROM credit_schedules WHERE target LIKE 'plan:%';
+    DELETE FROM plans;`,
+    //23: extra pools next to an account's main pool (a test pool it asked for, one the host gave, one transferred to it),
+    //asking for a test pool, transfers of servers, apps and pools between accounts, and the host's own servers and apps.
+    //A server moved from the main pool into a test pool keeps its place (and size) in the main pool: main_*.
+    `CREATE TABLE pools (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        label TEXT NOT NULL,
+        memory INTEGER,
+        disk INTEGER,
+        cpu INTEGER,
+        servers INTEGER,
+        ports INTEGER,
+        group_id INTEGER REFERENCES node_groups(id) ON DELETE SET NULL,
+        ends_at INTEGER,
+        price INTEGER NOT NULL DEFAULT 0,
+        period TEXT,
+        paid_until INTEGER,
+        external_id TEXT UNIQUE,
+        warned TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE test_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        memory INTEGER NOT NULL,
+        disk INTEGER NOT NULL,
+        cpu INTEGER NOT NULL DEFAULT 0,
+        servers INTEGER NOT NULL,
+        days INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'waiting',
+        pool_id INTEGER REFERENCES pools(id) ON DELETE SET NULL,
+        asked_at INTEGER NOT NULL,
+        decided_at INTEGER
+    );
+    CREATE TABLE transfers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        item_id INTEGER NOT NULL,
+        from_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        to_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        upgrade TEXT,
+        tier_id INTEGER,
+        paid INTEGER NOT NULL DEFAULT 0,
+        period TEXT,
+        status TEXT NOT NULL DEFAULT 'waiting',
+        created_at INTEGER NOT NULL,
+        decided_at INTEGER
+    );
+    ALTER TABLE servers ADD COLUMN pool_id INTEGER REFERENCES pools(id) ON DELETE SET NULL;
+    ALTER TABLE servers ADD COLUMN main_memory INTEGER;
+    ALTER TABLE servers ADD COLUMN main_disk INTEGER;
+    ALTER TABLE servers ADD COLUMN main_cpu INTEGER;
+    ALTER TABLE servers ADD COLUMN host_owned INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE apps ADD COLUMN pool_id INTEGER REFERENCES pools(id) ON DELETE SET NULL;
+    ALTER TABLE apps ADD COLUMN main_memory INTEGER;
+    ALTER TABLE apps ADD COLUMN main_disk INTEGER;
+    ALTER TABLE apps ADD COLUMN main_cpu INTEGER;
+    ALTER TABLE apps ADD COLUMN host_owned INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE app_usage (
+        store_id TEXT PRIMARY KEY,
+        peak_memory INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+    );`,
+    //24: roles (Owner, Admin, User and the host's own): what people may do, several per account, and the matching
+    //roles in Discord and WordPress
+    `CREATE TABLE roles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        color TEXT NOT NULL DEFAULT 'grey',
+        perms TEXT NOT NULL DEFAULT '[]',
+        system TEXT,
+        for_new INTEGER NOT NULL DEFAULT 0,
+        discord_role TEXT NOT NULL DEFAULT '',
+        wp_roles TEXT NOT NULL DEFAULT '[]',
+        sort INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE user_roles (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+        source TEXT NOT NULL DEFAULT 'host',
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, role_id)
+    );`,
 ];
 
 export const openDb = (dataDir: string) => {

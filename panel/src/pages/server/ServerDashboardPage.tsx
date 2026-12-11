@@ -40,19 +40,19 @@ function Tile({ label, value }: { label: string, value: string }) {
 /**
  * A server's Dashboard: players, CPU, RAM and uptime, what the server is, and who is online
  */
-/** A server on a locked plan (like a free server): players, free time, address, and how to get more */
+/** A server on a locked tier (like the free one): players, time left, address, and how to get more */
 function LockedDashboard({ d, plan, address }: { d: DashResp, plan: NonNullable<ServerSummary['plan']>, address: string | null }) {
-    const billing = useApi<BillingResp>(plan.free ? '/gmadmin/billing' : null, { refreshInterval: 30_000 });
-    const free = billing.data?.free;
+    const billing = useApi<BillingResp>('/gmadmin/billing', { refreshInterval: 30_000 });
+    const time = billing.data?.pool.time;
     return <>
         <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))]">
             <Tile label="Players" value={d.running ? `${d.players.online}${d.players.max ? ` / ${d.players.max}` : ''}` : '—'} />
-            {plan.free && <Tile label={`Free time left ${free?.per === 'day' || !free ? 'today' : `this ${free.per}`}`} value={free ? durText(free.left) : '—'} />}
+            {time && <Tile label={`Time left ${time.per === 'day' ? 'today' : `this ${time.per}`}`} value={durText(time.left)} />}
             <Tile label="Address" value={address ?? '—'} />
         </div>
         <Section title="Want more?">
-            <div className="text-sm">A paid plan gives the console, files, plugins and settings.</div>
-            <div><Link href="/account/billing" className="inline-flex items-center h-10 px-4 rounded-md text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white">See plans</Link></div>
+            <div className="text-sm">{plan.name} is locked. A bigger tier can give the console, files, plugins and settings.</div>
+            <div><Link href="/account/billing" className="inline-flex items-center h-10 px-4 rounded-md text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white">Upgrade</Link></div>
         </Section>
     </>;
 }

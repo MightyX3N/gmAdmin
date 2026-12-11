@@ -1,3 +1,4 @@
+import { startRoles } from './roles';
 import crypto from 'node:crypto';
 import { getSetting, one, run } from './db';
 import { getPool, type UserRow } from './servers';
@@ -33,6 +34,7 @@ export const hostingUserFor = (adminName: string, isAdmin: boolean): UserRow => 
             VALUES (?, ?, ?, '!', ?, 1, ?, ?, ?, ?, ?)`, crypto.randomUUID(), adminName, `${adminName.toLowerCase()}@admins.gmadmin`,
         isAdmin ? 1 : 0, limitOrNull(l.memory), limitOrNull(l.disk), limitOrNull(l.cpu), limitOrNull(l.ports), Date.now());
         user = one<UserRow>('SELECT * FROM users WHERE username = ? COLLATE NOCASE', adminName)!;
+        startRoles(user.id, isAdmin);
     } else if (!!user.is_admin !== isAdmin) {
         run('UPDATE users SET is_admin = ? WHERE id = ?', isAdmin ? 1 : 0, user.id);
         user = { ...user, is_admin: isAdmin ? 1 : 0 };
@@ -48,7 +50,7 @@ export const ownerPermissions = () => Object.keys(txCore.adminStore.getPermissio
     .filter((p) => !GLOBAL_ONLY_PERMS.includes(p));
 
 /** The pool of an account, for the panel */
-export const poolPublic = (user: UserRow) => ({
+export const poolPublic = (user: UserRow, poolId: number | null = null) => ({
     canCreate: !!user.can_create,
-    ...getPool(user),
+    ...getPool(user, poolId),
 });

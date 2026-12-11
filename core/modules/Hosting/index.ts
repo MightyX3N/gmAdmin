@@ -1,3 +1,4 @@
+import { initPools } from './pools';
 import type Koa from 'koa';
 import Router from '@koa/router';
 import consoleFactory from '@lib/console';
@@ -8,6 +9,7 @@ import { hostingConfig } from './config';
 import { autoAddLocalNode, initLocalNode } from './localNode';
 import { resumeInstallWatches } from './installWatch';
 import { startUsageSampling } from './usage';
+import { hostPermsForPath, initRoles } from './roles';
 import { startNodeHealth } from './nodeHealth';
 import { startBilling } from './billing';
 import { startAppSync } from './apps';
@@ -27,8 +29,10 @@ const console = consoleFactory('Hosting');
 export default class Hosting {
     constructor() {
         openDb(hostingConfig.dataDir);
+        initPools();
         setImmediate(async () => {
             try {
+                initRoles();
                 await initLocalNode();
                 autoAddLocalNode();
                 resumeInstallWatches();
@@ -51,13 +55,18 @@ export default class Hosting {
         const admin = new Router({ prefix: '/hosting' });
         admin.use(apiAuthMw as any);
         admin.use(async (ctx: any, next) => {
-            if (!ctx.admin?.hasPermission('all_permissions')) {
+            //full hosts, or a role with this part of the host area (Host area → Roles); pricing and the like are read by more pages
+            const full = !!ctx.admin?.hasPermission('all_permissions');
+            const need = hostPermsForPath(ctx.path);
+            const readsOnly = ctx.method === 'GET' && /^\/hosting\/(pricing|settings|nodes|node-groups|shared-folders)$/.test(ctx.path);
+            const anyHost = !!ctx.admin && ['host.overview', 'host.servers', 'host.nodes', 'host.library', 'host.accounts', 'host.roles', 'host.pricing', 'host.credits', 'host.pages', 'host.settings'].some((p) => ctx.admin.hostCan(p));
+            if (!full && !(need && need.some((p) => ctx.admin?.hostCan(p))) && !(readsOnly && anyHost)) {
                 ctx.status = 403;
-                ctx.body = { error: 'Only admins with all permissions can manage nodes and games.' };
+                ctx.body = { error: 'Your roles don\'t give you that part of the host area.' };
                 return;
             }
             //the hosting data (pools, ownership) of this admin
-            ctx.state.auth = { user: hostingUserFor(ctx.admin.name, true), via: 'session' };
+            ctx.state.auth = { user: hostingUserFor(ctx.admin.name, full), via: 'session' };
             //hosting is gmAdmin-wide, not about one server
             return serverContext.run(serverContext.main()!, () => next());
         });

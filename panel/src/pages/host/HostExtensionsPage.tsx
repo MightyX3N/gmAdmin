@@ -92,7 +92,7 @@ export default function HostExtensionsPage() {
         />
         {!swr.data ? <div className="flex justify-center py-16"><Loader2Icon className="size-6 animate-spin text-muted-foreground" /></div> : (
             <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))]">
-                {builtinCard('credits', 'Credits', 'Credits for every account, and an API other extensions use to add them', true, () => navigate('/host/credits'), <>
+                {builtinCard('credits', 'Payments', 'Billing through Paymenter, and an API other extensions use to add credits', true, () => navigate('/host/credits'), <>
                     <Button size="sm" variant="outline" disabled>Turn off</Button>
                     <div className="text-xs text-muted-foreground basis-full">Plans are paid with credits, so it stays on.</div>
                 </>)}

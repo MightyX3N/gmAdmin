@@ -29,7 +29,7 @@ function NumField({ id, label, value, onChange }: { id: string, label: string, v
     );
 }
 
-/** What one plan gives of the assistant */
+/** What one tier gives of the assistant */
 function PlanDialog({ plan, creditsName, onClose }: { plan: PlanA | null, creditsName: string, onClose: (saved: boolean) => void }) {
     const [inc, setInc] = useState(true);
     const [unlimited, setUnlimited] = useState(false);
@@ -52,7 +52,7 @@ function PlanDialog({ plan, creditsName, onClose }: { plan: PlanA | null, credit
             <DialogContent className="max-w-md">
                 <DialogHeader>
                     <DialogTitle>{plan?.name}: the assistant</DialogTitle>
-                    <DialogDescription>Accounts with this plan get this. With more plans, the best one counts.</DialogDescription>
+                    <DialogDescription>Accounts on this tier get this.</DialogDescription>
                 </DialogHeader>
                 <div className="flex flex-col gap-3">
                     <CheckRow checked={inc} onChange={setInc} title="Included" />
@@ -245,7 +245,7 @@ export default function HostAssistantPage() {
                 <RadioCard name="as-who" checked={s.who === 'off'} onChange={() => set({ who: 'off' })} title="Off" />
                 <RadioCard name="as-who" checked={s.who === 'host'} onChange={() => set({ who: 'host' })} title="Only the host" />
                 <RadioCard name="as-who" checked={s.who === 'everyone'} onChange={() => set({ who: 'everyone' })} title="Everyone with an account"
-                    hint="Each person is limited by their plan and credits below." />
+                    hint="Each person is limited by their tier and credits below." />
             </div>
             <CheckRow checked={s.canChange} onChange={(v) => set({ canChange: v })} title="It can make changes, after asking"
                 hint={'It shows what it will change and waits for "Do it". It can only do what that person\'s account may do, and every change goes in the server\'s History.'} />
@@ -259,13 +259,13 @@ export default function HostAssistantPage() {
                 <SelectField id="as-short" label={`Without enough ${data.creditsName}`} value={s.whenShort} onChange={(v) => set({ whenShort: v })}
                     options={[{ value: 'stop', label: 'Stop until tomorrow' }, { value: 'allow', label: 'Allow anyway' }]} />
             </div>
-            <p className="text-xs text-muted-foreground m-0">Set both to 0 to make it free and unlimited. Plans can change these below.</p>
+            <p className="text-xs text-muted-foreground m-0">Set both to 0 to make it free and unlimited. Tiers can change these below.</p>
         </Section>
-        <Section title="Per plan">
+        <Section title="Per tier">
             {data.plans.length ? (
                 <StackTable>
                     <table>
-                        <thead><tr><th>Plan</th><th>Assistant</th><th>Free questions</th><th>After that</th><th></th></tr></thead>
+                        <thead><tr><th>Tier</th><th>Assistant</th><th>Free questions</th><th>After that</th><th></th></tr></thead>
                         <tbody>
                             {data.plans.map((p) => (
                                 <tr key={p.id}>
@@ -279,7 +279,7 @@ export default function HostAssistantPage() {
                         </tbody>
                     </table>
                 </StackTable>
-            ) : <div className="text-sm text-muted-foreground">No plans yet. Everyone gets the numbers above.</div>}
+            ) : <div className="text-sm text-muted-foreground">No tiers yet. Everyone gets the numbers above.</div>}
         </Section>
         <Section title="Use">
             <div className="text-sm">This month: {num(data.stats.questions)} questions · {num(data.stats.changes)} changes made · about {usd} at the provider{data.stats.unpriced ? ` (${num(data.stats.unpriced)} without a known price)` : ''}</div>

@@ -370,10 +370,50 @@ func (p *composePlan) Build(in buildInput) ([]byte, error) {
 		for _, sv := range services {
 			if svc, ok := sv.(map[string]any); ok {
 				limitService(svc, in.AppID, in.Limits)
+				addHostGateway(svc)
 			}
 		}
 	}
 	return yaml.Marshal(doc)
+}
+
+// addHostGateway lets a service reach this machine as gmadmin.host (gmAdmin itself, when it runs here: a site
+// signing people in with gmAdmin asks it for their details). Not for services on the machine's own network.
+func addHostGateway(svc map[string]any) {
+	if mode, _ := svc["network_mode"].(string); mode != "" {
+		return
+	}
+	hosts := []any{}
+	switch v := svc["extra_hosts"].(type) {
+	case []any:
+		hosts = append(hosts, v...)
+	case map[string]any:
+		for k, h := range v {
+			hosts = append(hosts, fmt.Sprintf("%s:%v", k, h))
+		}
+	}
+	for _, h := range hosts {
+		if strings.HasPrefix(fmt.Sprint(h), "gmadmin.host:") {
+			return
+		}
+	}
+	svc["extra_hosts"] = append(hosts, "gmadmin.host:host-gateway")
+}
+
+// hasGmadminHost: the service already names gmadmin.host
+func hasGmadminHost(svc map[string]any) bool {
+	switch v := svc["extra_hosts"].(type) {
+	case []any:
+		for _, h := range v {
+			if strings.HasPrefix(fmt.Sprint(h), "gmadmin.host:") || strings.HasPrefix(fmt.Sprint(h), "gmadmin.host=") {
+				return true
+			}
+		}
+	case map[string]any:
+		_, ok := v["gmadmin.host"]
+		return ok
+	}
+	return false
 }
 
 // lanService is the part of the app that joins the home network: its main
@@ -723,6 +763,10 @@ func (p *composePlan) customOverride(in buildInput) map[string]any {
 		svc, _ := services[name].(map[string]any)
 		o := map[string]any{"labels": map[string]any{"gmadmin.app": in.AppID}}
 		limitService(o, in.AppID, in.Limits)
+		// gmadmin.host, like every other app (a list in an override is added to the one written)
+		if mode, _ := svc["network_mode"].(string); mode == "" && !hasGmadminHost(svc) {
+			o["extra_hosts"] = []any{"gmadmin.host:host-gateway"}
+		}
 		// A store app written for several kinds of computer names devices this one may lack.
 		if devs, ok := svc["devices"].([]any); ok && in.Custom.Casa {
 			var kept []any

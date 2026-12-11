@@ -5,6 +5,7 @@ import HttpClass from 'node:http';
 
 import Koa from 'koa';
 import KoaBodyParser from 'koa-bodyparser';
+import { localTransferMw } from '@modules/Hosting/moving';
 import KoaCors from '@koa/cors';
 
 import { Server as SocketIO } from 'socket.io';
@@ -23,6 +24,8 @@ import topLevelMw from './middlewares/topLevelMw';
 import ctxVarsMw from './middlewares/ctxVarsMw';
 import ctxUtilsMw from './middlewares/ctxUtilsMw';
 import { SessionMemoryStorage, koaSessMw, socketioSessMw } from './middlewares/sessionMws';
+import { oidcEarlyMw, oidcInteractionMw } from '@modules/Hosting/oidc';
+import { wpSitesMw } from '@modules/Hosting/wordpress';
 import checkRateLimit from './middlewares/globalRateLimiter';
 import checkHttpLoad from './middlewares/httpLoadMonitor';
 import cacheControlMw from './middlewares/cacheControlMw';
@@ -100,8 +103,15 @@ export default class WebServer {
             this.app.use(KoaCors());
         }
 
+        //A server moving to gmAdmin's own machine: streamed to its Wings, before any timeout or body parsing
+        this.app.use(localTransferMw);
+
         //Setting up timeout/error/no-output/413
         this.app.use(topLevelMw);
+
+        //"Sign in with gmAdmin": the OpenID Connect provider's own endpoints read their body themselves
+        this.app.use(oidcEarlyMw);
+        this.app.use(wpSitesMw);
 
         //Setting up additional middlewares:
         this.app.use(serveRuntimeMw);
@@ -147,6 +157,8 @@ export default class WebServer {
         this.app.use(ctxVarsMw);
         this.app.use(ctxUtilsMw);
         this.app.use(serverCtxMw);
+        //the "Sign in to <site>" screen (needs gmAdmin's session)
+        this.app.use(oidcInteractionMw);
 
         //Hosting (Wings remote API, nodes, games), before gmAdmin's own routes and the panel fallback
         this.app.use(async (ctx, next) => {

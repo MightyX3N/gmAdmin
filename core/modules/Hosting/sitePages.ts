@@ -46,14 +46,14 @@ export const cleanPagePath = (input: string) => {
 /** What the Home page says before the host writes anything: a real page, not placeholders */
 export const defaultHomeBlocks = (): Block[] => [
     { type: 'heading', text: 'Game servers, ready in a minute.' },
-    { type: 'text', text: 'Pick a game and a plan, and your server is running in about a minute. You run it from your browser: the console, players, bans, files and backups, with friends as admins.' },
+    { type: 'text', text: 'Pick a game, and your server is running in about a minute. You run it from your browser: the console, players, bans, files and backups, with friends as admins.' },
     { type: 'button', label: 'Get a server', href: '/login' },
     { type: 'button', label: 'See pricing', href: '#plans' },
     { type: 'heading', text: 'How it works' },
     {
         type: 'cards', numbered: true, items: [
             { title: 'Make an account', text: 'With your email, or log in with Steam.' },
-            { title: 'Pick a game and a plan', text: 'Your server is installed and started for you.' },
+            { title: 'Pick a game', text: 'Your server is installed and started for you.' },
             { title: 'Play with friends', text: 'Share the address, add friends as admins, manage it from any device.' },
         ],
     },
@@ -121,7 +121,7 @@ const GAMEPAD = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" str
 
 /** preview: the editor's preview; asTags: the blocks that fill themselves stay <gm-plans>/<gm-games> (to turn blocks into HTML) */
 type RenderOpts = { preview?: boolean, asTags?: boolean, loggedIn?: boolean };
-/** Plans & pricing: every plan that isn't hidden (filled in when plans exist) */
+/** Plans & pricing: the tiers (or prices per unit) and node classes (sitePlans.ts) */
 export let renderPlans: (opts: RenderOpts) => string = (opts: RenderOpts) => opts.preview ? '<p class="gm-note">No plans yet. Add them in Host area → Plans.</p>' : '';
 export const setPlansRenderer = (fn: typeof renderPlans) => { renderPlans = fn; };
 const renderGames = () => {

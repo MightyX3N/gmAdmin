@@ -78,6 +78,17 @@ function Setup({ info }: { info: SetupInfo }) {
  * Log in with a name and password; Steam too when the host turned it on.
  * A new gmAdmin without any account shows the owner account setup here instead.
  */
+/** Signing in to another site with gmAdmin (/oidc/…): back there after logging in */
+export const goBack = () => {
+    const r = new URLSearchParams(window.location.search).get('r') ?? sessionStorage.getItem('gmReturn');
+    sessionStorage.removeItem('gmReturn');
+    if (r && r.startsWith('/oidc/')) {
+        window.location.href = r;
+        return true;
+    }
+    return false;
+};
+
 export default function Login() {
     const { setAuthData } = useAuth();
     const setLocation = useLocation()[1];
@@ -89,6 +100,8 @@ export default function Login() {
     const [signupAllowed, setSignupAllowed] = useState(false);
 
     useEffect(() => {
+        const r = new URLSearchParams(window.location.search).get('r');
+        if (r?.startsWith('/oidc/')) sessionStorage.setItem('gmReturn', r);
         fetch('/auth/setup').then((r) => r.json()).then(setInfo).catch(() => setInfo({ needed: false, open: false, msLeft: 0, steam: false, discord: false }));
         fetch('/auth/signup').then((r) => r.json()).then((d) => setSignupAllowed(!!d?.allowed)).catch(() => { });
         //dev: prefilled name and password
@@ -127,7 +140,7 @@ export default function Login() {
                 { method: 'POST', body: { username, password } },
             );
             if ('error' in data) onErrorResponse(data.error);
-            else setAuthData(data);
+            else if (!goBack()) setAuthData(data);
         } catch (error) {
             fail(error);
         } finally {

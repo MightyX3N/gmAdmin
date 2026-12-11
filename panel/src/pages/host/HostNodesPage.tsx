@@ -18,7 +18,7 @@ export type HostNode = {
     measured: NodeMeasured | null, headroom: { memory: number, disk: number, cpu: number } | null,
     portsInUse: { ports: string, server: string }[],
 };
-export type NodeGroup = { id: number, name: string, nodes: { id: number, name: string }[], plans: string[] };
+export type NodeGroup = { id: number, name: string, nodes: { id: number, name: string }[], prices: Record<string, number> };
 
 /** 1.5 GB, 512 MB */
 export const fmtMb = (mb: number) => mb >= 1024 ? `${+(mb / 1024).toFixed(mb >= 10240 ? 0 : 1)} GB` : `${Math.round(mb)} MB`;
@@ -69,7 +69,7 @@ function NodeCard({ n }: { n: HostNode }) {
 }
 
 /**
- * Host area > Nodes: the machines, their groups, what they use and keep free, and the ports servers use there
+ * Host area > Nodes: the machines, their node classes, what they use and keep free, and the ports servers use there
  */
 export default function HostNodesPage() {
     const nodes = useApi<HostNode[]>('/hosting/nodes', { refreshInterval: 15_000 });
@@ -79,7 +79,7 @@ export default function HostNodesPage() {
     const refresh = () => { groups.mutate(); nodes.mutate(); };
 
     const newGroup = () => openPrompt({
-        title: 'New group', message: 'Stronger machines go in their own group, with plans that cost more.', placeholder: 'High performance', submitLabel: 'Add',
+        title: 'New node class', message: 'Stronger machines go in their own class; accounts buy access to it (Pricing).', placeholder: 'Premium', submitLabel: 'Add',
         onSubmit: async (name) => { if (await act('POST', '/hosting/node-groups', { name }, `${name} added.`)) refresh(); },
     });
     const editGroup = (g: NodeGroup) => openPrompt({
@@ -87,8 +87,8 @@ export default function HostNodesPage() {
         onSubmit: async (name) => { if (await act('PATCH', `/hosting/node-groups/${g.id}`, { name }, 'Saved.')) refresh(); },
     });
     const deleteGroup = (g: NodeGroup) => openConfirm({
-        title: `Delete ${g.name}?`, message: 'The group goes away. It has no nodes.', actionLabel: 'Delete group', confirmBtnVariant: 'destructive',
-        onConfirm: async () => { if (await act('DELETE', `/hosting/node-groups/${g.id}`, undefined, 'Group deleted.')) refresh(); },
+        title: `Delete ${g.name}?`, message: 'The node class goes away. It has no nodes.', actionLabel: 'Delete node class', confirmBtnVariant: 'destructive',
+        onConfirm: async () => { if (await act('DELETE', `/hosting/node-groups/${g.id}`, undefined, 'Node class deleted.')) refresh(); },
     });
 
     return <>
@@ -97,16 +97,16 @@ export default function HostNodesPage() {
             sub="Machines that run game servers and apps. This machine is always the first one."
             actions={<Link href="/host/nodes/add" className="inline-flex items-center h-10 px-4 rounded-md text-sm font-medium bg-amber-500 hover:bg-amber-400 text-amber-950"><PlusIcon className="size-4 mr-2" />Add a machine</Link>}
         />
-        <Section title="Node groups" extra={<Button variant="outline" size="sm" onClick={newGroup}><PlusIcon className="size-4 mr-1.5" />New group</Button>}>
+        <Section title="Node classes" extra={<Button variant="outline" size="sm" onClick={newGroup}><PlusIcon className="size-4 mr-1.5" />New node class</Button>}>
             <div className="overflow-x-auto">
                 <table className="w-full text-sm">
-                    <thead><tr className="text-left text-muted-foreground [&>th]:font-medium [&>th]:py-2 [&>th]:pr-4"><th>Group</th><th>Nodes</th><th>Plans that use it</th><th></th></tr></thead>
+                    <thead><tr className="text-left text-muted-foreground [&>th]:font-medium [&>th]:py-2 [&>th]:pr-4"><th>Node class</th><th>Nodes</th><th>Access costs</th><th></th></tr></thead>
                     <tbody>
                         {(groups.data ?? []).map((g) => (
                             <tr key={g.id} className="border-t [&>td]:py-2.5 [&>td]:pr-4" data-group={g.name}>
                                 <td className="font-semibold">{g.name}</td>
                                 <td>{g.nodes.map((x) => x.name).join(', ') || '—'}</td>
-                                <td>{g.plans.join(', ') || '—'}</td>
+                                <td>{Object.keys(g.prices).length ? <Link href="/host/pricing" className="underline">In Pricing</Link> : 'Included'}</td>
                                 <td><div className="flex gap-2 flex-wrap justify-end">
                                     <Button variant="outline" size="sm" onClick={() => editGroup(g)}>Edit</Button>
                                     {!g.nodes.length && (groups.data?.length ?? 0) > 1 && <Button variant="outline" size="sm" className="text-destructive-inline" onClick={() => deleteGroup(g)}>Delete</Button>}
@@ -116,7 +116,7 @@ export default function HostNodesPage() {
                     </tbody>
                 </table>
             </div>
-            <p className="text-xs text-muted-foreground m-0">A plan picks a group; gmAdmin picks the node in it. Stronger machines go in their own group, with plans that cost more.</p>
+            <p className="text-xs text-muted-foreground m-0">New servers go on the first class an account has; gmAdmin picks the node in it. Stronger machines go in their own class, which accounts buy access to (Pricing).</p>
         </Section>
         {!nodes.data ? <div className="flex justify-center py-16"><Loader2Icon className="size-6 animate-spin text-muted-foreground" /></div>
             : [...nodes.data].sort((a, b) => Number(b.local) - Number(a.local) || a.name.localeCompare(b.name)).map((n) => <NodeCard key={n.id} n={n} />)}

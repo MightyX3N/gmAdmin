@@ -1,10 +1,12 @@
 const modulename = 'WebServer:Admins';
+import { userRolesPublic } from '@modules/Hosting/roles';
 import consoleFactory from '@lib/console';
 import { serverContext } from '@lib/serverContext';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { GLOBAL_ONLY_PERMS } from '@modules/AdminStore';
 import { defaultLimits, findHostingUser, hostingEnabled, poolPublic } from '@modules/Hosting/accounts';
-import { balanceOf, creditSettings, getPlan, PERIOD_LABEL, subLimits, subsOf, subUsage } from '@modules/Hosting/billing';
+import { knownCredits } from '@modules/Hosting/paymenter';
+import { classPublic, listClasses, listTiers, poolPublicOf, pricing } from '@modules/Hosting/pools';
 import { emailOf, emailReady } from '@modules/Hosting/email';
 const console = consoleFactory(modulename);
 
@@ -37,24 +39,18 @@ export const adminsList = async (ctx: AuthedCtx) => {
             const u = hosting ? findHostingUser(a.name) : undefined;
             return u ? poolPublic(u) : null;
         })(),
-        //credits and plans (hosting)
+        //credits, pool and node classes (hosting)
         billing: (() => {
             const u = hosting ? findHostingUser(a.name) : undefined;
             if (!u) return null;
-            const settings = creditSettings();
-            const subs = subsOf(u.id).map((s) => {
-                const plan = getPlan(s.plan_id);
-                const period = s.period === 'free' ? 'free' : s.period === 'host' ? 'from the host' : s.period === 'external' ? 'paid elsewhere' : PERIOD_LABEL[s.period];
-                const graceLeft = s.status === 'unpaid' && s.unpaid_since ? Math.max(0, Math.ceil((s.unpaid_since + settings.graceDays * 86_400_000 - Date.now()) / 86_400_000)) : null;
-                const lim = plan ? subLimits(s) : { servers: null };
-                return {
-                    id: s.id, name: plan?.name ?? '?', period, unpaid: s.status === 'unpaid', graceLeft,
-                    //for the host's account editor: its servers and how long it runs
-                    servers: subUsage(s.id).servers, serversMax: lim.servers, paidUntil: s.paid_until ?? null,
-                };
-            });
             //email: the host can type it and say it's checked (no link needed)
-            return { userId: u.id, credits: balanceOf(u.id).total, subs, email: emailOf(u), emailChecked: !!(u as any).email_checked };
+            return {
+                userId: u.id, credits: knownCredits(u.id) ?? null, email: emailOf(u), emailChecked: !!(u as any).email_checked,
+                //its pool (a tier, a size bought per unit, or its own size) and the node classes it has
+                pool: poolPublicOf(u),
+                classes: listClasses().map((c) => classPublic(c, u)),
+                roles: userRolesPublic(u.id),
+            };
         })(),
     }));
     const permissions = Object.entries(txCore.adminStore.getPermissionsList() as Record<string, string>).map(([id, label]) => ({
@@ -72,6 +68,6 @@ export const adminsList = async (ctx: AuthedCtx) => {
         isFullAdmin: ctx.admin.isFullAdmin,
         myPermissions: ctx.admin.globalPermissions,
         myServers: ctx.admin.isFullAdmin ? null : ctx.admin.serverPermissions ?? null,
-        hosting: hosting ? { defaults: defaultLimits(), emailReady: emailReady() } : null,
+        hosting: hosting ? { defaults: defaultLimits(), emailReady: emailReady(), mode: pricing().mode, tiers: listTiers().map((t) => ({ id: t.id, name: t.name })) } : null,
     });
 };

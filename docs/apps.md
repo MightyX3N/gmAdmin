@@ -53,14 +53,15 @@ see "Ask the host to install gmAdmin's agent".
   port is taken.
 - **Reached from**: the local network, playit.gg, port forwarding, or a web address with HTTPS (only the ways its machine offers: the host sets them per node)
   ([below](#how-people-reach-an-app)).
-- **Plan** (accounts, when plans are in use).
+- **Nodes** (accounts with more than one node class): which class's machines it goes on. It comes out of the
+  account's pool, shown on top.
 
-The host can also **paste a docker-compose.yml** (Host area → Library → Apps): gmAdmin shows what it runs, which
-port is its page and which `${SETTINGS}` it needs, then runs it as written. A compose file can do anything on the
-machine, so only the host can add one. Taken ports show the same way, before Install. **Keep it in the Library**
-(on by default) keeps the file: it shows under **Library → Apps → Your own apps** (turn it on for accounts, or remove
-it) and in **Add server → Apps → Ready-made**, to add it again. Someone adding a kept app gives only its name, its
-settings, its ports and how it is reached; the file itself isn't shown to accounts.
+The host can also **paste a docker-compose.yml** (Host area → Library → Apps): gmAdmin checks it and shows what it
+runs; you give it a name and say which port is its page, and whether **Accounts can add it**. **Add to the Library**
+only adds it: nothing is installed. It shows under **Library → Apps → Your own apps** (turn it on or off for accounts,
+or remove it) and in **Add server → Apps**, listed by name with the stores' apps, where it is installed like them (its
+`${SETTINGS}`, taken ports and how it is reached are asked then). A compose file can do anything on the machine, so only
+the host can add one; the file itself isn't shown to accounts.
 
 **App recipes** (Ready-made, next to your own apps) set a store app up a certain way. gmAdmin's own: **Jellyfin with
 your media** gives Jellyfin `Films`, `Series` and `Music` read-only, each one of your **shared folders** (Host area →
@@ -77,7 +78,7 @@ The host decides which store apps accounts can add: **Host area → Library → 
 
 | Page | What it has |
 | --- | --- |
-| Dashboard | CPU, RAM, storage (against the plan's limits), GPU, an update when there is one, its containers, backups |
+| Dashboard | CPU, RAM, storage (against its limits), GPU, an update when there is one, its containers, backups |
 | Logs | what its containers write, as it comes |
 | Files | its own folder, and its network folders (`Network - Films`), in the same file manager as servers have |
 | Address | its own address at home, and how people reach it from anywhere |
@@ -160,15 +161,23 @@ The app is told its address before it starts: in the settings of its compose fil
 
 ## Apps for accounts (hosting)
 
-With plans in use, an account picks a plan when adding an app, like a server. Plans can be for games, apps, or both
-(**Host area → Plans**). An app on a plan counts as one of the plan's servers, always running, and gets the plan's
-RAM and CPU as Docker limits (all of the app's containers together, on machines where Docker uses systemd's cgroups;
-otherwise each container). Accounts don't pick the host's network folders, don't use the GPU and can't paste compose
-files (the host's own apps they can add when the host turns them on). An account's store app gets its folders on the
-machine of its own (`media/accounts/app-<id>`), not the folder every app of that kind shares. An app on no plan
-comes out of the account's pool ("Your pool" on Add server), RAM and storage it asks for, or what is left of it.
-A plan with nothing on it anymore ends. Shared folders in an app's Files page show at the top; read-only ones can't
-be changed there either.
+An account's app comes out of its pool ("Your pool" on Add server, see [Pricing](hosting.md#pricing-one-pool-per-account-payments-and-node-classes)),
+like its servers: it counts as one of its servers and apps, always running, with the RAM and storage it asks for, or
+what is left of the pool. Its RAM and CPU are Docker limits (all of the app's containers together, on machines where
+Docker uses systemd's cgroups; otherwise each container). Accounts see **Ready-made** app recipes of store apps the
+host turned on for them, and the host's own apps the host lets them add. They don't pick the host's network folders,
+don't use the GPU and can't paste compose files.
+
+**Each account has its own folders on every machine** (`media/accounts/<account>/`): an account's store app gets its
+folders there (`accounts/<account>/app-<id>/...`), and the folder store apps share (Runtipi's root folder) is the
+account's own (`accounts/<account>/shared` in the agent's data), so apps of different accounts never share or overwrite
+files. Apps made before that are moved there once, when gmAdmin starts after the update. Shared folders in an app's
+Files page show at the top; read-only ones can't be changed there either.
+
+**Moving an app** to the machines of another node class (Settings → **Move to <class> nodes**): it stops, its agent
+sends everything it has (its data, its recipe and settings, its folders on that machine) to the new machine's agent,
+which installs it with the same id and starts it; then it is removed from the old machine. An app with a network
+folder, a shared folder of the host or taken over from ZeroOS can't move.
 
 ## Moving from ZeroOS
 

@@ -258,6 +258,12 @@ func (s *Server) Handler() http.Handler {
 	// apps
 	mux.HandleFunc("POST /api/apps", s.need("apps.install", s.install))
 	mux.HandleFunc("GET /api/jobs/{jid}", s.signedIn(s.job))
+	// moving an app to another machine (gmAdmin sends the export of one agent to the import of the other)
+	mux.HandleFunc("GET /api/apps/{id}/export-size", s.need("system.manage", s.appExportSize))
+	mux.HandleFunc("POST /api/apps/{id}/export", s.need("system.manage", s.appExport))
+	mux.HandleFunc("POST /api/apps/import", s.need("system.manage", s.appImport))
+	mux.HandleFunc("PUT /api/apps/{id}/account", s.need("system.manage", s.appAccount))
+	mux.HandleFunc("POST /api/apps/{id}/exec", s.need("system.manage", s.appExec))
 	mux.HandleFunc("POST /api/custom/check", s.need("apps.custom", s.customCheck))
 	mux.HandleFunc("POST /api/custom", s.need("apps.custom", s.customInstall))
 	mux.HandleFunc("GET /api/apps/{id}/compose", s.needApp("app.settings", s.customSource))

@@ -1,4 +1,5 @@
 const modulename = 'WebServer:ServerAddress';
+import { tierIdsOf } from '@modules/Hosting/pools';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { serverContext } from '@lib/serverContext';
 import { all, one, run } from '@modules/Hosting/db';
@@ -29,7 +30,7 @@ const srvOf = (h: Hosted) => {
 };
 const isManager = (ctx: AuthedCtx, h: Hosted) => ctx.admin.isFullAdmin
     || one<{ username: string }>('SELECT username FROM users WHERE id = ?', h.owner_id)?.username?.toLowerCase() === ctx.admin.name.toLowerCase();
-const planIdsOf = (userId: number) => all<{ plan_id: number }>('SELECT DISTINCT plan_id FROM subscriptions WHERE user_id = ?', userId).map((r) => r.plan_id);
+const planIdsOf = (userId: number) => tierIdsOf(userId);
 
 /** What playit.gg and the router say for this server's ports */
 const sharingOf = async (node: NodeRow, ports: number[]) => {

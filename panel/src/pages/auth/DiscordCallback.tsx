@@ -1,3 +1,4 @@
+import { goBack } from './Login';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/hooks/auth';
 import { fetchWithTimeout } from '@/hooks/fetch';
@@ -22,7 +23,7 @@ export default function DiscordCallback() {
                 const data = await fetchWithTimeout<any>('/auth/discord/callback', { method: 'POST', body: { redirectUri: window.location.href } });
                 if (data?.errorTitle) setError(data);
                 else if (data?.linked) setLinked(data.discord);
-                else { window.history.replaceState(null, '', '/'); setAuthData(data); }
+                else if (!goBack()) { window.history.replaceState(null, '', '/'); setAuthData(data); }
             } catch (e) {
                 setError(processFetchError(e));
             }

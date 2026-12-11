@@ -1,6 +1,6 @@
 import {
     ActivityIcon, BanIcon, BookOpenIcon, CpuIcon, FolderIcon, LockIcon, Gamepad2Icon, GlobeIcon, HistoryIcon, HomeIcon, PlugIcon,
-    PuzzleIcon, SettingsIcon, ShieldIcon, ClockIcon, SquareCheckIcon, TerminalIcon, UsersIcon, TagIcon, CircleDollarSignIcon, GiftIcon, SparklesIcon, type LucideIcon,
+    PuzzleIcon, SettingsIcon, ShieldIcon, ClockIcon, SquareCheckIcon, TerminalIcon, UsersIcon, TagIcon, CircleDollarSignIcon, GiftIcon, SparklesIcon, ServerIcon, AwardIcon, type LucideIcon,
 } from 'lucide-react';
 
 export type NavItem = {
@@ -51,21 +51,23 @@ export const appNavItems = (id: string, perms: string[], isHost: boolean): NavIt
 
 /** The host area: everything about the machines, games and accounts */
 export const hostNavItems: NavItem[] = [
-    { href: '/host', label: 'Overview', icon: ActivityIcon },
-    { href: '/host/nodes', label: 'Nodes', icon: CpuIcon, also: ['/nodes'] },
-    { href: '/host/library', label: 'Library', icon: Gamepad2Icon, also: ['/games', '/host/apps', '/host/import'] },
-    { href: '/host/recipes', label: 'Recipes', icon: BookOpenIcon },
-    { href: '/host/accounts', label: 'Accounts & hosting', icon: UsersIcon, also: ['/hosting'] },
-    { href: '/host/pages', label: 'Website pages', icon: GlobeIcon },
-    { href: '/host/plans', label: 'Plans', icon: TagIcon },
-    { href: '/host/credits', label: 'Credits & payments', icon: CircleDollarSignIcon },
-    { href: '/host/free', label: 'Free servers', icon: GiftIcon },
-    { href: '/host/storage', label: 'Network folders', icon: FolderIcon },
-    { href: '/host/shared', label: 'Shared folders', icon: LockIcon },
-    { href: '/host/sharing', label: 'Sharing online', icon: GlobeIcon },
-    { href: '/host/assistant', label: 'Assistant', icon: SparklesIcon },
-    { href: '/host/extensions', label: 'Extensions', icon: PlugIcon, also: ['/plugins'] },
-    { href: '/host/settings', label: 'Settings', icon: SettingsIcon, also: ['/system'] },
+    { href: '/host', label: 'Overview', icon: ActivityIcon, perm: 'host.overview' },
+    { href: '/host/servers', label: 'Host servers', icon: ServerIcon, perm: 'host.servers' },
+    { href: '/host/nodes', label: 'Nodes', icon: CpuIcon, also: ['/nodes'], perm: 'host.nodes' },
+    { href: '/host/library', label: 'Library', icon: Gamepad2Icon, also: ['/games', '/host/apps', '/host/import'], perm: 'host.library' },
+    { href: '/host/recipes', label: 'Recipes', icon: BookOpenIcon, perm: 'host.library' },
+    { href: '/host/accounts', label: 'Accounts & hosting', icon: UsersIcon, also: ['/hosting'], perm: 'host.accounts' },
+    { href: '/host/roles', label: 'Roles', icon: AwardIcon, perm: 'host.roles' },
+    { href: '/host/pages', label: 'Website pages', icon: GlobeIcon, perm: 'host.pages' },
+    { href: '/host/pricing', label: 'Pricing', icon: TagIcon, perm: 'host.pricing' },
+    { href: '/host/credits', label: 'Payments', icon: CircleDollarSignIcon, perm: 'host.credits' },
+    { href: '/host/free', label: 'Free servers', icon: GiftIcon, perm: 'host.pricing' },
+    { href: '/host/storage', label: 'Network folders', icon: FolderIcon, perm: 'host.library' },
+    { href: '/host/shared', label: 'Shared folders', icon: LockIcon, perm: 'host.library' },
+    { href: '/host/sharing', label: 'Sharing online', icon: GlobeIcon, perm: 'host.settings' },
+    { href: '/host/assistant', label: 'Assistant', icon: SparklesIcon, perm: 'host.settings' },
+    { href: '/host/extensions', label: 'Extensions', icon: PlugIcon, also: ['/plugins'], perm: 'host.settings' },
+    { href: '/host/settings', label: 'Settings', icon: SettingsIcon, also: ['/system'], perm: 'host.settings' },
 ];
 
 export type Area = 'home' | 'server' | 'host' | 'app';
@@ -88,3 +90,6 @@ export const isCurrent = (item: NavItem, path: string) => {
     const match = (p: string) => p === path || (p !== '/' && p !== '/server' && p !== '/host' && !/^\/app\/[^/]+$/.test(p) && path.startsWith(p + '/'));
     return match(item.href) || !!item.also?.some(match);
 };
+
+/** The parts of the host area (Host area → Roles) */
+export const HOST_PERMS = ['host.overview', 'host.servers', 'host.nodes', 'host.library', 'host.accounts', 'host.roles', 'host.pricing', 'host.credits', 'host.pages', 'host.settings'];

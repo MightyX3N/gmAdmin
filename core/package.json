@@ -49,6 +49,7 @@
     "node-polyglot": "^2.6.0",
     "node-stream-zip": "^1.15.0",
     "nodemailer": "^10.6.5",
+    "oidc-provider": "^9.16.1",
     "open": "7.1.0",
     "openai": "^7.71.0",
     "openid-client": "^5.7.0",

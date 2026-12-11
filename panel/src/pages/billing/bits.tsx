@@ -7,13 +7,6 @@ export type Period = typeof PERIODS[number];
 export const PERIOD_ADJ: Record<Period, string> = { hour: 'Hourly', day: 'Daily', week: 'Weekly', month: 'Monthly', year: 'Yearly' };
 export type Prices = Partial<Record<Period, number>>;
 
-export type Plan = {
-    id: number, name: string, kind: 'both' | 'games' | 'apps', groupId: number | null, whole: boolean,
-    memory: number | null, disk: number | null, cpu: number | null, servers: number | null, games: number[] | null,
-    prices: Prices, billed: 'exists' | 'running', onEmpty: 'default' | 'remove' | 'grace' | 'keep',
-    locked: boolean, shareable: boolean, public: boolean, self_pick: boolean, free: boolean, gives: string[], accounts: number, serverCount: number,
-};
-
 export const num = (n: number) => n.toLocaleString('en-US');
 
 /** A number of credits with the coin before it */

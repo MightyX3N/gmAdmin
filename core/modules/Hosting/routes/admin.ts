@@ -27,6 +27,7 @@ import { checkPlayerAddress, createLocalNode, localNodeState, nodeMachine } from
 import { capacityOf, defaultGroupId, headroomOf, measuredOf, measureNodeNow } from '../nodeHealth';
 import { cleanJoins, joinCommand, newJoinCode, type JoinRow } from './join';
 import { addBillingRoutes } from './billingAdmin';
+import { addAccountRoutes, addRoleRoutes } from './rolesAdmin';
 import { checkForUpdates, startUpdate, updateStatus } from '../updates';
 import { builtinExtensions, setDiscordStatus } from '../builtinExtensions';
 import { saveSmtp, sendTestMail, smtpSettings } from '../email';
@@ -154,6 +155,8 @@ const webhookPublic = (w: any) => ({
 
 export const addRoutes = (r: Router) => {
     addBillingRoutes(r);
+    addRoleRoutes(r);
+    addAccountRoutes(r);
     //MARK: Users
     r.get('/users', handle(() => listUsers().map(userPublic)));
 
@@ -304,7 +307,7 @@ export const addRoutes = (r: Router) => {
             disk = ?, accepts_new = ? WHERE id = ?`, n.name, n.fqdn, n.scheme, n.daemonPort, n.sftpPort, n.publicIp,
         n.memory, n.disk, n.acceptsNew ? 1 : 0, existing.id);
         if (b.groupId !== undefined) {
-            if (!one('SELECT id FROM node_groups WHERE id = ?', Number(b.groupId))) throw new UserError('No such group.');
+            if (!one('SELECT id FROM node_groups WHERE id = ?', Number(b.groupId))) throw new UserError('No such node class.');
             run('UPDATE nodes SET group_id = ? WHERE id = ?', Number(b.groupId), existing.id);
         }
         if (b.headroomOff !== undefined) run('UPDATE nodes SET headroom_off = ? WHERE id = ?', b.headroomOff ? 1 : 0, existing.id);
@@ -324,34 +327,35 @@ export const addRoutes = (r: Router) => {
     }));
 
     //MARK: Node groups
-    r.get('/node-groups', handle(() => all<{ id: number, name: string }>('SELECT id, name FROM node_groups ORDER BY id').map((g) => ({
-        ...g,
+    //MARK: Node classes (node groups; their prices are set in Pricing)
+    r.get('/node-groups', handle(() => all<{ id: number, name: string, prices: string }>('SELECT id, name, prices FROM node_groups ORDER BY sort, id').map((g) => ({
+        id: g.id, name: g.name,
         nodes: all<{ id: number, name: string }>('SELECT id, name FROM nodes WHERE group_id = ? ORDER BY name COLLATE NOCASE', g.id),
-        //the plans that run on this group's machines
-        plans: all<{ name: string }>('SELECT name FROM plans WHERE group_id = ? ORDER BY sort, id', g.id).map((p) => p.name),
+        //what access costs (none: included for everyone)
+        prices: JSON.parse(g.prices || '{}'),
     }))));
     const groupName = (v: unknown, id?: number) => {
         const name = String(v ?? '').trim().slice(0, 40);
-        if (!name) throw new UserError('Give the group a name.');
+        if (!name) throw new UserError('Give the node class a name.');
         const other = one<{ id: number }>('SELECT id FROM node_groups WHERE name = ? COLLATE NOCASE', name);
-        if (other && other.id !== id) throw new UserError(`There is already a group called ${name}.`);
+        if (other && other.id !== id) throw new UserError(`There is already a node class called ${name}.`);
         return name;
     };
     r.post('/node-groups', handle((ctx) => {
-        const res = run('INSERT INTO node_groups (name, created_at) VALUES (?, ?)', groupName(body(ctx).name), Date.now());
+        const res = run('INSERT INTO node_groups (name, sort, created_at) VALUES (?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM node_groups), ?)', groupName(body(ctx).name), Date.now());
         return { id: Number(res.lastInsertRowid) };
     }));
     r.patch('/node-groups/:id', handle((ctx) => {
         const id = Number(ctx.params.id);
-        if (!one('SELECT id FROM node_groups WHERE id = ?', id)) throw new UserError('No such group.');
+        if (!one('SELECT id FROM node_groups WHERE id = ?', id)) throw new UserError('No such node class.');
         run('UPDATE node_groups SET name = ? WHERE id = ?', groupName(body(ctx).name, id), id);
         return { success: true };
     }));
     r.delete('/node-groups/:id', handle((ctx) => {
         const id = Number(ctx.params.id);
         const count = one<{ c: number }>('SELECT COUNT(*) AS c FROM nodes WHERE group_id = ?', id)?.c ?? 0;
-        if (count) throw new UserError('Move its nodes to another group first.');
-        if ((one<{ c: number }>('SELECT COUNT(*) AS c FROM node_groups')?.c ?? 0) <= 1) throw new UserError('There must be at least one group.');
+        if (count) throw new UserError('Put its nodes in another class first.');
+        if ((one<{ c: number }>('SELECT COUNT(*) AS c FROM node_groups')?.c ?? 0) <= 1) throw new UserError('There must be at least one node class.');
         run('DELETE FROM node_groups WHERE id = ?', id);
         return { success: true };
     }));
@@ -362,7 +366,7 @@ export const addRoutes = (r: Router) => {
         const name = String(b.name ?? '').trim().slice(0, 40);
         if (!/^[\w .-]{1,40}$/.test(name)) throw new UserError('Give the node a name: letters, numbers, spaces, dots and dashes.');
         const groupId = b.groupId ? Number(b.groupId) : defaultGroupId();
-        if (!one('SELECT id FROM node_groups WHERE id = ?', groupId)) throw new UserError('No such group.');
+        if (!one('SELECT id FROM node_groups WHERE id = ?', groupId)) throw new UserError('No such node class.');
         if (!/^https?:\/\//.test(hostingConfig.publicUrl())) throw new UserError('Set gmAdmin\'s public address in Settings first: the new machine calls it.');
         cleanJoins();
         const j = newJoinCode(name, groupId);
@@ -730,6 +734,7 @@ export const addRoutes = (r: Router) => {
         const { hosted } = await createHostedServer(owner, {
             name: b.name, gameId: b.gameId, memory: b.memory, disk: b.disk, cpu: b.cpu ?? 0, image: b.image,
             environment: b.environment, nodeId: b.nodeId, externalId: b.externalId, startOnCompletion: b.startOnCompletion,
+            poolId: b.poolId ?? null,
         }, actorOf(ctx));
         return serverPublic(hosted.id);
     }));

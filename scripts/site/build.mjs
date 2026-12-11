@@ -79,14 +79,14 @@ const home = page({
     active: 'home',
     body: `<section class="wrap" style="max-width:1100px;padding-top:72px;padding-bottom:40px;display:flex;flex-direction:column;gap:18px">
 <h1 style="margin:0;font-size:clamp(34px,5vw,52px);line-height:1.08;max-width:820px">Game servers and your home server, in one panel.</h1>
-<p style="margin:0;font-size:18px;color:#d4d4d8;max-width:680px">gmAdmin runs game servers for you and your friends, apps like Jellyfin with network folders for the big files, and can host other people too: plans, credits and a website of your own. One command on a Debian or Ubuntu machine.</p>
+<p style="margin:0;font-size:18px;color:#d4d4d8;max-width:680px">gmAdmin runs game servers for you and your friends, apps like Jellyfin with network folders for the big files, and can host other people too: pools, credits and a website of your own. One command on a Debian or Ubuntu machine.</p>
 <div class="cmd"><code id="install-cmd">${esc(installCmd)}</code><button class="btn btn-p" type="button" data-copy="install-cmd">Copy</button></div>
 <span class="xs mut">Free and open source. Read the script first: <a href="install.sh" class="link">install.sh</a></span>
 </section>
 <section class="wrap" style="max-width:1100px;padding-bottom:40px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px">
 ${col('Game servers', ['Any game from a library of hundreds (Pterodactyl and Pelican eggs)', 'A live console, players, bans, an allowlist and admins in the game', 'Garry\'s Mod: an in-game admin menu, the Workshop, addons', 'Minecraft: plugins and mods from Modrinth', 'Recipes: a game set up a certain way, in one click, with your shared folders (a modpack, maps) read-only', 'Friends join from anywhere through playit.gg or port forwarding, by a name on your domain'], 'gamepad')}
 ${col('Your home server', ['Apps in one click from the Runtipi and CasaOS stores, or your own docker-compose.yml', 'Ready-made setups like Jellyfin with your media', 'Network folders for the big files (a NAS, a PC or a server)', 'Nightly backups to a network folder, updates you can undo', 'Each app on your home network like any device', 'Apps reachable from anywhere through playit.gg too'], 'home')}
-${col('Hosting other people', ['Plans, credits and free servers, all your choice', 'Ko-fi payments become credits', 'Your own website: pages, pricing, sign-up', 'More machines join with one command', 'Accounts share their servers with others'], 'users')}
+${col('Hosting other people', ['Upgrade tiers or per-unit pricing, credits, node classes', 'Ko-fi payments become credits', 'Your own website: pages, pricing, sign-up', 'More machines join with one command', 'Accounts share their servers with others'], 'users')}
 </section>
 ${hasShot ? `<section class="wrap" style="max-width:1100px;padding-bottom:64px"><img class="shot" src="assets/panel.png" width="2180" height="670" alt="gmAdmin's panel: the home page with game servers"></section>` : ''}`,
 });
@@ -97,7 +97,7 @@ const docFiles = fs.readdirSync(path.join(root, 'docs')).filter((f) => f.endsWit
 const docTitle = (file) => (fs.readFileSync(path.join(root, 'docs', file), 'utf8').match(/^#\s+(.+)$/m)?.[1] ?? file).replace(/[`*]/g, '');
 const docLink = (file, hash = '') => `${file.replace(/\.md$/, '.html')}${hash}`;
 const CARDS = [
-    ['Servers, nodes and hosting', 'Machines, groups, plans and accounts', 'hosting.md'],
+    ['Servers, nodes and hosting', 'Machines, node classes, pricing and accounts', 'hosting.md'],
     ['Apps and network folders', 'Stores, network folders, backups, addresses', 'apps.md'],
     ['Moving from ZeroOS', 'Take over your apps where they are', 'apps.md', '#moving-from-zeroos'],
     ['Recipes', 'A game set up a certain way', 'recipe.md'],

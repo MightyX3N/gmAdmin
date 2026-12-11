@@ -16,8 +16,15 @@
     {
         "id": "jellyfin-media",
         "name": "Jellyfin with your media",
-        "description": "Films, Series and Music as Jellyfin's libraries, from your shared folders or folders of its own.",
+        "description": "Films, Series and Music as Jellyfin's libraries, in folders of its own.",
         "url": "builtin:jellyfin-media.yaml",
         "app": "jellyfin"
+    },
+    {
+        "id": "wordpress",
+        "name": "WordPress",
+        "description": "WordPress with its database, set up: the language, the admin and the address. As a host server it can also sign people in with gmAdmin and keep roles in step.",
+        "url": "builtin:wordpress.yaml",
+        "app": "wordpress"
     }
 ]

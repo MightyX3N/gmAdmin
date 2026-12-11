@@ -39,7 +39,7 @@ export const pluginManifestSchema = z.object({
         title: z.string().min(1).max(32),
         path: z.string().min(1),
         permission: z.string().optional(),
-        /** Where the page shows: a server's side menu (default), or a section of Host area > Credits & payments */
+        /** Where the page shows: a server's side menu (default), or a section of Host area > Payments */
         place: z.enum(['server', 'credits']).optional(),
     })).optional(),
     /** Runs once for all of gmAdmin (not a copy per server): payment extensions, things about accounts */
@@ -609,7 +609,7 @@ export default class PluginManager {
         }
     }
 
-    /** Loaded global extensions with pages for a place (like Credits & payments) */
+    /** Loaded global extensions with pages for a place (like Payments) */
     public pagesFor(place: 'credits') {
         return [...this.plugins.values()].filter((p) => p.loaded && p.manifest.global).flatMap((p) => (p.manifest.pages ?? [])
             .filter((pg) => pg.place === place)

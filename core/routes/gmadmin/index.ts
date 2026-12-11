@@ -470,7 +470,7 @@ const pluginPageHere = async (ctx: AuthedCtx, id: string) => {
             admin: ctx.admin.name,
             permissions: ctx.admin.permissions,
         }).replace(/</g, '\\u003c')};
-            //pages shown inside another page (like Credits & payments) tell it how tall they are
+            //pages shown inside another page (like Payments) tell it how tall they are
             if (window.parent !== window) new ResizeObserver(() => window.parent.postMessage({ gmAdminPluginHeight: document.documentElement.scrollHeight, pluginId: ${JSON.stringify(id)} }, '*')).observe(document.documentElement);
         </script>`;
         html = html.includes('</head>') ? html.replace('</head>', `${inject}</head>`) : inject + html;

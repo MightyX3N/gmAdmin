@@ -67,6 +67,16 @@ export type ServerRow = {
     recipe: string | null;
     /** the plan it is paid with (what the account pays for): its resources come from that plan */
     subscription_id?: number | null;
+    /** moving: the node it goes to (moving.ts) */
+    move_to?: number | null;
+    /** the extra pool it is in (extraPools.ts); null: its owner's main pool */
+    pool_id?: number | null;
+    /** moved from the main pool into a test pool: the size it keeps there */
+    main_memory?: number | null;
+    main_disk?: number | null;
+    main_cpu?: number | null;
+    /** one of the host's own servers (Host area → Host servers): in no pool */
+    host_owned?: number;
     created_at: number;
 };
 
@@ -148,7 +158,8 @@ export const loadServerFull = (where: string, ...params: any[]): ServerFull[] =>
     return servers.map((s) => ({
         ...s,
         game: one<GameRow>('SELECT * FROM games WHERE id = ?', s.game_id)!,
-        allocations: all<{ ip: string, port: number }>('SELECT ip, port FROM allocations WHERE server_id = ? ORDER BY id', s.id),
+        //its ports on its node (a server that is moving also has ports kept on its new node)
+        allocations: all<{ ip: string, port: number }>('SELECT ip, port FROM allocations WHERE server_id = ? AND node_id = ? ORDER BY id', s.id, s.node_id),
     }));
 };
 

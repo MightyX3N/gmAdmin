@@ -18,6 +18,15 @@ export const WEBHOOK_EVENTS = [
     'user.created',
     'user.updated',
     'user.deleted',
+    'pool.created',
+    'pool.changed',
+    'pool.ended',
+    'pool.transferred',
+    'server.transferred',
+    'app.installed',
+    'app.install_failed',
+    'app.transferred',
+    'role.changed',
 ] as const;
 export type WebhookEvent = typeof WEBHOOK_EVENTS[number] | 'test';
 

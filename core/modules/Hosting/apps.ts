@@ -27,6 +27,13 @@ export type AppRow = {
     memory: number;
     disk: number;
     cpu: number;
+    /** the extra pool it is in; null: its owner's main pool */
+    pool_id?: number | null;
+    main_memory?: number | null;
+    main_disk?: number | null;
+    main_cpu?: number | null;
+    /** one of the host's own apps (Host area → Host servers) */
+    host_owned?: number;
     created_at: number;
 };
 
@@ -61,8 +68,8 @@ export const appPermsFor = async (app: AppRow, admin: { name: string, isFullAdmi
     const everything = APP_PERMS.map((p) => p.id);
     if (admin.isFullAdmin) return everything;
     const me = one<UserRow>('SELECT * FROM users WHERE username = ? COLLATE NOCASE', admin.name);
-    const { isLockedSub } = await import('./billing');
-    const locked = app.subscription_id ? isLockedSub(app.subscription_id) : false;
+    const { isLockedOwner } = await import('./billing');
+    const locked = isLockedOwner(app.owner_id);
     const ownerPerms = locked ? LOCKED_APP_PERMS : everything;
     if (me && me.id === app.owner_id) return ownerPerms;
     //shared by the owner ("use and manage" these servers and apps)
@@ -105,6 +112,7 @@ export const appSummary = (app: AppRow, live: any | undefined, node: NodeRow | u
     appId: app.uuid,
     kind: 'app' as const,
     name: app.name,
+    hostServer: !!app.host_owned,
     runner: 'app' as const,
     game: `${app.kind_name || app.store_id || 'App'} (app)`,
     kindName: app.kind_name || app.store_id || 'App',
@@ -138,9 +146,9 @@ export const pickAppNode = (nodeId: number | undefined, opts: { groupId?: number
 };
 
 export const saveApp = (input: Omit<AppRow, 'id' | 'created_at' | 'kind_name'> & { kind_name?: string }) => {
-    const res = run(`INSERT INTO apps (uuid, name, owner_id, node_id, agent_id, store_id, kind_name, subscription_id, memory, disk, cpu, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, input.uuid, input.name, input.owner_id, input.node_id, input.agent_id, input.store_id,
-    input.kind_name ?? '', input.subscription_id, input.memory, input.disk, input.cpu, Date.now());
+    const res = run(`INSERT INTO apps (uuid, name, owner_id, node_id, agent_id, store_id, kind_name, subscription_id, memory, disk, cpu, pool_id, host_owned, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, input.uuid, input.name, input.owner_id, input.node_id, input.agent_id, input.store_id,
+    input.kind_name ?? '', input.subscription_id, input.memory, input.disk, input.cpu, input.pool_id ?? null, input.host_owned ?? 0, Date.now());
     return one<AppRow>('SELECT * FROM apps WHERE id = ?', Number(res.lastInsertRowid))!;
 };
 
@@ -155,27 +163,10 @@ export const removeApp = async (app: AppRow, deleteData: boolean, actor: { userI
         }
     }
     run('DELETE FROM apps WHERE id = ?', app.id);
+    //a WordPress site that signed in with gmAdmin (or kept roles in step) is forgotten with it
+    const { forgetWpSite } = await import('./wordpress');
+    forgetWpSite(app.uuid);
     logActivity({ userId: actor.userId, event: 'app:remove', details: app.name, ip: actor.ip });
-};
-
-/** An app's limits follow its plan: after a plan change, each app gets what the new plan gives one server */
-export const syncAppLimits = async (subId: number) => {
-    const { getSub, getPlan } = await import('./billing');
-    const sub = getSub(subId);
-    const plan = sub ? getPlan(sub.plan_id) : undefined;
-    if (!plan) return;
-    for (const app of all<AppRow>('SELECT * FROM apps WHERE subscription_id = ?', subId)) {
-        //a plan for one: the app gets all of it; for more: what it had, up to what the plan gives
-        const one_ = (plan.servers ?? 1) <= 1;
-        const fit = (had: number, max: number | null) => !max ? (one_ ? 0 : had) : one_ || !had ? max : Math.min(had, max);
-        const size = { memory: fit(app.memory, plan.memory), disk: fit(app.disk, plan.disk), cpu: fit(app.cpu, plan.cpu) };
-        run('UPDATE apps SET memory = ?, disk = ?, cpu = ? WHERE id = ?', size.memory, size.disk, size.cpu, app.id);
-        try {
-            await agentRequest(appNode(app), 'PUT', `/api/apps/${encodeURIComponent(app.agent_id)}/limits`, { memoryMb: size.memory, cpuPercent: size.cpu }, 180_000);
-        } catch (error) {
-            console.warn(`Could not change the limits of ${app.name}: ${(error as Error).message}`);
-        }
-    }
 };
 
 /** Apps on a machine's agent that gmAdmin doesn't list (made outside gmAdmin): the host's. Run on start. */
@@ -202,8 +193,34 @@ export const adoptStrays = async () => {
 
 /** Keeps gmAdmin's list of apps in step with the agents (apps made or removed from the command line) */
 export const startAppSync = () => {
-    setTimeout(() => void adoptStrays(), 15_000);
-    setInterval(() => void adoptStrays(), 5 * 60_000);
+    setTimeout(() => void adoptStrays().then(splitAccountApps), 15_000);
+    setInterval(() => void adoptStrays().then(splitAccountApps), 5 * 60_000);
+};
+
+/**
+ * Every account has its own folders on each machine: an account's app gets the account's own root folder, and
+ * its folders on the machine go under accounts/<account>/. Apps made before that are moved there once.
+ */
+export const splitAccountApps = async () => {
+    const rows = all<AppRow & { uuid_owner: string }>(`SELECT a.*, u.uuid AS uuid_owner FROM apps a JOIN users u ON u.id = a.owner_id WHERE u.is_admin = 0`);
+    for (const app of rows) {
+        const node = one<NodeRow>('SELECT * FROM nodes WHERE id = ?', app.node_id);
+        if (!node || !agentOf(node)) continue;
+        try {
+            const d = await agentRequest<any>(node, 'GET', `/api/apps/${encodeURIComponent(app.agent_id)}`, undefined, 10_000);
+            if (d?.app?.settings?.account === app.uuid_owner) continue;
+            const folders: Record<string, { root: string, path: string }> = {};
+            for (const [key, f] of Object.entries<any>(d?.app?.folders ?? {})) {
+                if (f?.root === 'local' && typeof f.path === 'string' && f.path.startsWith('/accounts/app-')) {
+                    folders[key] = { root: 'local', path: `/accounts/${app.uuid_owner}/${f.path.slice('/accounts/'.length)}` };
+                }
+            }
+            await agentRequest(node, 'PUT', `/api/apps/${encodeURIComponent(app.agent_id)}/account`, { account: app.uuid_owner, folders }, 180_000);
+            console.log(`${app.name} now has its account's own folders.`);
+        } catch (error) {
+            console.warn(`Giving ${app.name} its account's folders: ${(error as Error).message}`);
+        }
+    }
 };
 
 /** What an app is, from its detail on the agent: the store app's name, or "Your own compose file" */

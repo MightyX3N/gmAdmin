@@ -38,7 +38,7 @@ export default function HostRecipesPage() {
     const openConfirm = useOpenConfirmDialog();
     const fileRef = useRef<HTMLInputElement>(null);
     const [editor, setEditor] = useState<{ id: string | null, yaml: string, row?: RecipeRow, plans: number[] | null, folders: Record<string, 'ask' | 'own' | number> } | null>(null);
-    const plansSwr = useApi<{ plans: { id: number, name: string, free?: boolean }[] }>('/hosting/plans');
+    const plansSwr = useApi<{ tiers: { id: number, name: string }[] }>('/hosting/pricing');
     const sharedSwr = useApi<SharedLite[]>('/hosting/shared-folders');
     const openEditor = (r: RecipeRow) => setEditor({
         id: r.id, yaml: r.yaml!, row: r, plans: r.plans,
@@ -114,14 +114,14 @@ export default function HostRecipesPage() {
                 </DialogHeader>
                 {editor?.row && <>
                     <div className="rounded-xl border p-4 grid gap-2" data-testid="recipe-plans">
-                        <b className="text-sm">Which plans can use it</b>
+                        <b className="text-sm">Which tiers can use it</b>
                         <div className="flex gap-4 flex-wrap">
                             <CheckRow checked={editor.plans === null} onChange={(v) => togglePlan('all', v)} title="Everyone" />
-                            {(plansSwr.data?.plans ?? []).map((p) => (
+                            {(plansSwr.data?.tiers ?? []).map((p) => (
                                 <CheckRow key={p.id} checked={!!editor.plans?.includes(p.id)} onChange={(v) => togglePlan(p.id, v)} title={p.name} />
                             ))}
                         </div>
-                        <p className="text-xs text-muted-foreground m-0">{editor.row.planOnly ? `From the recipe (plan-only: ${editor.row.planOnly.join(', ')}), changed here.` : 'Changed here.'} You, the host, can always use it.</p>
+                        <p className="text-xs text-muted-foreground m-0">{editor.row.planOnly ? `From the recipe (plan-only: ${editor.row.planOnly.join(', ')}, the names of tiers), changed here.` : 'Changed here.'} You, the host, can always use it.</p>
                     </div>
                     {editor.row.slots.length > 0 && (
                         <div className="rounded-xl border p-4 grid gap-2" data-testid="recipe-folders">
@@ -137,7 +137,7 @@ export default function HostRecipesPage() {
                                             <td className="p-2">{x.kind === 'temp' ? 'Emptied every time it starts' : (
                                                 <select aria-label={x.ask} className="h-9 rounded-md border bg-background px-2 text-sm max-w-full" value={String(editor.folders[x.key] ?? 'ask')}
                                                     onChange={(e) => setEditor((d) => d && { ...d, folders: { ...d.folders, [x.key]: e.target.value === 'ask' || e.target.value === 'own' ? e.target.value as 'ask' | 'own' : Number(e.target.value) } })}>
-                                                    {(sharedSwr.data ?? []).filter((f) => x.kind === 'ro' || f.mode === 'rw').map((f) => <option key={f.id} value={f.id}>{f.name} (shared)</option>)}
+                                                    {(sharedSwr.data ?? []).map((f) => <option key={f.id} value={f.id}>{f.name} (shared{f.mode === 'ro' && x.kind !== 'ro' ? ', read-only' : ''})</option>)}
                                                     <option value="ask">Ask when it's added</option>
                                                     <option value="own">A new folder in its own storage</option>
                                                 </select>
@@ -152,6 +152,12 @@ export default function HostRecipesPage() {
                     <b className="text-sm">The recipe</b>
                 </>}
                 <Textarea aria-label="Recipe" className="font-mono text-[13px] min-h-[360px]" value={editor?.yaml ?? ''} onChange={(e) => setEditor((d) => d && { ...d, yaml: e.target.value })} spellCheck={false} />
+                {/host-only:\s*true/.test(editor?.yaml ?? '') && (
+                    <div className="rounded-xl border bg-card p-3 flex flex-col gap-1.5">
+                        <b className="text-sm"><code>host-only</code></b>
+                        <p className="text-sm m-0">A setting or setup step marked <code>host-only: true</code> is shown and run only when the recipe is added as a host server. When an account adds it, it isn't shown, and gmAdmin refuses it if it is sent anyway (the API too).</p>
+                    </div>
+                )}
                 <div className="flex gap-2 justify-end">
                     <Button variant="outline" onClick={() => setEditor(null)}>Cancel</Button>
                     <Button onClick={saveEditor}>Save</Button>

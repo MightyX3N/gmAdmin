@@ -100,6 +100,9 @@ type AppSettings struct {
 	Limits *Limits `json:"limits,omitempty"`
 	// Mounts are the folders a recipe gives the app: shared folders of the host, its own, or emptied every start.
 	Mounts []AppMount `json:"mounts,omitempty"`
+	// Account is the gmAdmin account an app belongs to (not the host's): its "root folder" (the folder store
+	// apps share, Runtipi's ROOT_FOLDER) is the account's own, so apps of different accounts never share files.
+	Account string `json:"account,omitempty"`
 }
 
 // Picked is a folder chosen in the folder picker.
@@ -350,6 +353,7 @@ type InstallRequest struct {
 	Limits  *Limits           `json:"limits"`  // memory and CPU it may use
 	Ports   map[string]int    `json:"ports"`   // taken ports of an app run as written, given another number
 	Mounts  []AppMount        `json:"mounts"`  // folders from a recipe (shared folders, its own, temporary)
+	Account string            `json:"account"` // the account it is for (its own root folder); empty: the host's
 }
 
 var idRe = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -468,7 +472,7 @@ func (m *Manager) Install(req InstallRequest, userID int64) (*Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	settings, _ := json.Marshal(AppSettings{Env: env, GPU: req.GPU, Desired: "running", Net: req.Net, Outside: req.Outside, Limits: req.Limits, Domain: req.Domain, Ports: req.Ports, Mounts: mounts, NoBackup: m.c.Setting("backup.newApps") == "off"})
+	settings, _ := json.Marshal(AppSettings{Env: env, GPU: req.GPU, Desired: "running", Net: req.Net, Outside: req.Outside, Limits: req.Limits, Domain: req.Domain, Ports: req.Ports, Mounts: mounts, Account: cleanAccount(req.Account), NoBackup: m.c.Setting("backup.newApps") == "off"})
 	fj, _ := json.Marshal(folders)
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
@@ -649,6 +653,25 @@ func (m *Manager) composeArgs(id string) []string {
 	return []string{"compose", "-p", project(id), "--project-directory", dir, "-f", filepath.Join(dir, "docker-compose.yml")}
 }
 
+// sharedDir is the folder an app's store recipe calls the root folder: the host's apps share one, an
+// account's apps share the account's own (accounts/<account>/shared).
+func (m *Manager) sharedDir(a *App) string {
+	if acc := cleanAccount(a.Settings.Account); acc != "" {
+		return filepath.Join(m.c.Cfg.DataDir, "accounts", acc, "shared")
+	}
+	return filepath.Join(m.c.Cfg.DataDir, "shared")
+}
+
+// cleanAccount keeps an account id usable as a folder name ("" when it isn't one).
+func cleanAccount(s string) string {
+	if !accountRe.MatchString(s) {
+		return ""
+	}
+	return s
+}
+
+var accountRe = regexp.MustCompile(`^[a-zA-Z0-9-]{1,64}$`)
+
 // writeCompose (re)writes what an installed app runs from: its compose file,
 // gmAdmin's additions and the settings it is given.
 func (m *Manager) writeCompose(id string, firstTime bool) error {
@@ -670,7 +693,7 @@ func (m *Manager) writeCompose(id string, firstTime bool) error {
 	}
 	dir := m.appDir(id)
 	dataDir := filepath.Join(dir, "data")
-	shared := filepath.Join(m.c.Cfg.DataDir, "shared")
+	shared := m.sharedDir(a)
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return err
 	}

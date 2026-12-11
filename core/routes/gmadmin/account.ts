@@ -5,7 +5,9 @@ import { all, getSetting, one, run } from '@modules/Hosting/db';
 import { createApiKey } from '@modules/Hosting/auth';
 import { listGames } from '@modules/Hosting/games';
 import { gamePublic } from '@modules/Hosting/routes/client';
-import { balanceOf, creditSettings, plansInUse } from '@modules/Hosting/billing';
+import { topBarCredits } from '@modules/Hosting/paymenter';
+import { billingSystem } from '@modules/Hosting/payments';
+import { poolPublicOf } from '@modules/Hosting/pools';
 import { emailOf, emailReady } from '@modules/Hosting/email';
 import { findHostingUser, hostingEnabled, hostingUserFor, poolPublic, signupAllowed } from '@modules/Hosting/accounts';
 import { getUser, updateUser } from '@modules/Hosting/users';
@@ -32,9 +34,13 @@ export const accountGet = async (ctx: AuthedCtx) => {
         email: emailOf(user),
         emailChecked: !!(user as any).email_checked,
         emailReady: emailReady(),
-        credits: balanceOf(user.id).total,
-        creditsName: creditSettings().name,
-        plansInUse: plansInUse(),
+        //kept by the billing site (Paymenter): none without it
+        credits: await topBarCredits(user),
+        creditsName: 'credits',
+        //who charges prices (none: nothing can be bought, so no Upgrade buttons)
+        billing: billingSystem(),
+        //its pool in full: tier, time limit, what it pays (Add server shows it)
+        myPool: poolPublicOf(user),
         games: listGames(!isFull).map((g) => gamePublic(g)),
         apiKeys: enabled
             ? all<any>(`SELECT id, identifier, description, last_used_at AS lastUsedAt, created_at AS createdAt
@@ -68,24 +74,38 @@ export const accountApiKeyDelete = async (ctx: AuthedCtx) => {
  * POST /gmadmin/admins/hosting: a full admin sets what an account can use (can create servers, its pool)
  */
 export const adminHostingSet = async (ctx: AuthedCtx) => {
-    if (!ctx.admin.isFullAdmin) return ctx.send({ error: 'Only admins with all permissions can change pools.' });
+    if (!ctx.admin.hostCan('host.accounts')) return ctx.send({ error: 'Your roles don\'t let you change accounts.' });
     const b = (ctx.request.body ?? {}) as any;
     const vault = txCore.adminStore.getAdminByName(String(b.name ?? ''));
     if (!vault) return ctx.send({ error: 'Admin not found.' });
     const isFull = vault.master || vault.permissions?.includes('all_permissions');
     try {
         const user = hostingUserFor(vault.name, !!isFull);
-        const limits = b.limits ?? {};
+        const { chooseTier, giveClass, listClasses } = await import('@modules/Hosting/pools');
+        //its pool: a tier given by the host, its own size (limits), or back to the free pool
+        const limits = b.limits;
         await updateUser(getUser(user.id)!, {
             canCreate: b.canCreate !== undefined ? !!b.canCreate : undefined,
-            limits: {
-                memory: limits.memory ?? null,
-                disk: limits.disk ?? null,
-                cpu: limits.cpu ?? null,
-                ports: limits.ports ?? null,
-            },
+            limits: limits ? {
+                memory: limits.memory ?? null, disk: limits.disk ?? null, cpu: limits.cpu ?? null, ports: limits.ports ?? null, servers: limits.servers ?? null,
+            } : undefined,
         });
-        ctx.admin.logAction(`Changed the hosting pool of ${vault.name}: ${JSON.stringify({ canCreate: b.canCreate, limits })}`);
+        if (!limits && b.tierId) await chooseTier(getUser(user.id)!, Number(b.tierId), { byHost: true });
+        if (!limits && b.free) {
+            run('DELETE FROM subscriptions WHERE user_id = ?', user.id);
+            run('UPDATE users SET pool_kind = NULL WHERE id = ?', user.id);
+        }
+        //node classes ticked: given by the host (free)
+        if (b.classes && typeof b.classes === 'object') {
+            const u = getUser(user.id)!;
+            for (const c of listClasses()) {
+                if (!(String(c.id) in b.classes)) continue;
+                const on = !!b.classes[c.id];
+                const given = !!one('SELECT 1 FROM class_access WHERE user_id = ? AND group_id = ? AND source = \'host\'', u.id, c.id);
+                if (on !== given) giveClass(u, c.id, on);
+            }
+        }
+        ctx.admin.logAction(`Changed the hosting pool of ${vault.name}: ${JSON.stringify({ canCreate: b.canCreate, limits, tierId: b.tierId, classes: b.classes })}`);
         return ctx.send({ success: true });
     } catch (error) {
         if (error instanceof UserError) return ctx.send({ error: error.message });
@@ -99,7 +119,7 @@ export const adminHostingSet = async (ctx: AuthedCtx) => {
  * (the host knows it's theirs, so no link is needed; also where gmAdmin can't send email)
  */
 export const adminEmailSet = async (ctx: AuthedCtx) => {
-    if (!ctx.admin.isFullAdmin) return ctx.send({ error: 'Only admins with all permissions can change an account\'s email.' });
+    if (!ctx.admin.hostCan('host.accounts')) return ctx.send({ error: 'Your roles don\'t let you change accounts.' });
     const b = (ctx.request.body ?? {}) as any;
     const vault = txCore.adminStore.getAdminByName(String(b.name ?? ''));
     if (!vault) return ctx.send({ error: 'Account not found.' });

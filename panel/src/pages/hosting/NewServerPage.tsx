@@ -5,17 +5,18 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { act, formatMb, minText, startSize, useApi, type Game, type PoolInfo, type Server, type User } from "./api";
+import { act, formatMb, minText, startSize, useApi, type Game, type Server, type User } from "./api";
 const capFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
-import { Empty, Field, SizeInput, PageTitle, PoolBars } from "./bits";
+import { Empty, Field, SizeInput, PageTitle } from "./bits";
 import { PageHeading, Section, Segmented } from "@/components/gm/bits";
 import AppStorePicker from "@/pages/apps/AppStorePicker";
 import { switchServer } from "@/lib/currentServer";
 import { LocalNodeDialog, type LocalNodeState } from "./NodesPage";
+import { ExtraPoolCards, leftIn, PoolSelect, usePools } from "@/pages/billing/Pools";
+import HostHelpers, { type Helper } from "@/pages/host/HostHelpers";
 import type { RecipeInfo } from "@/pages/gmadmin/WelcomePage";
-import PlanPicker, { choiceCost, choiceLimits, choiceName, choiceNodes, limitOffer, type PlanChoice, type PlansOffer } from "@/pages/billing/PlanPicker";
+import { PoolCard, type PoolFull } from "@/pages/billing/PoolCard";
 import { RecipeFolders, type SlotPick } from "./RecipeFolders";
-import { num, PERIODS, type Period } from "@/pages/billing/bits";
 
 /**
  * No node yet: this machine (Wings inside gmAdmin), or why it can't be one
@@ -164,8 +165,11 @@ type AccountResp = {
     isFullAdmin?: boolean;
     canCreate?: boolean;
     games?: Game[];
-    pool?: PoolInfo & { canCreate: boolean };
-    plansInUse?: boolean;
+};
+/** What Add server shows an account: the pool it is made from and the node classes it has (GET /gmadmin/plans) */
+export type PoolOffer = {
+    name: string, credits: { total: number }, isHost: boolean, pool: PoolFull | null, blocked: string | null,
+    classes: { id: number, name: string }[], owner: { id: number, username: string }, owners: { id: number, username: string }[],
 };
 
 export default function NewServerPage() {
@@ -189,28 +193,23 @@ export default function NewServerPage() {
         } as unknown as PickableGame));
         return [...added, ...extra];
     }, [isFull, gamesSwr.data, accountSwr.data, libSwr.data]);
-    //plans: accounts pick one (and can make servers for someone who shares that with them)
+    //accounts make it from their pool (or the pool of someone who shares "make new servers" with them)
     const [ownerId, setOwnerId] = useState<number | null>(null);
-    const usePlans = !isFull && !!accountSwr.data?.plansInUse;
-    const offerSwr = useApi<PlansOffer>(usePlans ? `/gmadmin/plans${ownerId ? `?owner=${ownerId}` : ''}` : null, { keepPreviousData: true });
+    const offerSwr = useApi<PoolOffer>(accountSwr.data && !isFull ? `/gmadmin/plans${ownerId ? `?owner=${ownerId}` : ''}` : null, { keepPreviousData: true });
+    const offer = offerSwr.data;
+    //extra pools (a test pool, ones the host gave): the server can be made in one of them
+    const poolsSwr = usePools();
+    const pools = !isFull && !ownerId ? poolsSwr.data : undefined;
+    const [poolPick, setPoolPick] = useState('main');
+    //Add a host server (Host area → Host servers): no pool, any node, people who can help with it
+    const hostMode = isFull && new URLSearchParams(search).get('host') === '1';
+    const [helpers, setHelpers] = useState<Helper[]>([]);
+    const picked = leftIn(pools, poolPick);
+    const pickedPool = picked?.pool ?? null;
+    const pool = offer?.pool ?? null;
     const [recipe, setRecipe] = useState<RecipeInfo | null>(null);
-    //a recipe for some plans only: only those are offered with it
-    const offer = useMemo(() => offerSwr.data && limitOffer(offerSwr.data, recipe?.plans), [offerSwr.data, recipe?.id]);
     const [picks, setPicks] = useState<Record<string, SlotPick>>({});
-    const [period, setPeriod] = useState<Period>('month');
-    const [choice, setChoice] = useState<PlanChoice | null>(null);
-    useEffect(() => {
-        if (!offer) return;
-        const offered = PERIODS.filter((p) => offer.plans.some((pl) => pl.prices[p] !== undefined));
-        if (offered.length && !offered.includes(period)) setPeriod(offered.includes('month') ? 'month' : offered[0]);
-        //the account's own pool comes first; a choice the recipe doesn't allow is dropped
-        if (choice?.kind === 'pool' && !offer.pool) setChoice(null);
-        else if (choice?.kind === 'free' && !offer.free) setChoice(null);
-        else if (choice?.kind === 'new' && !offer.plans.some((p) => p.id === choice.planId)) setChoice(null);
-        else if (choice?.kind === 'sub' && !offer.withRoom.some((x) => x.id === choice.id)) setChoice(null);
-        else if (offer.pool && !choice) setChoice({ kind: 'pool' });
-    }, [offer]);
-    const pool = !isFull && !usePlans ? accountSwr.data?.pool : undefined;
+    const [classId, setClassId] = useState<number | ''>('');
     const [game, setGame] = useState<Game | null>(null);
     const [name, setName] = useState('');
     const [memory, setMemory] = useState<number | null>(0);
@@ -267,31 +266,19 @@ export default function NewServerPage() {
         }
     }, [wantRecipe, recipes, games]);
     const gameRecipes = game ? recipes.filter((r) => r.game.uuid === game.uuid) : [];
-    //a plan gives the server its RAM and CPU; storage is shared out between the servers the plan has room for
-    const limits = offer ? choiceLimits(offer, choice) : null;
-    useEffect(() => {
-        if (!limits || !game || choice?.kind === 'pool') return;
-        if (limits.memory !== null) setMemory(limits.memory);
-        if (limits.disk !== null) setDisk(limits.servers && limits.servers > 1 ? Math.floor(limits.disk / limits.servers) : limits.disk);
-        setCpu(String(limits.cpu ?? 0));
-        if (offer && nodeId && !choiceNodes(offer, choice).some((n) => n.id === nodeId)) setNodeId('');
-    }, [choice && JSON.stringify(choice), game?.id]);
-    const cost = offer ? choiceCost(offer, choice, period) : 0;
-    const short = !!offer && cost > offer.credits.total;
+    //what is left of the pool (RAM only counts while a server runs)
+    const left = (k: 'memory' | 'disk') => pickedPool ? picked![k] : pool && pool.limits[k] !== null ? Math.max(0, pool.limits[k]! - pool.used[k]) : null;
+    const leftWhere = pickedPool ? (pickedPool.kind === 'test' ? 'in your test pool' : `in ${pickedPool.label}`) : 'in your pool';
 
     const create = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!game) return;
         setBusy(true);
-        const planPart = !usePlans || !choice ? {}
-            : choice.kind === 'pool' ? { pool: true }
-            : choice.kind === 'sub' ? { subscriptionId: choice.id }
-                : choice.kind === 'free' ? { planId: offer?.free?.planId, period: 'free' }
-                    : { planId: choice.planId, period };
         const out = await act<{ id: string }>('POST', '/gmadmin/servers/add', {
             where: 'node', name, gameId: game.id, memory, disk, cpu: Number(cpu) || 0, image,
             environment: env, nodeId: nodeId || undefined, startOnCompletion: startAfter, recipe: recipe?.id,
-            ownerId: ownerId ?? undefined, ...planPart,
+            ownerId: ownerId ?? undefined, classId: classId || undefined, poolId: pickedPool ? pickedPool.id : undefined,
+            hostOwned: hostMode || undefined, helpers: hostMode ? helpers : undefined,
             folders: recipe?.slots?.length ? picks : undefined,
         }, 'Server created, it is installing now.');
         setBusy(false);
@@ -308,15 +295,18 @@ export default function NewServerPage() {
     if (!game) {
         const tab = new URLSearchParams(search).get('tab') === 'apps' ? 'apps' : 'games';
         return <>
-            <PageHeading title="Add server" sub="Pick a game or an app. Then pick a plan." />
-            <Segmented label="Add" value={tab} onChange={(t) => setLocation(t === 'apps' ? '/servers/new?tab=apps' : '/servers/new')}
+            {hostMode && <Link href="/host/servers" className="self-start text-sm text-muted-foreground inline-flex gap-1.5 items-center hover:text-foreground"><ChevronLeftIcon className="size-4" />Host servers</Link>}
+            <PageHeading title={hostMode ? 'Add a host server' : 'Add server'} sub={hostMode ? 'Games, apps and recipes, the same as Add server. No pool: you set the size.' : pool ? (pools?.pools.some((p) => p.kind === 'test') ? 'Pick a game or an app. It is made from your pool or your test pool.' : pools?.pools.length ? 'Pick a game or an app. It is made from one of your pools.' : 'Pick a game or an app. It is made from your pool.') : 'Pick a game or an app.'} />
+            {pool && <PoolCard pool={pool} />}
+            <ExtraPoolCards d={pools} />
+            {offer?.blocked && <div className="rounded-xl border border-amber-800 bg-amber-950/60 p-4 text-sm" role="alert">{offer.blocked}</div>}
+            <Segmented label="Add" value={tab} onChange={(t) => setLocation(`/servers/new${t === 'apps' ? '?tab=apps' : ''}${hostMode ? `${t === 'apps' ? '&' : '?'}host=1` : ''}`)}
                 options={[{ id: 'games', label: 'Games' }, { id: 'apps', label: 'Apps' }]} />
-            {tab === 'apps' ? <AppStorePicker /> : !isFull && !accountSwr.data?.canCreate ? (
+            {tab === 'apps' ? <AppStorePicker host={hostMode} /> : !isFull && !accountSwr.data?.canCreate ? (
                 <div className="rounded-xl border bg-card p-6 text-sm">Your account can't make servers here. Ask the host.</div>
             ) : isFull && !nodes.length ? (
                 <NoNodeCard onAdded={() => nodesSwr.mutate()} />
             ) : <>
-                {pool && <PoolBars pool={pool} />}
                 <GamePicker games={games} onPick={(g) => pick(g)} recipes={recipes} onPickRecipe={pickRecipe} />
             </>}
         </>;
@@ -324,26 +314,25 @@ export default function NewServerPage() {
     return (
         <form onSubmit={create} className="flex flex-col gap-5 min-w-0">
             <button type="button" onClick={() => setGame(null)} className="self-start text-sm text-muted-foreground inline-flex gap-1.5 items-center hover:text-foreground">
-                <ChevronLeftIcon className="size-4" />Add server
+                <ChevronLeftIcon className="size-4" />{hostMode ? 'Add a host server' : 'Add server'}
             </button>
-            <PageHeading title={recipe?.name ?? game.name} sub={usePlans ? `${game.name} · pick a plan` : recipe ? `${game.name} · ${recipe.description}` : game.description} />
-            {usePlans && (!offer ? <div className="flex justify-center py-6"><Loader2Icon className="size-5 animate-spin text-muted-foreground" /></div>
-                : <PlanPicker offer={offer} gameId={game.id} period={period} setPeriod={setPeriod} choice={choice} setChoice={setChoice} />)}
-            {usePlans && recipe?.plans && <p className="text-xs text-muted-foreground m-0" data-testid="recipe-plans-note">{recipe.name} is only for {offer?.plans.map((p) => p.name).concat(offer?.withRoom.map((x) => x.name) ?? []).filter((v, i, a) => a.indexOf(v) === i).join(' or ') || 'plans you can\'t pick here'}.</p>}
+            <PageHeading title={recipe?.name ?? game.name} sub={recipe ? `${game.name} · ${recipe.description}` : game.description} />
+            {pool && <PoolCard pool={pool} />}
+            <ExtraPoolCards d={pools} />
             <Section title="Server">
                 <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
                     <Field label="Name">
                         <Input aria-label="Name" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} required />
                     </Field>
-                    {usePlans && offer && offer.owners.length > 1 && <Field label="Whose plans">
-                        <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={ownerId ?? ''} onChange={(e) => { setOwnerId(e.target.value ? Number(e.target.value) : null); setChoice(null); }}>
+                    {offer && offer.owners.length > 1 && <Field label="Whose pool">
+                        <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={ownerId ?? ''} onChange={(e) => { setOwnerId(e.target.value ? Number(e.target.value) : null); setClassId(''); }}>
                             {offer.owners.map((o, i) => <option key={o.id} value={i === 0 ? '' : o.id}>{i === 0 ? 'Mine' : `${o.username}'s (shared with you)`}</option>)}
                         </select>
                     </Field>}
-                    {usePlans && offer && choiceNodes(offer, choice).length > 0 && <Field label="Node">
-                        <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={nodeId} onChange={(e) => setNodeId(e.target.value ? Number(e.target.value) : '')}>
-                            <option value="">Picked for you</option>
-                            {choiceNodes(offer, choice).map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
+                    <PoolSelect d={pools} value={poolPick} onChange={setPoolPick} />
+                    {offer && offer.classes.length > 1 && !pickedPool?.classId && <Field label="Nodes">
+                        <select aria-label="Nodes" className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={classId || offer.classes[0].id} onChange={(e) => setClassId(Number(e.target.value))}>
+                            {offer.classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                         </select>
                     </Field>}
                     {isFull && <Field label="Node">
@@ -368,42 +357,33 @@ export default function NewServerPage() {
             {recipe?.slots?.length ? (
                 <RecipeFolders slots={recipe.slots} fixed={recipe.fixed ?? {}} forApp={false} isHost={isFull} who="the server" value={picks} onChange={setPicks} />
             ) : null}
-            {(!usePlans || (limits && (limits.servers === null || limits.servers > 1))) && <Section title="Resources">
-                {usePlans && limits && choice?.kind === 'pool' && <p className="text-xs text-muted-foreground m-0">Your pool has {limits.memory === null ? 'no limit on' : fmt(limits.memory) || '0 MB'} RAM and {limits.disk === null ? 'no limit on' : fmt(limits.disk) || '0 MB'} storage left. RAM only counts while a server runs.</p>}
-                {usePlans && limits && choice?.kind !== 'pool' && <p className="text-xs text-muted-foreground m-0">The plan has {fmt(limits.memory)} RAM and {fmt(limits.disk)} storage for this server. RAM only counts while a server runs.</p>}
+            <Section title="Resources">
                 <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
-                    <Field label="RAM" hint={<>{capFirst(minText(game.minimums.memory, game.measured?.memory))}.</>}>
+                    <Field label="RAM" hint={<>{left('memory') !== null && <>{fmt(left('memory'))} left {leftWhere}. </>}{capFirst(minText(game.minimums.memory, game.measured?.memory))}.</>}>
                         <SizeInput value={memory} onChange={setMemory} />
                     </Field>
-                    <Field label="Storage" hint={<>{capFirst(minText(game.minimums.disk, game.measured?.disk))}.</>}>
+                    <Field label="Storage" hint={<>{left('disk') !== null && <>{fmt(left('disk'))} left. </>}{capFirst(minText(game.minimums.disk, game.measured?.disk))}.</>}>
                         <SizeInput value={disk} onChange={setDisk} />
                     </Field>
                     <Field label="CPU limit (%)" hint="100% = 1 core, 0 = no limit.">
                         <Input inputMode="numeric" value={cpu} onChange={(e) => setCpu(e.target.value.replace(/\D/g, ''))} />
                     </Field>
                 </div>
-            </Section>}
+                {pickedPool?.endsAt && <p className="text-xs text-muted-foreground m-0">Made in {pickedPool.kind === 'test' ? 'the test pool' : `"${pickedPool.label}"`}: deleted when it ends, unless you move it to your pool first.</p>}
+            </Section>
+            {hostMode && <HostHelpers value={helpers} onChange={setHelpers} />}
             {game.variables.some((v) => v.userViewable) && (
                 <Section title="Game">
                     <VariableFields variables={game.variables} values={env} editableOnly={!isFull} onChange={(k, v) => setEnv((prev) => ({ ...prev, [k]: v }))} />
                 </Section>
             )}
             <div className="rounded-xl border bg-card p-4 flex gap-4 items-center flex-wrap">
-                {usePlans && offer ? (
-                    <div className="flex-1 min-w-[220px] text-sm">
-                        {choice ? <>
-                            <b>{choiceName(offer, choice)}</b> · {choice.kind === 'new' ? `${num(cost)} ${offer.name} now` : choice.kind === 'free' ? 'Free' : choice.kind === 'pool' ? 'No credits' : 'Already paid'}.
-                            {' '}{ownerId ? `${offer.owner.username} has` : 'You have'} {num(offer.credits.total)} {offer.name}{choice.kind === 'new' ? <>; <span>{num(Math.max(0, offer.credits.total - cost))}</span> left after</> : null}.
-                        </> : 'Pick a plan above.'}
-                    </div>
-                ) : (
+                {(
                     <div className="flex-1 min-w-[220px] text-sm">
                         <b>{name || game.name}</b> · {game.name}{nodeName ? ` on ${nodeName}` : ''} · {fmt(memory)} RAM · {fmt(disk)} storage
                     </div>
                 )}
-                {usePlans && short
-                    ? <Link href="/account/billing" className="inline-flex items-center h-10 px-4 rounded-md text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white">Get more credits</Link>
-                    : <Button type="submit" disabled={busy || (usePlans && !choice)}>{busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}Make server</Button>}
+                <Button type="submit" disabled={busy} className={hostMode ? 'bg-amber-500 hover:bg-amber-400 text-amber-950' : ''}>{busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}{hostMode ? 'Make host server' : 'Make server'}</Button>
             </div>
         </form>
     );

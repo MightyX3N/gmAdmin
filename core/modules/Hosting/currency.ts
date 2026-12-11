@@ -2,7 +2,7 @@ import countryToCurrency from 'country-to-currency';
 import { getSetting, setSetting } from './db';
 
 /**
- * The host's one currency (Host area → Credits & payments): every price, payment and cost shows in it.
+ * The host's one currency (Host area → Payments): every price, payment and cost shows in it.
  * Until the host picks one, it's the currency of the country of the host's browser (its languages, sent with
  * every request), and else of this machine's own settings.
  */

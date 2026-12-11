@@ -37,8 +37,13 @@ export type AppDetail = {
     gm: {
         id: string; name: string; owner: string | null; node: { id: number; name: string; ip: string };
         plan: { name: string; locked: boolean; free: boolean } | null;
+        move: import('@/pages/billing/MoveCard').MoveInfo | null;
         perms: string[]; isHost: boolean; isOwner: boolean;
         limits: { memory: number; disk: number; cpu: number };
+        poolInfo: import('@/pages/billing/Pools').ItemPool | null;
+        hostOwned: boolean;
+        usedBy: string | null;
+        mine: boolean;
         ways: import('@/pages/address/bits').Ways;
         dnsName: import('@/pages/address/bits').DnsName;
         domains: import('@/pages/address/bits').DomainOption[];

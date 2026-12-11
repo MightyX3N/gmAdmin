@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import { all, one, run } from './db';
 import { validatePassword } from './auth';
 import consts from '@shared/consts';
-import { UserError, getPool, type UserRow } from './servers';
+import { UserError, type UserRow } from './servers';
 import { emitEvent } from './webhooks';
-import { balanceOf, getPlan } from './billing';
+import { knownCredits } from './paymenter';
+import { poolPublicOf } from './pools';
 
 const parseLimit = (v: unknown, name: string): number | null => {
     if (v === null || v === undefined || v === '') return null;
@@ -22,10 +23,9 @@ export const userPublic = (u: UserRow) => ({
     canCreate: !!u.can_create,
     externalId: u.external_id,
     createdAt: u.created_at,
-    pool: getPool(u),
-    credits: balanceOf(u.id),
-    plans: all<{ id: number, plan_id: number, period: string, status: string, unpaid_since: number | null }>('SELECT * FROM subscriptions WHERE user_id = ? ORDER BY id', u.id)
-        .map((s) => ({ id: s.id, planId: s.plan_id, plan: getPlan(s.plan_id)?.name ?? '?', period: s.period, status: s.status, unpaidSince: s.unpaid_since })),
+    pool: poolPublicOf(u),
+    credits: knownCredits(u.id) ?? null,
+    roles: all<{ name: string }>('SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id = r.id WHERE ur.user_id = ? ORDER BY r.sort, r.id', u.id).map((r) => r.name),
 });
 
 export type UserInput = {
@@ -35,7 +35,8 @@ export type UserInput = {
     isAdmin?: boolean;
     canCreate?: boolean;
     externalId?: string | null;
-    limits?: { memory?: number | null, disk?: number | null, cpu?: number | null, ports?: number | null };
+    /** its own pool size (set by the host: nothing to pay) */
+    limits?: { memory?: number | null, disk?: number | null, cpu?: number | null, ports?: number | null, servers?: number | null };
 };
 
 //the same names gmAdmin's login takes: every hosting account is a gmAdmin account
@@ -69,6 +70,8 @@ export const createUser = async (input: UserInput) => {
     parseLimit(l.memory, 'RAM'), parseLimit(l.disk, 'storage'), parseLimit(l.cpu, 'CPU'), parseLimit(l.ports, 'ports'),
     input.canCreate === false ? 0 : 1, input.externalId ?? null, Date.now());
     const user = one<UserRow>('SELECT * FROM users WHERE id = ?', Number(res.lastInsertRowid))!;
+    const { startRoles } = await import('./roles');
+    startRoles(user.id, !!input.isAdmin);
     //their gmAdmin login: host admins get everything, others only the servers they make (or are given)
     try {
         await txCore.adminStore.addAdmin(username, false, false, password, input.isAdmin ? ['all_permissions'] : [], input.isAdmin ? undefined : {});
@@ -106,7 +109,7 @@ export const updateUser = async (user: UserRow, input: UserInput) => {
     }
     const l = input.limits;
     run(`UPDATE users SET username = ?, email = ?, password_hash = ?, is_admin = ?, can_create = ?, external_id = ?,
-        limit_memory = ?, limit_disk = ?, limit_cpu = ?, limit_ports = ? WHERE id = ?`,
+        limit_memory = ?, limit_disk = ?, limit_cpu = ?, limit_ports = ?, limit_servers = ?, pool_kind = ? WHERE id = ?`,
     username, email, hash,
     input.isAdmin !== undefined ? (input.isAdmin ? 1 : 0) : user.is_admin,
     input.canCreate !== undefined ? (input.canCreate ? 1 : 0) : user.can_create,
@@ -115,7 +118,10 @@ export const updateUser = async (user: UserRow, input: UserInput) => {
     l && 'disk' in l ? parseLimit(l.disk, 'storage') : user.limit_disk,
     l && 'cpu' in l ? parseLimit(l.cpu, 'CPU') : user.limit_cpu,
     l && 'ports' in l ? parseLimit(l.ports, 'ports') : user.limit_ports,
+    l && 'servers' in l ? parseLimit(l.servers, 'servers') : (user as any).limit_servers ?? null,
+    l ? 'own' : (user as any).pool_kind ?? null,
     user.id);
+    if (l) run('DELETE FROM subscriptions WHERE user_id = ?', user.id);
     const updated = one<UserRow>('SELECT * FROM users WHERE id = ?', user.id)!;
     emitEvent('user.updated', userPublic(updated));
     return updated;

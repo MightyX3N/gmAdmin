@@ -9,6 +9,7 @@ import { serverContext } from '@lib/serverContext';
 import { GLOBAL_ONLY_PERMS } from '@modules/AdminStore';
 import { steamPictureOf } from '@modules/Hosting/steamPictures';
 import { ingameAdminOf, LEVEL_PERMS } from '@modules/Hosting/builtinLists';
+import { effectiveOfName } from '@modules/Hosting/roles';
 const console = consoleFactory(modulename);
 
 
@@ -25,11 +26,18 @@ export class AuthedAdmin {
     public readonly isTempPassword: boolean;
     public readonly profilePicture: string | undefined;
     public readonly csrfToken?: string;
+    /** What its roles give on every server (Host area → Roles) */
+    public readonly rolePermissions: string[];
 
     constructor(vaultAdmin: any, csrfToken?: string) {
         this.name = vaultAdmin.name;
         this.isMaster = vaultAdmin.master;
-        this.globalPermissions = Array.isArray(vaultAdmin.permissions) ? vaultAdmin.permissions : [];
+        const own: string[] = Array.isArray(vaultAdmin.permissions) ? vaultAdmin.permissions : [];
+        //its roles: parts of the host area (or all of it), and permissions on every server
+        let roles: { global: string[], every: string[] } | null = null;
+        try { roles = effectiveOfName(vaultAdmin.name); } catch { }
+        this.globalPermissions = [...new Set([...own, ...(roles?.global ?? [])])];
+        this.rolePermissions = roles?.every ?? [];
         if (vaultAdmin.servers && typeof vaultAdmin.servers === 'object') this.serverPermissions = vaultAdmin.servers;
         this.isTempPassword = (typeof vaultAdmin.password_temporary !== 'undefined');
         this.csrfToken = csrfToken;
@@ -48,6 +56,8 @@ export class AuthedAdmin {
     /** If this admin can see a server at all */
     public canAccessServer(serverId: string | undefined) {
         if (this.isFullAdmin) return true;
+        //a role with permissions on every server
+        if (this.rolePermissions.length) return true;
         //the same permissions on every server: only when there are permissions for servers at all (an account with none
         //sees no servers, instead of every server with nothing to do on it)
         if (!this.serverPermissions) return this.globalPermissions.some((p) => !GLOBAL_ONLY_PERMS.includes(p));
@@ -56,7 +66,7 @@ export class AuthedAdmin {
 
     /** The servers this admin can see (undefined: all of them) */
     public get accessibleServerIds() {
-        if (this.isFullAdmin) return undefined;
+        if (this.isFullAdmin || this.rolePermissions.length) return undefined;
         if (!this.serverPermissions) return this.globalPermissions.some((p) => !GLOBAL_ONLY_PERMS.includes(p)) ? undefined : [];
         return Object.keys(this.serverPermissions);
     }
@@ -65,11 +75,17 @@ export class AuthedAdmin {
      * Permissions on the server this request is for
      */
     public get permissions(): string[] {
-        if (this.isFullAdmin || !this.serverPermissions) return this.globalPermissions;
+        if (this.isFullAdmin) return this.globalPermissions;
+        if (!this.serverPermissions) return [...new Set([...this.globalPermissions, ...this.rolePermissions])];
         const global = this.globalPermissions.filter((p) => GLOBAL_ONLY_PERMS.includes(p));
         const srvId = serverContext.current()?.id;
         const onServer = srvId ? this.serverPermissions[srvId] ?? [] : [];
-        return [...new Set([...global, ...onServer])];
+        return [...new Set([...global, ...onServer, ...this.rolePermissions])];
+    }
+
+    /** A part of the host area (Host area → Roles): full admins have every part */
+    public hostCan(perm: string) {
+        return this.isFullAdmin || this.globalPermissions.includes(perm);
     }
 
     /**

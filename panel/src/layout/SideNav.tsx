@@ -26,7 +26,7 @@ export const useServerNav = () => {
     const onNode = current?.runner === 'wings';
     const contentSwr = useGmGet<ContentInfo>(onNode ? '/gmadmin/content' : null, 60_000);
     const kind = onNode ? contentSwr.data?.kinds?.[0] : undefined;
-    //a locked plan (like free servers): only these pages, for everyone but the host
+    //a locked tier (like the free one): only these pages, for everyone but the host
     const locked = !!current?.plan?.locked && !hasPerm('all_permissions');
     const LOCKED_PAGES = ['/server', '/server/players', '/server/allowlist', '/server/bans', '/server/admins'];
     const items = serverNavItems({
@@ -171,11 +171,11 @@ export function AppNav() {
     );
 }
 
-/** Under the menu of a server on a locked plan: what it doesn't have */
+/** Under the menu of a server on a locked tier: what it doesn't have */
 export function LockedNote({ plan }: { plan: string }) {
     return (
         <div className="text-xs text-muted-foreground p-3 flex gap-1.5">
-            <LockIcon className="size-3.5 shrink-0 mt-px" /><span>Console, Files, plugins and Settings aren't part of the {plan} plan.</span>
+            <LockIcon className="size-3.5 shrink-0 mt-px" /><span>Console, Files, plugins and Settings aren't part of {plan}.</span>
         </div>
     );
 }
@@ -183,10 +183,11 @@ export function LockedNote({ plan }: { plan: string }) {
 /** Left menu of the host area */
 export function HostNav() {
     const [path] = useLocation();
+    const { hasPerm } = useAdminPerms();
     return (
         <nav aria-label="Host area" className="hidden min-[861px]:flex flex-col gap-0.5 w-[248px] shrink-0 py-5 px-3">
             <div className="text-xs font-bold tracking-[.08em] text-amber-300 px-3 pb-2">HOST</div>
-            {hostNavItems.map((item) => <SideNavLink key={item.href} item={item} path={path} />)}
+            {hostNavItems.filter((item) => !item.perm || hasPerm(item.perm)).map((item) => <SideNavLink key={item.href} item={item} path={path} />)}
         </nav>
     );
 }

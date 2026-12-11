@@ -24,7 +24,7 @@ const Stat = ({ label, value, note }: { label: string, value: string, note?: str
 );
 
 /**
- * Host area > Nodes > a node's settings: its group and players' address, what it keeps free, and whole-node plans
+ * Host area > Nodes > a node's settings: its node class and players' address, and what it keeps free
  */
 export default function HostNodeEditPage({ id }: { id: number }) {
     const swr = useApi<HostNode>(`/hosting/nodes/${id}`);
@@ -73,10 +73,10 @@ export default function HostNodeEditPage({ id }: { id: number }) {
     return <>
         <Link href="/host/nodes" className="self-start text-sm text-muted-foreground inline-flex gap-1.5 items-center hover:text-foreground"><ChevronLeftIcon className="size-4" />Nodes</Link>
         <PageHeading title={n.name} sub={sub} actions={<Button className="bg-amber-500 hover:bg-amber-400 text-amber-950" disabled={saving} onClick={save}>Save</Button>} />
-        <Section title="Group">
+        <Section title="Node class">
             <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,240px),1fr))]">
                 <div className="flex flex-col gap-1.5">
-                    <label htmlFor="ne-group" className="text-sm font-medium">Group</label>
+                    <label htmlFor="ne-group" className="text-sm font-medium">Node class</label>
                     <select id="ne-group" className="h-10 rounded-md border bg-background px-3 text-sm" value={groupId} onChange={(e) => setGroupId(Number(e.target.value))}>
                         {(groups.data ?? []).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
                     </select>
@@ -88,7 +88,7 @@ export default function HostNodeEditPage({ id }: { id: number }) {
             </div>
         </Section>
         <Section title="Kept free for the machine">
-            <p className="text-sm m-0">gmAdmin measures what this machine needs for itself (the system, Docker, Wings{n.local ? ', gmAdmin' : ''}) and keeps that much free, plus a margin. Servers and whole-node plans get the rest.</p>
+            <p className="text-sm m-0">gmAdmin measures what this machine needs for itself (the system, Docker, Wings{n.local ? ', gmAdmin' : ''}) and keeps that much free, plus a margin. Servers and apps get the rest.</p>
             {m && n.headroom ? (
                 <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,160px),1fr))]">
                     <Stat label="RAM" value={fmtMb(n.headroom.memory)} note={`uses ${fmtMb(m.ownMemoryPeak)} on its own`} />
@@ -105,10 +105,6 @@ export default function HostNodeEditPage({ id }: { id: number }) {
             )}
             <Check id="ne-off" checked={headroomOff} onChange={setHeadroomOff} hint="Everything goes to servers. The machine can run out of memory and stop servers when it does.">Don't keep anything free on this node</Check>
             <div className="text-xs text-muted-foreground">Servers can use {fmtMb(n.memory)} RAM, {fmtMb(n.disk)} storage and {fmtCpu(n.cpu)} here.</div>
-        </Section>
-        <Section title="Whole node">
-            <Check id="ne-whole" checked={wholeAllowed} onChange={setWholeAllowed} hint="Only when it's empty. The account gets everything except what's kept free above.">Plans can hand out this node whole</Check>
-            <div className="text-sm">Now: {n.wholeUser ? <><b>{n.wholeUser.username}</b>{n.wholeUser.since ? ` · since ${new Date(n.wholeUser.since).toLocaleDateString()}` : ''}</> : 'nobody has it'}</div>
         </Section>
         {ways && (
             <Section title="How servers and apps on it can be reached">

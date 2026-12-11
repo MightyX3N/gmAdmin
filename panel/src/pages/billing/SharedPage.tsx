@@ -6,6 +6,7 @@ import { PageHeading, Section, StackTable } from '@/components/gm/bits';
 import { useOpenConfirmDialog } from '@/hooks/dialogs';
 import { act, useApi } from '@/pages/hosting/api';
 import { CheckRow } from './bits';
+import { GivenToYou, usePools } from './Pools';
 
 type SharePerm = 'manage' | 'create' | 'delete' | 'billing' | 'invite';
 type Share = { id: number, owner: string, user: string, perms: SharePerm[], servers: string[], serverNames: string[], status: 'pending' | 'accepted' };
@@ -31,8 +32,9 @@ export default function SharedPage() {
     const [draft, setDraft] = useState<Draft>(EMPTY);
     const swr = useApi<SharesResp>(`/gmadmin/shares${draft.ownerId ? `?owner=${draft.ownerId}` : ''}`, { keepPreviousData: true });
     const openConfirm = useOpenConfirmDialog();
+    const pools = usePools();
     const d = swr.data;
-    if (!d) return <><PageHeading title="Shared with others" sub="Let other accounts use what your plans give you." />
+    if (!d) return <><PageHeading title="Shared with others" sub="Servers and pools shared with you, and given to you." />
         <div className="flex justify-center py-16"><Loader2Icon className="size-6 animate-spin text-muted-foreground" /></div></>;
 
     const togglePerm = (p: SharePerm, on: boolean) => setDraft({ ...draft, perms: on ? [...draft.perms, p] : draft.perms.filter((x) => x !== p) });
@@ -53,8 +55,9 @@ export default function SharedPage() {
     const accept = async (s: Share) => { if (await act('POST', `/gmadmin/shares/${s.id}/accept`, {}, `You can now use ${s.owner}'s servers.`)) swr.mutate(); };
 
     return <>
-        <PageHeading title="Shared with others" sub="Let other accounts use what your plans give you."
+        <PageHeading title="Shared with others" sub="Servers and pools shared with you, and given to you."
             actions={<Button onClick={() => { setDraft(EMPTY); focusForm(); }}><PlusIcon className="size-4 mr-2" />Invite</Button>} />
+        {pools.data && <GivenToYou d={pools.data} onDone={() => { pools.mutate(); swr.mutate(); }} />}
         <Section title="People you invited">
             <StackTable>
                 <table className="w-full text-sm">
@@ -99,7 +102,7 @@ export default function SharedPage() {
                         <div className="grid gap-2 grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))]">
                             {d.servers.map((s) => <CheckRow key={s.id} checked={draft.servers.includes(s.id)} onChange={(v) => toggleServer(s.id, v)} title={s.name} />)}
                         </div>
-                    ) : <div className="text-sm text-muted-foreground">You have no servers to share yet (servers on a plan that can't be shared aren't listed).</div>}
+                    ) : <div className="text-sm text-muted-foreground">You have no servers to share yet.</div>}
                 </div>
             )}
             <div className="flex gap-2 flex-wrap">

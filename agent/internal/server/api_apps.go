@@ -719,3 +719,79 @@ func (s *Server) appBuilds(w http.ResponseWriter, r *http.Request) {
 	}
 	ok(w, map[string]bool{"ok": true})
 }
+
+// appExportSize: about how much moving the app sends
+func (s *Server) appExportSize(w http.ResponseWriter, r *http.Request) {
+	n, err := s.Apps.ExportSize(r.PathValue("id"))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	ok(w, map[string]int64{"bytes": n})
+}
+
+// appExport stops the app and sends it as one .tar.gz, for another machine's agent
+func (s *Server) appExport(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.Apps.Get(id); err != nil {
+		failErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	if err := s.Apps.Export(id, w); err != nil {
+		// nothing was sent yet when it was refused: then the error is the answer
+		failErr(w, err)
+		return
+	}
+}
+
+// appImport takes an app another machine's agent sent, and installs it here
+func (s *Server) appImport(w http.ResponseWriter, r *http.Request) {
+	var uid int64
+	if u := userOf(r); u != nil {
+		uid = u.ID
+	}
+	job, err := s.Apps.Import(r.Body, uid)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	ok(w, map[string]string{"job": job.ID, "appId": job.AppID})
+}
+
+// appAccount: the account an app belongs to, and new places for its own folders
+// appExec runs a command inside a running app: gmAdmin's own first-time setup of an app (a recipe's steps).
+func (s *Server) appExec(w http.ResponseWriter, r *http.Request) {
+	var in apps.ExecInput
+	// a file given on its input can be some MB
+	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 48<<20)).Decode(&in); err != nil {
+		fail(w, 400, "The request wasn't understood.")
+		return
+	}
+	id := r.PathValue("id")
+	out, err := s.Apps.Exec(id, in)
+	s.log(r, "ran a setup command in", id, id, err == nil, errText(err))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	ok(w, out)
+}
+
+func (s *Server) appAccount(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Account string                 `json:"account"`
+		Folders map[string]apps.Picked `json:"folders"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	id := r.PathValue("id")
+	err := s.Apps.SetAccount(id, in.Account, in.Folders)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	ok(w, map[string]bool{"ok": true})
+}

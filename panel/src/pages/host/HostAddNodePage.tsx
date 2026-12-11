@@ -64,7 +64,7 @@ export default function HostAddNodePage() {
     const pickGroup = (v: string) => {
         if (v !== 'new') return setGroupId(Number(v));
         openPrompt({
-            title: 'New group', placeholder: 'High performance', submitLabel: 'Add',
+            title: 'New node class', placeholder: 'Premium', submitLabel: 'Add',
             onSubmit: async (gname) => {
                 const out = await act<{ id: number }>('POST', '/hosting/node-groups', { name: gname }, `${gname} added.`);
                 if (out) { await groups.mutate(); setGroupId(out.id); }
@@ -80,13 +80,13 @@ export default function HostAddNodePage() {
     return <>
         <Link href="/host/nodes" className="self-start text-sm text-muted-foreground inline-flex gap-1.5 items-center hover:text-foreground"><ChevronLeftIcon className="size-4" />Nodes</Link>
         <PageHeading title="Add a machine" sub="Run one command on the new machine. It shows up here by itself." />
-        <Section title="1. Pick its group">
+        <Section title="1. Pick its node class">
             <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
                 <div className="flex flex-col gap-1.5">
-                    <label htmlFor="an-group" className="text-sm font-medium">Group</label>
+                    <label htmlFor="an-group" className="text-sm font-medium">Node class</label>
                     <select id="an-group" className="h-10 rounded-md border bg-background px-3 text-sm" value={groupId} onChange={(e) => pickGroup(e.target.value)}>
                         {(groups.data ?? []).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-                        <option value="new">New group…</option>
+                        <option value="new">New node class…</option>
                     </select>
                 </div>
                 <div className="flex flex-col gap-1.5">
@@ -109,7 +109,7 @@ export default function HostAddNodePage() {
                 {status.status === 'waiting' && <><StatusPill kind="installing" />Waiting for {name || 'the machine'} to call in…</>}
                 {status.status === 'joined' && <><StatusPill kind="installing" />{status.name} joined. Waiting for its Wings to answer…</>}
                 {status.status === 'online' && <><StatusPill kind="online" /><span>{status.name} is a node now.</span><Link href={`/host/nodes/${status.nodeId}`} className="text-blue-300 hover:underline">Its settings</Link></>}
-                {status.status === 'expired' && <span className="text-destructive-inline">This command expired. Change the name or group to make a new one.</span>}
+                {status.status === 'expired' && <span className="text-destructive-inline">This command expired. Change the name or node class to make a new one.</span>}
             </div>
         </Section>
     </>;

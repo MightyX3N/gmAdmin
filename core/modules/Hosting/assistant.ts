@@ -6,8 +6,10 @@
 import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 import { all, getSetting, one, run, setSetting } from './db';
+import { effectiveOf } from './roles';
 import { UserError, type UserRow } from './servers';
-import { balanceOf, creditSettings, getPlan, spend, subsOf, type PlanRow } from './billing';
+import { balanceOf, creditSettings, getPlan, spend, type PlanRow } from './billing';
+import { poolOf } from './pools';
 
 export const PROVIDERS = {
     ollama: { name: 'Ollama (on your own machine)', url: 'http://127.0.0.1:11434', needsKey: false },
@@ -87,7 +89,7 @@ export const planAssistant = (plan: Pick<PlanRow, 'assistant'> & { assistant?: s
     return { included: true, free: s.free, cost: s.cost };
 };
 export const setPlanAssistant = (planId: number, input: any) => {
-    if (!getPlan(planId)) throw new UserError('That plan doesn\'t exist.');
+    if (!getPlan(planId)) throw new UserError('That tier doesn\'t exist.');
     const value: PlanAssistant = {
         included: !!input?.included,
         free: input?.free === null || input?.free === 'unlimited' ? null : wholeNumber(input?.free ?? 0, 'Free questions'),
@@ -114,13 +116,16 @@ export const allowanceOf = (user: UserRow | undefined, isHost: boolean) => {
     if (s.who === 'off' || !s.model) return off('The assistant is off.');
     if (isHost) return { allowed: true as const, free: null, cost: 0, used: 0, left: null, whenShort: s.whenShort, host: true };
     if (s.who === 'host' || !user) return off('Only the host can use the assistant here.');
-    //their plans: the best one that includes it decides
-    const plans = subsOf(user.id).map((sub) => getPlan(sub.plan_id)).filter((p): p is PlanRow => !!p).map(planAssistant);
+    //their roles (Use the Assistant)
+    if (one('SELECT 1 FROM roles LIMIT 1') && !effectiveOf(user.id).own.assistant) return off('Your roles don\'t include the assistant.');
+    //their tier decides
+    const tier = poolOf(user).tier;
+    const plans = tier ? [planAssistant(tier)] : [];
     let free: number | null = s.free;
     let cost = s.cost;
     if (plans.length) {
         const inc = plans.filter((p) => p.included);
-        if (!inc.length) return off('Your plan doesn\'t include the assistant.');
+        if (!inc.length) return off('Your tier doesn\'t include the assistant.');
         free = inc.some((p) => p.free === null) ? null : Math.max(...inc.map((p) => p.free as number));
         cost = Math.min(...inc.map((p) => p.cost));
     }
@@ -131,20 +136,27 @@ export const allowanceOf = (user: UserRow | undefined, isHost: boolean) => {
 /**
  * Before a question: may they ask, and what it will cost (0: free). Taken with takeCharge once it was answered.
  */
-export const priceOfQuestion = (user: UserRow, isHost: boolean) => {
+export const priceOfQuestion = async (user: UserRow, isHost: boolean) => {
     const a = allowanceOf(user, isHost);
     if (!a.allowed) throw new UserError(a.why);
     if (a.host || a.left === null || a.left > 0 || a.cost === 0) return 0;
-    if (balanceOf(user.id).total >= a.cost) return a.cost;
+    //credits are kept by the billing site (Paymenter); without it, past the free questions is like having none
+    const { paymenterOn, topBarCredits } = await import('./paymenter');
+    const have = paymenterOn() ? await topBarCredits(user) ?? 0 : 0;
+    if (have >= a.cost) return a.cost;
     if (a.whenShort === 'allow') return 0;
-    throw new UserError(`No free questions left today, and a question costs ${a.cost} ${creditSettings().name}. It is free again tomorrow.`);
+    throw new UserError(`No free questions left today, and a question costs ${a.cost} credits${paymenterOn() ? '' : ' (nothing can be paid for here)'}. It is free again tomorrow.`);
 };
-/** Takes the credits of an answered question (what they have now, if it changed meanwhile) */
-export const takeCharge = (userId: number, amount: number) => {
+/** Takes the credits of an answered question (on the billing site); 0 when they can't be taken now */
+export const takeCharge = async (user: UserRow, amount: number) => {
     if (amount <= 0) return 0;
-    const n = Math.min(amount, balanceOf(userId).total);
-    if (n > 0) spend(userId, n, 'A question to the assistant');
-    return n;
+    const { chargeCredits } = await import('./paymenter');
+    try {
+        await chargeCredits(user, amount, 'A question to the assistant');
+        return amount;
+    } catch {
+        return 0;
+    }
 };
 
 export const recordUse = (u: { userId: number, serverId?: string | null, credits: number, tokensIn: number, tokensOut: number, usd: number | null }) => {
@@ -498,5 +510,5 @@ export const setOllamaComputeHook = (fn: () => Promise<Compute | null>) => { com
 const ollamaComputeHook = async () => computeHook ? computeHook() : null;
 
 /** For the host's page: each plan and what it gives */
-export const plansForHost = () => all<PlanRow & { assistant: string | null }>('SELECT * FROM plans ORDER BY sort, id')
+export const plansForHost = () => all<PlanRow & { assistant: string | null }>('SELECT * FROM plans WHERE kind != \'units\' ORDER BY sort, id')
     .map((p) => ({ id: p.id, name: p.name, set: !!p.assistant, ...planAssistant(p) }));

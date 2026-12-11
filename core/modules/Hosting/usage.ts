@@ -32,11 +32,31 @@ export const sampleUsageOnce = async () => {
     }
 };
 
+/** Apps too: the most RAM each kind of app (its store app) used here, for the size a new one starts with */
+export const sampleAppUsageOnce = async () => {
+    const { agentRequest } = await import('./agent');
+    for (const node of all<NodeRow>('SELECT * FROM nodes WHERE agent_url IS NOT NULL AND agent_url != \'\'')) {
+        const apps = all<{ agent_id: string, store_id: string }>('SELECT agent_id, store_id FROM apps WHERE node_id = ? AND store_id != \'\'', node.id);
+        if (!apps.length) continue;
+        const stats = await agentRequest<Record<string, { mem: number }>>(node, 'GET', '/api/appstats', undefined, 10_000).catch(() => null);
+        if (!stats) continue;
+        for (const a of apps) {
+            const memMb = Math.ceil((Number(stats[a.agent_id]?.mem) || 0) / MB);
+            if (!memMb) continue;
+            run(`INSERT INTO app_usage (store_id, peak_memory, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(store_id) DO UPDATE SET peak_memory = MAX(peak_memory, excluded.peak_memory), updated_at = excluded.updated_at`, a.store_id, memMb, Date.now());
+        }
+    }
+};
+/** The most RAM apps of a kind used here (null: none ran here yet) */
+export const measuredAppMemory = (storeId: string) => one<{ peak_memory: number }>('SELECT peak_memory FROM app_usage WHERE store_id = ? AND peak_memory > 0', storeId)?.peak_memory ?? null;
+
 let timer: NodeJS.Timeout | undefined;
 export const startUsageSampling = () => {
     if (timer) return;
     timer = setInterval(() => {
         sampleUsageOnce().catch((error) => console.verbose.warn(`Usage sampling failed: ${(error as Error).message}`));
+        sampleAppUsageOnce().catch((error) => console.verbose.warn(`App usage sampling failed: ${(error as Error).message}`));
     }, SAMPLE_EVERY_MS);
     timer.unref?.();
 };

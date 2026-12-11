@@ -5,7 +5,7 @@ import { CircleDollarSignIcon, XIcon } from 'lucide-react';
 import { useMyAccount } from './TopBar';
 import { useAdminPerms } from '@/hooks/auth';
 import { cn } from '@/lib/utils';
-import { hostNavItems, isCurrent } from './navItems';
+import { HOST_PERMS, hostNavItems, isCurrent } from './navItems';
 import { LockedNote, ServerSwitchCard, SideNavLink, useAppNav, useExtensionPages, useServerNav } from './SideNav';
 import type { ServerIcon } from 'lucide-react';
 
@@ -65,9 +65,9 @@ export default function MobileMenu({ open, onClose, items }: { open: boolean, on
                     <SideNavLink item={{ href: '/account/billing', label: `${acc.data.creditsName ? acc.data.creditsName[0].toUpperCase() + acc.data.creditsName.slice(1) : 'Credits'} · ${acc.data.credits.toLocaleString('en-US')}`, icon: CircleDollarSignIcon }}
                         path={path} onClick={onClose} big />
                 )}
-                {hasPerm('all_permissions') && <>
+                {HOST_PERMS.some((p) => hasPerm(p)) && <>
                     <Heading host>HOST</Heading>
-                    {hostNavItems.map((item) => (
+                    {hostNavItems.filter((item) => !item.perm || hasPerm(item.perm)).map((item) => (
                         <a
                             key={item.href}
                             href={item.href}

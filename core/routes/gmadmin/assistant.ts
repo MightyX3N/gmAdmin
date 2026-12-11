@@ -15,7 +15,8 @@ import { getGame } from '@modules/Hosting/games';
 import { hostedOf } from '@modules/Hosting/hostedServers';
 import { logActivity } from '@modules/Hosting/activity';
 import { measuredUsage } from '@modules/Hosting/usage';
-import { creditSettings, getPlan, listPlans, parsePrices, planGames, PERIODS, PERIOD_LABEL, type Period } from '@modules/Hosting/billing';
+import { poolPublicOf, sizeText as poolSizeText } from '@modules/Hosting/pools';
+import { creditSettings } from '@modules/Hosting/billing';
 import {
     addChanges, allowanceOf, assistantSettings, converse, hasAssistantKey, listModels, monthStats, plansForHost, priceOfQuestion,
     PROVIDERS, recordUse, saveAssistantSettings, setPlanAssistant, takeCharge, testAssistant, type ChatMessage, type ToolCall, type ToolDef,
@@ -43,7 +44,7 @@ const wrap = (fn: (ctx: AuthedCtx) => Promise<unknown> | unknown) => async (ctx:
     }
 };
 const hostOnly = (ctx: AuthedCtx) => {
-    if (!ctx.admin.isFullAdmin) throw new UserError('Only the host can change the assistant.');
+    if (!ctx.admin.hostCan('host.settings')) throw new UserError('Only the host can change the assistant.');
 };
 const meOf = (ctx: AuthedCtx) => hostingUserFor(ctx.admin.name, ctx.admin.isFullAdmin);
 
@@ -237,7 +238,7 @@ const numText = (n: number) => n.toLocaleString('en');
 const toolDefs = (ctx: AuthedCtx, srv: ServerInstance | null): ToolDef[] => {
     const read: ToolDef[] = [
         { name: 'find_game', description: 'Search the game library here (for making a server). Returns games with their ids.', input: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } },
-        { name: 'list_plans', description: 'The plans accounts can pick for a new server, with prices and what they give.', input: { type: 'object', properties: {} } },
+        { name: 'my_pool', description: 'The pool of the person\'s account: what its servers and apps share (RAM, storage, how many) and what is used.', input: { type: 'object', properties: {} } },
     ];
     const caps = srv ? inSrv(srv, () => ({ workshop: !!txCore.gameAdapters.current.capabilities?.workshop, kinds: kindsForServer() })) : null;
     if (caps?.workshop) read.push({ name: 'search_workshop', description: 'Search the Steam Workshop for Garry\'s Mod addons, maps and more. Returns items with their numbers.', input: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } });
@@ -263,12 +264,12 @@ const toolDefs = (ctx: AuthedCtx, srv: ServerInstance | null): ToolDef[] => {
     }
     offers.push({
         name: 'offer_create_server',
-        description: 'Offer to make a new game server for the person. Find the game id with find_game, and a plan with list_plans when plans are used.',
+        description: 'Offer to make a new game server for the person. Find the game id with find_game. It is made from the account\'s pool (my_pool).',
         input: {
             type: 'object',
             properties: {
-                gameId: { type: 'number' }, name: { type: 'string' }, planId: { type: 'number' },
-                period: { type: 'string', enum: [...PERIODS] }, memoryMb: { type: 'number' }, diskMb: { type: 'number' },
+                gameId: { type: 'number' }, name: { type: 'string' },
+                memoryMb: { type: 'number' }, diskMb: { type: 'number' },
             },
             required: ['gameId', 'name'],
         },
@@ -401,29 +402,14 @@ const makeOffer = async (ctx: AuthedCtx, srv: ServerInstance | null, call: ToolC
             const game = getGame(Number(i.gameId));
             if (!game || (!game.enabled && !ctx.admin.isFullAdmin)) throw new UserError('No such game here. Use find_game.');
             const name = String(i.name ?? '').trim().slice(0, 64) || game.name;
-            const plansUsed = listPlans().length > 0;
-            let planPart = '';
             const data: any = { gameId: game.id, name };
-            if (i.planId) {
-                const plan = getPlan(Number(i.planId));
-                if (!plan || plan.free || (!plan.self_pick && !ctx.admin.isFullAdmin) || plan.kind === 'apps') throw new UserError('No such plan. Use list_plans.');
-                const games = planGames(plan);
-                if (games && !games.includes(game.id)) throw new UserError(`The ${plan.name} plan isn't for this game.`);
-                const prices = parsePrices(plan);
-                const period = (PERIODS.includes(i.period) && prices[i.period as Period] !== undefined ? i.period : PERIODS.find((p) => prices[p] !== undefined)) as Period | undefined;
-                if (!period) throw new UserError('That plan has no price.');
-                Object.assign(data, { planId: plan.id, period, memory: plan.memory, disk: plan.disk && plan.servers && plan.servers > 1 ? Math.floor(plan.disk / plan.servers) : plan.disk, cpu: plan.cpu ?? 0 });
-                planPart = ` on the **${md(plan.name)}** plan · ${prices[period]} ${creditSettings().name} ${PERIOD_LABEL[period]}`;
-            } else if (plansUsed && !ctx.admin.isFullAdmin) {
-                throw new UserError('Pick a plan with list_plans.');
-            }
             //the same first size as the "Add server" page: the game's minimum, what its servers used here, or a usual size
             const measured = measuredUsage(game.id);
             const start = (min: number | null, used: number | null | undefined, fallback: number) => min || (used ? Math.ceil((used * 1.25) / 256) * 256 : fallback);
             data.memory ??= Number(i.memoryMb) || start(game.min_memory, measured?.memory, 2048);
             data.disk ??= Number(i.diskMb) || Math.max(start(game.min_disk, measured?.disk, 10240), 10240);
             data.cpu ??= 0;
-            return { kind: 'create', line: `Make **${md(name)}** (${md(game.name)})${planPart}`, serverId: null, data };
+            return { kind: 'create', line: `Make **${md(name)}** (${md(game.name)})`, serverId: null, data };
         }
         default:
             throw new UserError('Unknown tool.');
@@ -471,11 +457,11 @@ const pruneJobs = () => {
 };
 
 /** POST /gmadmin/assistant/ask { serverId?, messages: [{role, text}] }: starts the answer, returns { job } */
-export const assistantAsk = wrap((ctx) => {
+export const assistantAsk = wrap(async (ctx) => {
     const body = ctx.request.body as any;
     const me = meOf(ctx);
     //can't ask (off, no questions left): said right away
-    priceOfQuestion(me, ctx.admin.isFullAdmin);
+    await priceOfQuestion(me, ctx.admin.isFullAdmin);
     pruneJobs();
     if ([...jobs.values()].some((j) => j.admin === ctx.admin.name && !j.done)) throw new UserError('Wait for the answer to your last question.');
     const id = crypto.randomUUID();
@@ -510,7 +496,7 @@ export const assistantStop = wrap((ctx) => {
 
 const answer = async (ctx: AuthedCtx, body: any, job?: Job) => {
     const me = meOf(ctx);
-    const price = priceOfQuestion(me, ctx.admin.isFullAdmin);
+    const price = await priceOfQuestion(me, ctx.admin.isFullAdmin);
     const raw = Array.isArray(body?.messages) ? body.messages : [];
     const messages: ChatMessage[] = raw.slice(-20)
         .filter((m: any) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.text === 'string' && m.text.trim())
@@ -540,9 +526,9 @@ const answer = async (ctx: AuthedCtx, body: any, job?: Job) => {
                 const r = await inSrv(srv, () => callRoute(ctx, contentSearch, undefined, {}, { q: String(call.input?.query ?? ''), kind: kind?.id ?? '' }));
                 return JSON.stringify((r?.hits ?? []).slice(0, 6).map((x: any) => ({ id: x.id, title: x.title, description: x.description, downloads: x.downloads, kind: kind?.id })));
             }
-            if (call.name === 'list_plans') {
-                return JSON.stringify(listPlans().filter((p) => !p.free && p.kind !== 'apps' && (p.self_pick || ctx.admin.isFullAdmin))
-                    .map((p) => ({ id: p.id, name: p.name, prices: parsePrices(p), memoryMb: p.memory, diskMb: p.disk, servers: p.servers, games: planGames(p) })));
+            if (call.name === 'my_pool') {
+                const pool = poolPublicOf(meOf(ctx));
+                return JSON.stringify({ pool: pool.name, size: poolSizeText(pool.limits), used: pool.used, timeLimit: pool.time?.text ?? null });
             }
             let offer: Offer;
             try {
@@ -564,7 +550,7 @@ const answer = async (ctx: AuthedCtx, body: any, job?: Job) => {
         }]);
         out = { ...again, tokensIn: out.tokensIn + again.tokensIn, tokensOut: out.tokensOut + again.tokensOut, usd: (out.usd ?? 0) + (again.usd ?? 0) };
     }
-    const credits = takeCharge(me.id, price);
+    const credits = await takeCharge(me, price);
     const useId = recordUse({ userId: me.id, serverId: srv?.id ?? null, credits, tokensIn: out.tokensIn, tokensOut: out.tokensOut, usd: out.usd });
     let offer = null;
     if (offers.length) {
@@ -764,7 +750,7 @@ export const assistantOllamaGet = wrap(async (ctx) => {
 export const assistantOllamaInstall = wrap((ctx) => {
     hostOnly(ctx);
     installOllama(async (storeId, opts) => {
-        const out = await callRoute(ctx, appInstall as any, { storeId, name: 'Ollama', net: 'home', gpu: opts.gpu });
+        const out = await callRoute(ctx, appInstall as any, { storeId, name: 'Ollama', net: 'home', gpu: opts.gpu, hostOwned: true });
         return { id: out?.id, job: out?.job };
     });
     ctx.admin.logAction('Installing Ollama for the assistant.');

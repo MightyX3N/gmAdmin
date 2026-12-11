@@ -145,7 +145,6 @@ export const saveRecipeSettings = (id: string, b: any, recipe: Recipe) => {
         if (v === 'own' || v === 'ask') folders[slot.key] = v;
         else if (Number.isInteger(Number(v)) && getShared(Number(v))) {
             const f = getShared(Number(v))!;
-            if (slot.kind === 'rw' && f.mode !== 'rw') throw new UserError(`${f.name} is shared read-only: ${slot.ask} is a folder it writes to.`);
             folders[slot.key] = f.id;
         }
     }
@@ -168,7 +167,7 @@ export const checkRecipePlan = (recipe: Recipe, isHost: boolean, planId: number 
     if (plans === null) return;
     if (planId === null || !plans.includes(planId)) {
         const names = all<{ name: string }>(`SELECT name FROM plans WHERE id IN (${plans.map(Number).join(',') || '0'})`).map((p) => p.name);
-        throw new UserError(`${recipe.name} is only for ${names.length ? names.join(' or ') : 'some plans'}.`);
+        throw new UserError(`${recipe.name} is only for ${names.length ? names.join(' or ') : 'some tiers'}.`);
     }
 };
 
@@ -194,7 +193,7 @@ export const fillSlots = (recipe: Recipe, picks: Record<string, any> | undefined
         if (pick.shared !== undefined) {
             const f = getShared(Number(pick.shared));
             if (!f) throw new UserError(`The shared folder for ${slot.ask} isn't there any more.`);
-            if (slot.kind === 'rw' && f.mode !== 'rw') throw new UserError(`${f.name} is shared read-only, and ${slot.ask} is a folder it writes to.`);
+            //a shared folder keeps its own access: a read-only one stays read-only
             if (nodeId !== null && nodeId !== f.node_id) throw new UserError('The shared folders picked are on different machines: they have to be on one.');
             nodeId = f.node_id;
             out.push({ key: slot.key, label: f.name, kind: slot.kind, to: slot.to, shared: f.id, root: f.root, path: f.path, readOnly: slot.kind === 'ro' || f.mode === 'ro' });

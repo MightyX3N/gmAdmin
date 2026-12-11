@@ -10,6 +10,7 @@ import { getServerByUuid, serverPublic } from '../servers';
 import { emitEvent } from '../webhooks';
 import { logActivity } from '../activity';
 import { pendingLocalNode } from '../localNode';
+import { movePorts, transferDone } from '../moving';
 
 /**
  * The API Wings calls (/api/remote/*), with the node's token.
@@ -30,9 +31,10 @@ const nodeAuth = async (ctx: Koa.Context, next: Koa.Next) => {
     await next();
 };
 
-const forThisNode = (ctx: Koa.Context, uuid: string) => {
+const forThisNode = (ctx: Koa.Context, uuid: string, orMovingHere = false) => {
     const server = getServerByUuid(uuid);
-    if (!server || server.node_id !== (ctx.state.node as NodeRow).id) {
+    const nodeId = (ctx.state.node as NodeRow).id;
+    if (!server || (server.node_id !== nodeId && !(orMovingHere && server.move_to === nodeId))) {
         ctx.status = 404;
         ctx.body = { errors: [{ code: 'NotFound', status: '404', detail: 'Server not found on this node.' }] };
         return null;
@@ -80,9 +82,11 @@ export const remoteRouter = () => {
     });
 
     r.get('/servers/:uuid', (ctx) => {
-        const server = forThisNode(ctx, ctx.params.uuid);
+        const server = forThisNode(ctx, ctx.params.uuid, true);
         if (!server) return;
-        const [full] = loadServerFull('id = ?', server.id);
+        let [full] = loadServerFull('id = ?', server.id);
+        //the node it is moving to asks: it gets the ports kept for it there
+        if (server.move_to === (ctx.state.node as NodeRow).id) full = { ...full, node_id: server.move_to, allocations: movePorts(server, server.move_to) };
         ctx.body = { settings: buildSettings(full), process_configuration: buildProcessConfiguration(full) };
     });
 
@@ -119,8 +123,13 @@ export const remoteRouter = () => {
     });
 
     r.post('/servers/:uuid/container/status', (ctx) => {
-        const server = forThisNode(ctx, ctx.params.uuid);
+        const server = forThisNode(ctx, ctx.params.uuid, true);
         if (!server) return;
+        //the node it is moving to: not its state yet
+        if (server.node_id !== (ctx.state.node as NodeRow).id) {
+            ctx.status = 204;
+            return;
+        }
         const data = (ctx.request.body as any)?.data ?? {};
         const state = String(data.new_state ?? '');
         if (['offline', 'starting', 'running', 'stopping'].includes(state)) {
@@ -133,7 +142,13 @@ export const remoteRouter = () => {
 
     //Not used by gmAdmin, but answered so Wings doesn't log errors
     r.post('/servers/:uuid/archive', (ctx) => { ctx.status = 204; });
-    r.post('/servers/:uuid/transfer/:state', (ctx) => { ctx.status = 204; });
+    //how moving a server to another node went: the new node says when it worked, either node when it didn't
+    r.post('/servers/:uuid/transfer/:state', async (ctx) => {
+        const server = forThisNode(ctx, ctx.params.uuid, true);
+        if (!server) return;
+        ctx.status = 204;
+        transferDone(server, ctx.state.node as NodeRow, ctx.params.state === 'success').catch(() => { });
+    });
     r.post('/sftp/auth', (ctx) => {
         ctx.status = 403;
         ctx.body = { errors: [{ code: 'Forbidden', status: '403', detail: 'SFTP is not enabled.' }] };

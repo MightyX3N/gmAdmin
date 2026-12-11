@@ -5,6 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { PageHeading, Section } from '@/components/gm/bits';
+import { MoveCard } from '@/pages/billing/MoveCard';
+import { ItemPoolCard, TransferItemDialog, usePools } from '@/pages/billing/Pools';
+import HostDeleteDialog from '@/pages/host/HostDeleteDialog';
 import { CheckRow } from '@/pages/billing/bits';
 import { useOpenConfirmDialog } from '@/hooks/dialogs';
 import { act, api, useApi } from '@/pages/hosting/api';
@@ -17,6 +20,7 @@ import JobDialog from './JobDialog';
 export default function AppSettingsPage() {
     const id = useAppId();
     const swr = useApp(id, 15_000);
+    const pools = usePools();
     const d = swr.data;
     const roots = useFolderRoots(d?.gm.node.id);
     const compose = useApi<{ compose: string }>(d?.custom && d.gm.isHost ? `/gmadmin/apps/${id}/compose` : null, { revalidateOnFocus: false });
@@ -26,6 +30,8 @@ export default function AppSettingsPage() {
     const [yml, setYml] = useState('');
     const [job, setJob] = useState<string | null>(null);
     const [removeData, setRemoveData] = useState(false);
+    const [transfer, setTransfer] = useState(false);
+    const [hostDelete, setHostDelete] = useState(false);
     useEffect(() => { if (d) setName(d.gm.name); }, [d?.gm.name]);
     useEffect(() => { if (compose.data) setYml(compose.data.compose); }, [compose.data?.compose]);
     if (!d) return <div className="flex justify-center py-16"><Loader2Icon className="size-8 animate-spin text-muted-foreground" /></div>;
@@ -75,10 +81,16 @@ export default function AppSettingsPage() {
                 )}
                 {(d.gm.limits.memory > 0 || d.gm.limits.cpu > 0) && (
                     <p className="text-xs text-muted-foreground m-0">
-                        Limits from the {d.gm.plan?.name ?? ''} plan: {d.gm.limits.memory ? `${d.gm.limits.memory} MB RAM` : 'any RAM'}, {d.gm.limits.cpu ? `${d.gm.limits.cpu}% CPU` : 'any CPU'}.
+                        Its share of {d.gm.plan ? `the ${d.gm.plan.name} pool` : 'its pool'}: {d.gm.limits.memory ? `${d.gm.limits.memory} MB RAM` : 'any RAM'}, {d.gm.limits.cpu ? `${d.gm.limits.cpu}% CPU` : 'any CPU'}.
                     </p>
                 )}
             </Section>
+        )}
+        {canSet && d.gm.poolInfo && d.gm.mine && pools.data && (pools.data.pools.length > 0 || d.gm.poolInfo.poolId !== null) && (
+            <ItemPoolCard kind="app" id={id} info={d.gm.poolInfo} pools={pools.data} onDone={() => { swr.mutate(); pools.mutate(); }} />
+        )}
+        {canSet && d.gm.move && (d.gm.move.to.length > 0 || d.gm.move.state) && (
+            <MoveCard move={d.gm.move} kind="app" path={`/gmadmin/apps/${id}/move`} onChanged={() => swr.mutate()} />
         )}
         {d.gm.isHost && d.folders.length > 0 && (
             <Section title="Network folders">
@@ -107,10 +119,20 @@ export default function AppSettingsPage() {
                 </div>
             </Section>
         )}
+        {d.gm.mine && d.gm.poolInfo && !d.gm.hostOwned && (
+            <Section title="Transfer">
+                <p className="text-sm text-muted-foreground m-0">Give this app to another account. It becomes theirs when they accept.</p>
+                <div><Button variant="outline" onClick={() => setTransfer(true)}>Transfer</Button></div>
+                {transfer && <TransferItemDialog kind="app" id={id} name={d.gm.name} onClose={(done) => { setTransfer(false); if (done) swr.mutate(); }} />}
+            </Section>
+        )}
         {(d.gm.isOwner || d.gm.isHost) && (
             <Section title="Remove the app">
                 <CheckRow checked={removeData} onChange={setRemoveData} title="Delete its own data too" hint="Its settings and database on this machine. Network folders are never deleted." />
-                <div><Button variant="destructive" onClick={remove}>Remove {d.gm.name}</Button></div>
+                <div><Button variant="destructive" onClick={() => d.gm.hostOwned || d.gm.usedBy ? setHostDelete(true) : remove()}>Remove {d.gm.name}</Button></div>
+                {hostDelete && <HostDeleteDialog name={d.gm.name} usedBy={d.gm.usedBy} what={`${d.gm.name}${removeData ? ' and its own data (settings, database)' : ''} is removed.`}
+                    onClose={() => setHostDelete(false)}
+                    onDelete={async (typed) => { if (await act('DELETE', `/gmadmin/apps/${id}?data=${removeData ? 1 : 0}&confirm=${encodeURIComponent(typed)}`, undefined, `${d.gm.name} was removed.`)) navigate('/host/servers'); }} />}
             </Section>
         )}
         <JobDialog appId={id} jobId={job} title="Saving the compose file" onClose={(ok) => { setJob(null); swr.mutate(); compose.mutate(); if (ok) txToast.success('Saved.'); }} />

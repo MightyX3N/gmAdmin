@@ -65,7 +65,7 @@ The zip can have these files at its root or inside one folder.
 - `pages`: *(optional)* Panel pages. Each becomes a link in the server sidebar and opens at `/plugin/<id>/<pageId>`.
 - `games`: *(optional)* A list of games the plugin is for: a game's name in the game library (like `"Garrys Mod"`) or a game adapter id (like `"gmod"`). On servers of other games it doesn't run and its pages don't show. Leave it out for every server.
 - `global`: *(optional)* `true`: the extension runs once for all of gmAdmin instead of once per server. Use it for things about accounts and payments. Global extensions can have public addresses (`registerHook`) and get `api.payments`.
-- A page's `place`: *(optional)* `"credits"` shows the page as a section of **Host area → Credits & payments** (for a global extension's settings) instead of in the server's menu. The page tells its frame how tall it is by itself.
+- A page's `place`: *(optional)* `"credits"` links the page from **Host area → Payments** (for a global extension's settings) instead of the server's menu. The page tells its frame how tall it is by itself.
 - `gmodAddon`: *(optional)* A folder that gmAdmin copies to `garrysmod/addons/gmadmin_plugin_<id>` every time the server starts (and removes when the plugin is disabled or removed).
 
 
@@ -113,26 +113,24 @@ Plugins can `require()` Node's built-in modules and anything they bundle in thei
 
 ## Payment extensions
 
-A global extension (`"global": true`) can turn payments into credits. See [plugins/kofi](../plugins/kofi) for a whole one.
+Payments, credits and invoices are kept by **Paymenter** (Host area → Payments, see [hosting.md](hosting.md#pricing-one-pool-per-account-payments-and-node-classes)). A new way to pay is best made as a Paymenter gateway extension (or like gmAdmin's Ko-fi extension for Paymenter, in `recipes/files/paymenter/extensions/Others/Kofi`). A global gmAdmin extension (`"global": true`) can still take a payment service's webhook and add credits in Paymenter:
 
 ```js
 exports.register = (api) => {
-    //Ko-fi, Stripe... call this address (no login): POST /plugins/<id>/hook/webhook
+    //the payment service calls this address (no login): POST /plugins/<id>/hook/webhook
     api.registerHook('POST', 'webhook', async (req) => {     // req: { body, rawBody, query, headers, ip }
         const p = JSON.parse(req.body.data);
         const account = api.payments.findAccount({ email: p.email, text: p.message });   // or { discordId }, { code }
         const credits = await api.payments.creditsFor(Number(p.amount), p.currency);    // null: no rate for it
-        if (!account || credits === null) return api.payments.unmatched({ from: p.from_name, contact: p.email, paid: `${p.amount} ${p.currency}`, reason: 'No account', gives: { credits }, ref: p.id });
-        api.payments.addCredits(account.id, credits, { what: `Payment ${p.amount}`, ref: p.id });   // false if this ref was counted before
+        if (!account || credits === null) return { ok: false };
+        await api.payments.addCredits(account.id, credits, { what: `Payment ${p.amount}`, ref: p.id });   // false if this ref was counted before; throws without Paymenter
         return { ok: true };
     });
     api.log('Paste this address in the payment service:', api.hookUrl('webhook'));
-    //what accounts see under "Get credits" on their Credits & billing page
-    api.payments.howToPay(() => ({ name: 'My shop', url: 'https://shop.example.com', steps: ['email', 'code'] }));
 };
 ```
 
-`api.payments` also has `givePlan(accountId, planId, { until, ref })` (a plan paid elsewhere until a time; the same `ref` extends it), `plans()`, `settings()` (what credits are called, the currency and rate), `currency()` (the host's currency) and `money(amount, currency)` (a payment as text, with the host's currency next to it when it differs: "£5.00 (DKK 44.81)").
+`api.payments` also has `plans()`, `settings()` (what credits are called, the currency and rate), `currency()` and `money(amount, currency)` (a payment as text, with the host's currency next to it when it differs: "£5.00 (DKK 44.81)"). A global extension's page with `"place": "credits"` is linked on **Host area → Payments**.
 
 ## Pages
 

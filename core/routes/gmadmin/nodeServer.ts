@@ -4,34 +4,31 @@ import { serverContext } from '@lib/serverContext';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { hostedOf } from '@modules/Hosting/hostedServers';
 import { gameMinimums, getNode, getServer, reinstallServer, serverPublic, setServerPorts, updateServer, UserError } from '@modules/Hosting/servers';
-import { all } from '@modules/Hosting/db';
+import { all, one } from '@modules/Hosting/db';
+import { clearMoveError, moveChoices, moveServer, serverMoveState } from '@modules/Hosting/moving';
+import { itemPoolInfo } from '@modules/Hosting/extraPools';
+import type { UserRow } from '@modules/Hosting/servers';
 import { portFree } from '@lib/host/portFree';
 import { syncGmPort } from '@modules/Hosting/hostedServers';
 import { hostingEnabled, hostingUserFor, poolPublic } from '@modules/Hosting/accounts';
 import { getGame } from '@modules/Hosting/games';
 import { measuredUsage } from '@modules/Hosting/usage';
-import { getPlan, getSub, isLockedServer, subLimits, subUsage } from '@modules/Hosting/billing';
+import { isLockedServer } from '@modules/Hosting/billing';
 const console = consoleFactory(modulename);
 
 /**
  * Changing what a server gets from its node: admins with all permissions, and (with hosting on) its owner, within their pool
  */
-const managerOf = (ctx: AuthedCtx, hosted: { owner_id: number, subscription_id?: number | null }) => {
+const managerOf = (ctx: AuthedCtx, hosted: { owner_id: number }) => {
     if (ctx.admin.isFullAdmin) return { user: hostingUserFor(ctx.admin.name, true), isAdmin: true };
     if (!hostingEnabled()) return null;
-    //a locked plan: no settings for the owner
+    //a locked tier: no settings for the owner
     if (isLockedServer(hosted)) return null;
     const me = hostingUserFor(ctx.admin.name, false);
     return hosted.owner_id === me.id ? { user: me, isAdmin: false } : null;
 };
-/** What the owner can give the server: its plan's resources, or the account's pool */
-const poolFor = (user: Parameters<typeof poolPublic>[0], hosted: { id: number, subscription_id?: number | null }) => {
-    const sub = hosted.subscription_id ? getSub(hosted.subscription_id) : undefined;
-    if (!sub) return poolPublic(user);
-    const lim = subLimits(sub);
-    const used = subUsage(sub.id);
-    return { canCreate: true, limits: { memory: lim.memory, disk: lim.disk, cpu: lim.cpu, ports: null }, used: { ...used, ports: 0 }, plan: getPlan(sub.plan_id)?.name ?? null };
-};
+/** What the owner can give the server: the account's pool */
+const poolFor = (user: Parameters<typeof poolPublic>[0], hosted: { pool_id?: number | null, owner_id: number }) => hosted.owner_id === user.id ? poolPublic(user, hosted.pool_id ?? null) : poolPublic(user);
 
 /** The node server behind the server this request is for, if it runs on a node */
 const currentHosted = () => {
@@ -65,7 +62,39 @@ export const nodeServerGet = async (ctx: AuthedCtx) => {
         })(),
         canManage: !!managerOf(ctx, hosted),
         isFullAdmin: ctx.admin.isFullAdmin,
+        //its node class, where it can move to, and how far a move is
+        move: (() => {
+            const owner = one<UserRow>('SELECT * FROM users WHERE id = ?', hosted.owner_id);
+            if (!owner) return null;
+            return { ...moveChoices(owner, hosted.node_id), state: serverMoveState(hosted) };
+        })(),
+        //the pool it is in (its owner's main pool or an extra one), for "Move to the test pool" and back
+        poolInfo: itemPoolInfo('server', hosted),
+        hostOwned: !!hosted.host_owned,
     });
+};
+
+/**
+ * POST /gmadmin/node-server/move {classId}: moves it to a node of that class (the owner must have the class)
+ */
+export const nodeServerMove = async (ctx: AuthedCtx) => {
+    const hosted = currentHosted();
+    if (!hosted) return ctx.send({ error: 'This server does not run on a node.' });
+    const manager = managerOf(ctx, hosted);
+    if (!manager) return ctx.send({ error: 'Only admins with all permissions or the server\'s owner can move it.' });
+    try {
+        if ((ctx.request.body as any)?.dismiss) {
+            clearMoveError('servers', hosted.id);
+            return ctx.send({ success: true });
+        }
+        const state = await moveServer(getServer(hosted.id)!, Number((ctx.request.body as any)?.classId), { user: manager.user, ip: ctx.ip });
+        ctx.admin.logAction(`Started moving server ${serverContext.current()?.id} to ${state.toName} (${state.className}).`);
+        return ctx.send({ success: true, state });
+    } catch (error) {
+        if (error instanceof UserError) return ctx.send({ error: error.message });
+        console.error(`Failed to move a server: ${(error as Error).message}`);
+        return ctx.send({ error: `Could not move it: ${(error as Error).message}` });
+    }
 };
 
 /**

@@ -1,13 +1,13 @@
 $engine: 4
 name: Jellyfin with your media
 author: gmAdmin
-description: Films, Series and Music as Jellyfin's libraries, from your shared folders or folders of its own.
+description: Films, Series and Music as Jellyfin's libraries, in folders of its own.
 # the app from the app stores (its store id)
 app: jellyfin
 
-# Jellyfin only reads its media. Each one is a shared folder of the host, or a new folder of its own
-# (filled on the app's Files page, under folders/)
-readonly-folders:
+# Its media: folders of its own (Jellyfin and its owner, on the app's Files page under folders/, add and change
+# files), or a shared folder of the host, which keeps its own access (a read-only one stays read-only)
+readwrite-folders:
   films: { to: /media/films, ask: Films }
   series: { to: /media/series, ask: Series }
   music: { to: /media/music, ask: Music }

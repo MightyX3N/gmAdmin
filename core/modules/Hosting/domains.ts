@@ -157,9 +157,10 @@ const recordsFor = (fqdn: string, t: NameTarget) => {
 export const setHostName = async (target: string, domainId: number, label: unknown, to: NameTarget) => {
     const d = one<DomainRow>('SELECT * FROM domains WHERE id = ?', domainId);
     if (!d) throw new UserError('That domain isn\'t there any more.');
-    const first = cleanLabel(label);
+    //"@": the domain itself (the host's main website)
+    const first = label === '@' ? '@' : cleanLabel(label);
     if (!first) throw new UserError('Type the first part of the name.');
-    const fqdn = `${first}.${domainBase(d)}`;
+    const fqdn = first === '@' ? domainBase(d) : `${first}.${domainBase(d)}`;
     const taken = one<NameRow>('SELECT * FROM domain_names WHERE fqdn = ?', fqdn);
     if (taken && taken.target !== target) throw new UserError(`${fqdn} is taken.`);
     const old = nameOf(target);

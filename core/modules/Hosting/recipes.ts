@@ -45,11 +45,62 @@ export type Recipe = {
     appFolders?: Record<string, { ask: string, make: string[], inside: string }>;
     /** gmAdmin's own first-time setup of the app, after it installed */
     setup?: { jellyfin?: { libraries: { name: string, type: string, folder: string, slot?: string }[] } };
+    /** what the person is asked before it installs (settings:), used by its setup steps as {{key}} */
+    settings?: RecipeSetting[];
+    /** its setup steps (setup: as a list), run in order after it installed */
+    steps?: RecipeStep[];
     /** folders it gets (readonly-folders, readwrite-folders, temp-folders): each filled with a shared folder or its own */
     slots: FolderSlot[];
     /** plan-only: the plans (by name) that may use it; the host can change it on the recipe's Edit page */
     planOnly: string[] | null;
 };
+/**
+ * A setting an app recipe asks for. kind: text (the default), select (from: a list gmAdmin knows, like languages),
+ * admin (make: wp-admin: a name, an email and a password), check (on or off: a setting only steps' if: use).
+ * host-only: shown and used only when the recipe is added as a host server; refused when an account sends it.
+ */
+export type RecipeSetting = { key: string, ask: string, kind: 'text' | 'select' | 'admin' | 'check', from?: string, make?: string, hint: string, default: string | boolean, hostOnly: boolean };
+/** A setup step: a command (like "wp core install"), or one of gmAdmin's own (run: gmadmin-signin); if: a setting that must be on */
+export type RecipeStep = { run: string, if?: string, hostOnly: boolean };
+/** The lists a select setting can be from */
+export const SETTING_LISTS: Record<string, { value: string, label: string }[]> = {
+    languages: [
+        { value: 'en_US', label: 'English' }, { value: 'da_DK', label: 'Dansk' }, { value: 'de_DE', label: 'Deutsch' }, { value: 'es_ES', label: 'Español' },
+        { value: 'fr_FR', label: 'Français' }, { value: 'it_IT', label: 'Italiano' }, { value: 'nl_NL', label: 'Nederlands' }, { value: 'nb_NO', label: 'Norsk bokmål' },
+        { value: 'sv_SE', label: 'Svenska' }, { value: 'fi', label: 'Suomi' }, { value: 'pl_PL', label: 'Polski' }, { value: 'pt_PT', label: 'Português' },
+        { value: 'pt_BR', label: 'Português do Brasil' }, { value: 'cs_CZ', label: 'Čeština' }, { value: 'tr_TR', label: 'Türkçe' }, { value: 'ru_RU', label: 'Русский' },
+        { value: 'uk', label: 'Українська' }, { value: 'ja', label: '日本語' }, { value: 'zh_CN', label: '简体中文' }, { value: 'ko_KR', label: '한국어' },
+    ],
+};
+const parseSettings = (data: any): RecipeSetting[] => {
+    const out: RecipeSetting[] = [];
+    for (const [key, raw] of Object.entries<any>(data.settings ?? {})) {
+        if (!/^[a-z][\w-]{0,31}$/i.test(key)) throw new Error(`"${key}" isn't a setting name (letters, numbers, - and _).`);
+        const v = raw && typeof raw === 'object' ? raw : { ask: String(raw ?? key) };
+        const hostOnly = v['host-only'] === true;
+        const from = v.from ? String(v.from) : undefined;
+        if (from && !SETTING_LISTS[from]) throw new Error(`The setting ${key} is from "${from}", which gmAdmin doesn't know (it knows ${Object.keys(SETTING_LISTS).join(', ')}).`);
+        const make = v.make ? String(v.make) : undefined;
+        if (make && make !== 'wp-admin' && make !== 'admin') throw new Error(`The setting ${key}: "make: ${make}" isn't known (wp-admin).`);
+        //a setting only for the host, with nothing to type, is on or off
+        const kind: RecipeSetting['kind'] = v.type === 'check' || (v.type === undefined && hostOnly && !from && !make) ? 'check'
+            : make ? 'admin' : from ? 'select' : 'text';
+        out.push({
+            key, ask: String(v.ask ?? key), kind, from, make, hint: String(v.hint ?? ''), hostOnly,
+            default: kind === 'check' ? v.default !== false : v.default !== undefined ? String(v.default) : '',
+        });
+    }
+    return out;
+};
+const parseSteps = (list: any[], settings: RecipeSetting[]): RecipeStep[] => list.map((s: any) => {
+    const step: RecipeStep = typeof s === 'string' ? { run: s, hostOnly: false } : { run: String(s?.run ?? ''), if: s?.if ? String(s.if) : undefined, hostOnly: s?.['host-only'] === true };
+    if (!step.run.trim()) throw new Error('A setup step has nothing to run.');
+    if (step.if && !settings.some((x) => x.key === step.if)) throw new Error(`A setup step's "if: ${step.if}" isn't one of the settings.`);
+    //a step that depends on a host-only setting is host-only too
+    if (step.if && settings.find((x) => x.key === step.if)?.hostOnly) step.hostOnly = true;
+    return step;
+});
+
 /** A folder a recipe gives the app or server: read-only, read and write, or emptied every time it starts */
 export type FolderSlot = { key: string, kind: 'ro' | 'rw' | 'temp', to: string, ask: string, make: boolean };
 
@@ -201,7 +252,9 @@ const parseAppRecipe = (id: string, data: any): Recipe => {
         appFolders[key] = { ask: String(v?.ask ?? 'A folder'), make, inside: inside.replace(/\/+$/, '') };
     }
     const setup: Recipe['setup'] = {};
-    if (data.setup?.jellyfin) {
+    const settings = parseSettings(data);
+    const steps = Array.isArray(data.setup) ? parseSteps(data.setup, settings) : undefined;
+    if (!Array.isArray(data.setup) && data.setup?.jellyfin) {
         const libs = Array.isArray(data.setup.jellyfin.libraries) ? data.setup.jellyfin.libraries : [];
         setup.jellyfin = {
             libraries: libs.map((l: any) => ({ name: String(l?.name ?? ''), type: String(l?.type ?? 'mixed'), folder: String(l?.folder ?? ''), slot: l?.slot ? String(l.slot) : undefined }))
@@ -210,7 +263,7 @@ const parseAppRecipe = (id: string, data: any): Recipe => {
     }
     return {
         id, name: String(data.name ?? id), description: String(data.description ?? ''), author: String(data.author ?? ''),
-        game: '', variables: {}, tasks: [], workshop: [], app: String(data.app), appFolders, setup, ...parseSlots(data),
+        game: '', variables: {}, tasks: [], workshop: [], app: String(data.app), appFolders, setup, settings, steps, ...parseSlots(data),
     };
 };
 
@@ -382,7 +435,7 @@ export const compileTasks = (tasks: RecipeTask[], vars: Record<string, string>) 
  * What Wings runs when a server is installed: the game's own install, then the recipe's tasks.
  * The game's script runs as it is (its own shell, its own exit code); the recipe only runs when it worked.
  */
-const extraCa = () => {
+export const extraCa = () => {
     //For networks that inspect TLS with their own certificate authority: installs trust it too
     const file = process.env.GMADMIN_EXTRA_CA_FILE;
     if (!file) return '';

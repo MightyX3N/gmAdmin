@@ -186,6 +186,7 @@ export default () => {
     router.get('/gmadmin/store/:sid/icon', webAuthMw, routes.gmadmin_storeIcon);
     router.post('/gmadmin/apps', apiAuthMw, routes.gmadmin_appInstall);
     router.get('/gmadmin/ready-apps', apiAuthMw, routes.gmadmin_readyApps);
+    router.post('/gmadmin/own-apps', apiAuthMw, routes.gmadmin_ownAppAdd);
     router.get('/gmadmin/own-apps/:id', apiAuthMw, routes.gmadmin_ownAppGet);
     router.put('/gmadmin/own-apps/:id', apiAuthMw, routes.gmadmin_ownAppSet);
     router.delete('/gmadmin/own-apps/:id', apiAuthMw, routes.gmadmin_ownAppSet);
@@ -203,6 +204,7 @@ export default () => {
     router.put('/gmadmin/apps/:id/gpu', apiAuthMw, routes.gmadmin_appGpu);
     router.put('/gmadmin/apps/:id/folders', apiAuthMw, routes.gmadmin_appFolders);
     router.put('/gmadmin/apps/:id/name', apiAuthMw, routes.gmadmin_appRename);
+    router.post('/gmadmin/apps/:id/move', apiAuthMw, routes.gmadmin_appMove);
     router.post('/gmadmin/apps/:id/update', apiAuthMw, routes.gmadmin_appUpdate);
     router.post('/gmadmin/apps/:id/check', apiAuthMw, routes.gmadmin_appCheck);
     router.put('/gmadmin/apps/:id/builds', apiAuthMw, routes.gmadmin_appBuilds);
@@ -250,6 +252,18 @@ export default () => {
     router.post('/gmadmin/account/email/check', apiAuthMw, routes.gmadmin_accountEmailCheck);
     router.get('/gmadmin/billing', apiAuthMw, routes.gmadmin_billingGet);
     router.post('/gmadmin/billing/change', apiAuthMw, routes.gmadmin_billingChange);
+    router.get('/gmadmin/host-servers', apiAuthMw, routes.gmadmin_hostServersGet);
+    router.post('/gmadmin/host-servers/adopt', apiAuthMw, routes.gmadmin_hostServersAdopt);
+    router.get('/gmadmin/pools', apiAuthMw, routes.gmadmin_poolsGet);
+    router.post('/gmadmin/pools/test', apiAuthMw, routes.gmadmin_poolsTestAsk);
+    router.delete('/gmadmin/pools/test', apiAuthMw, routes.gmadmin_poolsTestWithdraw);
+    router.post('/gmadmin/pools/move', apiAuthMw, routes.gmadmin_poolsMove);
+    router.get('/gmadmin/pools/upgrade-for', apiAuthMw, routes.gmadmin_poolsUpgradeFor);
+    router.post('/gmadmin/pools/:id/cancel', apiAuthMw, routes.gmadmin_poolsCancel);
+    router.get('/gmadmin/transfers/check', apiAuthMw, routes.gmadmin_transfersCheck);
+    router.post('/gmadmin/transfers', apiAuthMw, routes.gmadmin_transfersStart);
+    router.post('/gmadmin/transfers/:id/accept', apiAuthMw, routes.gmadmin_transfersAccept);
+    router.post('/gmadmin/transfers/:id/drop', apiAuthMw, routes.gmadmin_transfersDrop);
     router.get('/gmadmin/plans', apiAuthMw, routes.gmadmin_plansGet);
     router.get('/gmadmin/shares', apiAuthMw, routes.gmadmin_sharesGet);
     router.post('/gmadmin/shares/invite', apiAuthMw, routes.gmadmin_sharesInvite);
@@ -260,6 +274,7 @@ export default () => {
     router.post('/gmadmin/account/api-keys/:id/delete', apiAuthMw, routes.gmadmin_accountApiKeyDelete);
     router.post('/gmadmin/node-server', apiAuthMw, routes.gmadmin_nodeServerUpdate);
     router.post('/gmadmin/node-server/reinstall', apiAuthMw, routes.gmadmin_nodeServerReinstall);
+    router.post('/gmadmin/node-server/move', apiAuthMw, routes.gmadmin_nodeServerMove);
     router.get('/gmadmin/game', apiAuthMw, routes.gmadmin_gameGet);
     router.post('/gmadmin/game', apiAuthMw, routes.gmadmin_gameSave);
     router.get('/gmadmin/serverUpdate', apiAuthMw, routes.gmadmin_serverUpdateGet);

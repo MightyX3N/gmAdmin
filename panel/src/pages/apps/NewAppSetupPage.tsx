@@ -1,16 +1,21 @@
 import { RecipeFolders, type SlotPick } from '@/pages/hosting/RecipeFolders';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useSearch } from 'wouter';
 import { navigate } from 'wouter/use-browser-location';
 import { ChevronLeftIcon, Loader2Icon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageHeading, Section } from '@/components/gm/bits';
-import { CheckRow, RadioCard, num, PERIODS, type Period } from '@/pages/billing/bits';
-import PlanPicker, { choiceCost, choiceName, limitOffer, type PlanChoice, type PlansOffer } from '@/pages/billing/PlanPicker';
-import { act, useApi } from '@/pages/hosting/api';
+import { CheckRow, RadioCard } from '@/pages/billing/bits';
+import { PoolCard } from '@/pages/billing/PoolCard';
+import type { PoolOffer } from '@/pages/hosting/NewServerPage';
+import { act, formatMb, useApi } from '@/pages/hosting/api';
+import { SizeInput } from '@/pages/hosting/bits';
+import { leftIn, PoolSelect, usePools } from '@/pages/billing/Pools';
+import HostHelpers, { type Helper } from '@/pages/host/HostHelpers';
 import FolderPicker, { pickedText, useFolderRoots, type Picked } from './FolderPicker';
 import JobDialog from './JobDialog';
+import RecipeSetup from './RecipeSetup';
 import { reachText } from './appsApi';
 import { PortClashes, portsLeftTaken, type PortClash, type ReadyApps } from './HostAppsPage';
 import { firstAppWay, type Ways } from '@/pages/address/bits';
@@ -32,8 +37,13 @@ type StoreAppResp = {
     isHost: boolean;
     clashes?: PortClash[];
     ways?: Ways;
+    /** what a new one starts with: what apps of its kind used here (measured), else what the host set */
+    startSize?: { memory: number, disk: number, measured: number | null };
+    /** names on the host's domains this person may use, and their own name */
+    domains?: { id: number, domain: string, base: string }[];
+    me?: string;
 };
-type AccountResp = { isFullAdmin?: boolean, plansInUse?: boolean };
+type AccountResp = { isFullAdmin?: boolean };
 type Way = 'home' | 'playit' | 'forward' | 'domain';
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -61,12 +71,16 @@ function FormInput({ f, value, onChange }: { f: FormField, value: string, onChan
 
 /**
  * Add server → Apps → an app: its name and machine, its settings, its network folders (the host), how it is
- * reached, and a plan (accounts, when plans are in use)
+ * reached (accounts: from their pool, on a node class they have)
  */
 export default function NewAppSetupPage() {
     const { sid } = useParams<{ sid: string }>();
     //an app recipe ("Jellyfin with your media"): its folders and first-time setup on top of the app
-    const recipeId = new URLSearchParams(useSearch()).get('recipe');
+    const search = new URLSearchParams(useSearch());
+    const recipeId = search.get('recipe');
+    //Add a host server: the host's own app, in no pool
+    const hostParam = search.get('host') === '1';
+    const [helpers, setHelpers] = useState<Helper[]>([]);
     const readySwr = useApi<ReadyApps>(recipeId ? '/gmadmin/ready-apps' : null);
     const recipe = recipeId ? readySwr.data?.recipes.find((r) => r.id === recipeId) : undefined;
     const [picks, setPicks] = useState<Record<string, SlotPick>>({});
@@ -75,12 +89,17 @@ export default function NewAppSetupPage() {
     const acc = useApi<AccountResp>('/gmadmin/account');
     const d = swr.data;
     const isHost = !!d?.isHost;
-    const usePlans = !acc.data?.isFullAdmin && !!acc.data?.plansInUse;
-    const offerSwr = useApi<PlansOffer>(usePlans ? '/gmadmin/plans' : null);
-    //a recipe for some plans only: only those are offered with it
-    const offer = useMemo(() => offerSwr.data && limitOffer(offerSwr.data, recipe?.plans), [offerSwr.data, recipe?.id]);
-    const [period, setPeriod] = useState<Period>('month');
-    const [choice, setChoice] = useState<PlanChoice | null>(null);
+    const hostMode = isHost && hostParam;
+    //accounts: the pool it is made from, and the node classes it can go on
+    const offer = useApi<PoolOffer>(acc.data && !acc.data.isFullAdmin ? '/gmadmin/plans' : null).data;
+    const [classId, setClassId] = useState<number | ''>('');
+    //its size, and the pool it comes out of
+    const poolsSwr = usePools();
+    const pools = acc.data && !acc.data.isFullAdmin ? poolsSwr.data : undefined;
+    const [poolPick, setPoolPick] = useState('main');
+    const picked = leftIn(pools, poolPick);
+    const [memory, setMemory] = useState<number | null>(null);
+    const [disk, setDisk] = useState<number | null>(null);
     const roots = useFolderRoots(d?.node.id);
     const [name, setName] = useState('');
     const [gpu, setGpu] = useState(false);
@@ -101,6 +120,10 @@ export default function NewAppSetupPage() {
         setGpu((g) => g || (isHost && d.gpuAvailable && /media|photo|video|stream/i.test(d.app.categories.join(' '))));
         setEnv((e) => Object.keys(e).length ? e : Object.fromEntries(d.app.form.filter((f) => f.type !== 'random').map((f) => [f.env_variable, f.default === undefined ? '' : String(f.default)])));
         if (!nodeId) setNodeId(d.node.id);
+        if (d.startSize) {
+            setMemory((m) => m ?? d.startSize!.memory);
+            setDisk((x) => x ?? d.startSize!.disk);
+        }
         setWay((w) => d.ways && !d.ways[({ home: 'local', playit: 'playit', forward: 'forward', domain: 'https' } as const)[w]] ? firstAppWay(d.ways) : w);
     }, [d?.app.id, JSON.stringify(d?.ways)]);
     useEffect(() => {
@@ -112,14 +135,6 @@ export default function NewAppSetupPage() {
         const first = roots.data.find((r) => r.id.startsWith('nas:') && r.connected) ?? roots.data[0];
         setMedia((m) => Object.fromEntries(recipe.folders.map((f) => [f.key, m[f.key] || first?.id || ''])));
     }, [recipe?.id, roots.data]);
-    useEffect(() => {
-        if (!offer) return;
-        const offered = PERIODS.filter((p) => offer.plans.some((pl) => pl.prices[p] !== undefined));
-        if (offered.length && !offered.includes(period)) setPeriod(offered.includes('month') ? 'month' : offered[0]);
-        //the account's own pool comes first; a choice the recipe doesn't allow is dropped
-        if (choice?.kind === 'pool' && !offer.pool) setChoice(null);
-        else if (offer.pool && !choice) setChoice({ kind: 'pool' });
-    }, [offer]);
 
     if (recipeId && readySwr.data && !recipe) return <div className="rounded-xl border bg-card p-6 text-sm">That recipe isn't here any more.</div>;
     if (!d || (recipeId && !recipe)) return swr.error
@@ -128,7 +143,6 @@ export default function NewAppSetupPage() {
 
     const fields = d.app.form.filter((f) => f.type !== 'random');
     const nodeName = d.nodes.find((n) => n.id === nodeId)?.name ?? d.node.name;
-    const cost = offer ? choiceCost(offer, choice, period) : 0;
     const missing = d.app.form.find((f) => f.required && f.type !== 'random' && !(env[f.env_variable] ?? '').trim());
     const clashes = d.clashes ?? [];
     const recipeKeys = new Set(recipe?.folders.map((f) => f.key) ?? []);
@@ -138,14 +152,11 @@ export default function NewAppSetupPage() {
         : recipe.setup && (!admin.name.trim() || admin.password.length < 4) ? 'Give Jellyfin\'s admin a name and a password (at least 4 characters).' : '');
     const install = async () => {
         setBusy(true);
-        const planPart = !usePlans || !choice ? {}
-            : choice.kind === 'pool' ? { pool: true }
-            : choice.kind === 'sub' ? { subscriptionId: choice.id }
-                : choice.kind === 'free' ? { planId: offer?.free?.planId, period: 'free' }
-                    : { planId: choice.planId, period };
         const out = await act<{ id: string, job: string }>('POST', '/gmadmin/apps', {
             storeId: d.app.id, name: name.trim(), nodeId: nodeId ?? undefined, env, folders: isHost ? folders : {}, gpu: isHost && gpu,
-            net: way, domain: domain.trim(), ports, ...planPart,
+            net: way, domain: domain.trim(), ports, classId: classId || undefined,
+            memory: memory ?? undefined, disk: disk ?? undefined, poolId: picked?.pool ? picked.pool.id : undefined,
+            hostOwned: hostMode || undefined, helpers: hostMode ? helpers : undefined,
             ...(recipe ? {
                 recipeId: recipe.id, slotFolders: picks,
                 recipe: { folders: Object.fromEntries(recipe.folders.map((f) => [f.key, { root: media[f.key], path: '' }])), admin: recipe.setup ? admin : undefined },
@@ -155,9 +166,17 @@ export default function NewAppSetupPage() {
         if (out?.id) setJob({ job: out.job, id: out.id });
     };
 
+    const back = (
+        <a href={hostMode ? '/servers/new?tab=apps&host=1' : '/servers/new?tab=apps'} onClick={(e) => { e.preventDefault(); navigate(hostMode ? '/servers/new?tab=apps&host=1' : '/servers/new?tab=apps'); }} className="text-sm text-muted-foreground inline-flex gap-1.5 items-center w-fit hover:text-foreground">
+            <ChevronLeftIcon className="size-[15px]" />{hostMode ? 'Add a host server' : 'Add server'}
+        </a>
+    );
+    //a recipe that asks its own settings (WordPress): its own page
+    if (recipe?.settings?.length) return <>{back}<RecipeSetup recipe={recipe} d={d} hostMode={hostMode} isHost={isHost} offer={offer} pools={pools} /></>;
+
     return <>
-        <a href="/servers/new?tab=apps" onClick={(e) => { e.preventDefault(); navigate('/servers/new?tab=apps'); }} className="text-sm text-muted-foreground inline-flex gap-1.5 items-center w-fit hover:text-foreground">
-            <ChevronLeftIcon className="size-[15px]" />Add server
+        <a href={hostMode ? '/servers/new?tab=apps&host=1' : '/servers/new?tab=apps'} onClick={(e) => { e.preventDefault(); navigate(hostMode ? '/servers/new?tab=apps&host=1' : '/servers/new?tab=apps'); }} className="text-sm text-muted-foreground inline-flex gap-1.5 items-center w-fit hover:text-foreground">
+            <ChevronLeftIcon className="size-[15px]" />{hostMode ? 'Add a host server' : 'Add server'}
         </a>
         {recipe ? <>
             <PageHeading title={recipe.name} sub={`A recipe · ${d.app.name} from the ${cap(d.app.catalog === 'casaos' ? 'CasaOS' : d.app.catalog === 'runtipi' ? 'Runtipi' : d.app.catalog)} store, set up`} />
@@ -201,19 +220,47 @@ export default function NewAppSetupPage() {
             <PageHeading title={d.app.name} sub={[d.app.categories.map(cap).join(', '), d.app.verified ? 'Verified' : '', 'set it up'].filter(Boolean).join(' · ')} />
             {d.app.shortDesc && <p className="text-sm text-muted-foreground m-0 -mt-2">{d.app.shortDesc}</p>}
         </>}
+        {offer?.pool && <PoolCard pool={offer.pool} />}
+        {offer?.blocked && <div className="rounded-xl border border-amber-800 bg-amber-950/60 p-4 text-sm" role="alert">{offer.blocked}</div>}
         <Section title="App">
             <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
                 <div className="flex flex-col gap-1.5">
                     <label htmlFor="na-name" className="text-sm font-medium">Name</label>
                     <Input id="na-name" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
                 </div>
-                <div className="flex flex-col gap-1.5">
-                    <label htmlFor="na-node" className="text-sm font-medium">Node</label>
-                    <select id="na-node" className="h-10 rounded-md border bg-background px-3 text-sm" value={nodeId ?? ''} onChange={(e) => setNodeId(Number(e.target.value))}>
-                        {d.nodes.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
-                    </select>
+                {isHost ? (
+                    <div className="flex flex-col gap-1.5">
+                        <label htmlFor="na-node" className="text-sm font-medium">Node</label>
+                        <select id="na-node" className="h-10 rounded-md border bg-background px-3 text-sm" value={nodeId ?? ''} onChange={(e) => setNodeId(Number(e.target.value))}>
+                            {d.nodes.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
+                        </select>
+                    </div>
+                ) : null}
+                <PoolSelect d={pools} value={poolPick} onChange={setPoolPick} id="na-pool" />
+                {!isHost && offer && offer.classes.length > 1 && !picked?.pool?.classId ? (
+                    <div className="flex flex-col gap-1.5">
+                        <label htmlFor="na-class" className="text-sm font-medium">Nodes</label>
+                        <select id="na-class" className="h-10 rounded-md border bg-background px-3 text-sm" value={classId || offer.classes[0].id} onChange={(e) => setClassId(Number(e.target.value))}>
+                            {offer.classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        </select>
+                    </div>
+                ) : null}
+            </div>
+            <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
+                <div className="flex flex-col gap-1.5 min-w-0">
+                    <span className="text-sm font-medium">RAM</span>
+                    <SizeInput value={memory} onChange={setMemory} />
+                    <span className="text-xs text-muted-foreground">{d.startSize?.measured ? `${d.app.name} used about ${formatMb(d.startSize.measured)} here. ` : ''}{!isHost && (picked ? picked.memory : offer?.pool && offer.pool.limits.memory !== null ? offer.pool.limits.memory - offer.pool.used.memory : null) !== null
+                        ? `${formatMb(Math.max(0, (picked ? picked.memory : offer!.pool!.limits.memory! - offer!.pool!.used.memory)!))} left in ${picked?.pool ? (picked.pool.kind === 'test' ? 'your test pool' : picked.pool.label) : 'your pool'}.` : ''}</span>
+                </div>
+                <div className="flex flex-col gap-1.5 min-w-0">
+                    <span className="text-sm font-medium">Storage</span>
+                    <SizeInput value={disk} onChange={setDisk} />
+                    <span className="text-xs text-muted-foreground">{!isHost && (picked ? picked.disk : offer?.pool && offer.pool.limits.disk !== null ? offer.pool.limits.disk - offer.pool.used.disk : null) !== null
+                        ? `${formatMb(Math.max(0, (picked ? picked.disk : offer!.pool!.limits.disk! - offer!.pool!.used.disk)!))} left.` : ''}</span>
                 </div>
             </div>
+            <p className="text-xs text-muted-foreground m-0">Apps always run, so their RAM counts all the time.{picked?.pool?.endsAt ? ` Made in ${picked.pool.kind === 'test' ? 'the test pool' : `"${picked.pool.label}"`}: deleted when it ends, unless you move it to your pool first.` : ''}</p>
             {isHost && d.gpuAvailable && (
                 <CheckRow checked={gpu} onChange={setGpu} title="Use the GPU" hint="For transcoding and other work the graphics chip does faster." />
             )}
@@ -248,6 +295,7 @@ export default function NewAppSetupPage() {
                 )}
             </div>
         )}
+        {hostMode && <HostHelpers value={helpers} onChange={setHelpers} />}
         <PortClashes clashes={clashes} ports={ports} onChange={setPorts} note={false} />
         <Section title="Reached from">
             <div className="flex flex-col gap-2">
@@ -264,24 +312,17 @@ export default function NewAppSetupPage() {
                 )}
             </div>
         </Section>
-        {usePlans && (
-            <Section title="Plan">
-                {!offer ? <Loader2Icon className="size-5 animate-spin text-muted-foreground" />
-                    : <PlanPicker offer={offer} gameId="app" period={period} setPeriod={setPeriod} choice={choice} setChoice={setChoice} />}
-            </Section>
-        )}
         <div className="rounded-xl border bg-card p-4 flex gap-4 items-center flex-wrap">
             <div className="flex-1 min-w-[220px] text-sm">
-                <b>{name || d.app.name}</b> · {d.app.name}{d.app.version ? ` ${d.app.version}` : ''} · {nodeName} · {reachText(way)}
-                {usePlans && offer && choice && <> · {choiceName(offer, choice)}: {choice.kind === 'new' ? `${num(cost)} ${offer.name} now` : choice.kind === 'free' ? 'free' : choice.kind === 'pool' ? 'no credits' : 'already paid'}</>}
+                <b>{name || d.app.name}</b> · {d.app.name}{d.app.version ? ` ${d.app.version}` : ''} · {isHost ? nodeName : offer?.classes.find((c) => c.id === (classId || offer.classes[0]?.id))?.name ?? nodeName} · {reachText(way)}
                 {missing && <><br /><span className="text-xs text-amber-300">Fill in "{missing.label}" first.</span></>}
                 {recipeMissing && <><br /><span className="text-xs text-amber-300">{recipeMissing}</span></>}
             </div>
-            <Button disabled={busy || !name.trim() || !!missing || !!recipeMissing || portsLeftTaken(clashes, ports) || (usePlans && !choice) || (way === 'domain' && !domain.trim())} onClick={install}>
+            <Button disabled={busy || !name.trim() || !!missing || !!recipeMissing || portsLeftTaken(clashes, ports) || (way === 'domain' && !domain.trim())} onClick={install}>
                 {busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}Install
             </Button>
         </div>
         <JobDialog appId={job?.id ?? ''} jobId={job?.job ?? null} title={`Installing ${name || d.app.name}`}
-            onClose={() => { const id = job?.id; setJob(null); if (id) navigate(`/app/${id}`); }} />
+            onClose={() => { const id = job?.id; setJob(null); if (id) navigate(hostMode ? '/host/servers' : `/app/${id}`); }} />
     </>;
 }

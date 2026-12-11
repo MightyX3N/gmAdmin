@@ -37,6 +37,7 @@ function ServerCard({ server, onChange }: { server: ServerSummary | AppSummary, 
                 <div className="flex-1 min-w-0">
                     <h3 className="m-0 text-[17px] font-semibold truncate">{server.name}</h3>
                     <div className="text-sm text-muted-foreground truncate">{server.game ?? 'Not set up'}{server.node ? ` · ${server.node}` : ''}</div>
+                    {server.hostServer && <span className="inline-flex mt-1 text-xs font-semibold px-2.5 py-[3px] rounded-full bg-amber-950 text-amber-300">Host server</span>}
                 </div>
                 <StatusPill server={server} />
             </div>

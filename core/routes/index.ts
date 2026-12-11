@@ -102,6 +102,7 @@ export {
     nodeServerGet as gmadmin_nodeServerGet,
     nodeServerUpdate as gmadmin_nodeServerUpdate,
     nodeServerReinstall as gmadmin_nodeServerReinstall,
+    nodeServerMove as gmadmin_nodeServerMove,
 } from './gmadmin/nodeServer';
 export { adminsList as gmadmin_adminsList } from './gmadmin/admins';
 export {
@@ -147,6 +148,19 @@ export {
     accountEmailCheck as gmadmin_accountEmailCheck,
     emailCheckLink as auth_emailCheckLink,
 } from './gmadmin/billing';
+export {
+    poolsGet as gmadmin_poolsGet,
+    poolsTestAsk as gmadmin_poolsTestAsk,
+    poolsTestWithdraw as gmadmin_poolsTestWithdraw,
+    poolsCancel as gmadmin_poolsCancel,
+    poolsMove as gmadmin_poolsMove,
+    poolsUpgradeFor as gmadmin_poolsUpgradeFor,
+    transfersStart as gmadmin_transfersStart,
+    transfersAccept as gmadmin_transfersAccept,
+    transfersDrop as gmadmin_transfersDrop,
+    transfersCheck as gmadmin_transfersCheck,
+} from './gmadmin/pools';
+export { hostServersGet as gmadmin_hostServersGet, hostServersAdopt as gmadmin_hostServersAdopt } from './gmadmin/hostServers';
 export { pluginsUpload as gmadmin_pluginsUpload } from './gmadmin/index';
 export { discordRedirect as auth_discordRedirect, discordCallback as auth_discordCallback } from './authentication/discord';
 export {
@@ -158,6 +172,7 @@ export {
     readyApps as gmadmin_readyApps,
     appPorts as gmadmin_appPorts,
     ownAppSet as gmadmin_ownAppSet,
+    ownAppAdd as gmadmin_ownAppAdd,
     ownAppGet as gmadmin_ownAppGet,
     appGet as gmadmin_appGet,
     appStats as gmadmin_appStats,
@@ -183,6 +198,7 @@ export {
     appComposeGet as gmadmin_appComposeGet,
     appComposeSave as gmadmin_appComposeSave,
     appRename as gmadmin_appRename,
+    appMove as gmadmin_appMove,
     appRemove as gmadmin_appRemove,
     appAdminsGet as gmadmin_appAdminsGet,
     appAdminsSave as gmadmin_appAdminsSave,

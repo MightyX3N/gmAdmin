@@ -38,13 +38,13 @@ function Check({ id, checked, onChange, disabled, children }: { id: string, chec
 }
 
 type DomainRow = { id: number, domain: string, prefix: string, base: string, who: 'everyone' | 'host' | 'plans', planIds: number[], provider: string, inUse: number };
-const WHO: Record<DomainRow['who'], string> = { everyone: 'Everyone', host: 'Only the host', plans: 'Accounts on certain plans' };
+const WHO: Record<DomainRow['who'], string> = { everyone: 'Everyone', host: 'Only the host', plans: 'Accounts on certain tiers' };
 const WAY_LABELS: [keyof Ways, string][] = [['local', 'Local network'], ['playit', 'playit.gg'], ['forward', 'Port forwarding'], ['https', 'A web address with HTTPS (apps)'], ['hostDomains', 'Names on the host\'s domains'], ['ownDomains', 'Own domains']];
 
 /** Settings → Domains: the host's domains (Cloudflare) that servers and apps get names on, and what new machines offer */
 function DomainsSection() {
     const swr = useApi<{ domains: DomainRow[], defaultWays: Ways }>('/hosting/domains');
-    const plans = useApi<any[]>('/hosting/plans');
+    const plans = useApi<any>('/hosting/pricing');
     const [f, setF] = useState({ domain: '', prefix: '', who: 'everyone', token: '', planIds: [] as number[] });
     const [busy, setBusy] = useState(false);
     const [editing, setEditing] = useState<number | null>(null);
@@ -54,7 +54,7 @@ function DomainsSection() {
         setBusy(false);
         if (ok) { setF({ domain: '', prefix: '', who: 'everyone', token: '', planIds: [] }); swr.mutate(); }
     };
-    const planList = (Array.isArray(plans.data) ? plans.data : (plans.data as any)?.plans ?? []) as { id: number, name: string }[];
+    const planList = ((plans.data as any)?.tiers ?? []) as { id: number, name: string }[];
     const whoSelect = (value: string, onChange: (v: string) => void, id: string) => (
         <select id={id} className="h-10 rounded-md border bg-background px-3 text-sm" value={value} onChange={(e) => onChange(e.target.value)}>
             {Object.entries(WHO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -94,7 +94,7 @@ function DomainsSection() {
                 {f.who === 'plans' && (
                     <div className="flex gap-3 flex-wrap">
                         {planList.map((p) => <Check key={p.id} id={`dm-plan-${p.id}`} checked={f.planIds.includes(p.id)} onChange={(v) => setF({ ...f, planIds: v ? [...f.planIds, p.id] : f.planIds.filter((x) => x !== p.id) })}>{p.name}</Check>)}
-                        {!planList.length && <span className="text-xs text-muted-foreground">No plans yet.</span>}
+                        {!planList.length && <span className="text-xs text-muted-foreground">No tiers yet.</span>}
                     </div>
                 )}
                 <Field id="dm4" label="Cloudflare API token" hint="Made at Cloudflare → My Profile → API Tokens, with Edit zone DNS for this domain only. Kept like a password.">

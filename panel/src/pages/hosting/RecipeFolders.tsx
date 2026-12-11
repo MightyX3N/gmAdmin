@@ -9,15 +9,15 @@ type SharedLite = { id: number, name: string, mode: 'ro' | 'rw', nodeId: number 
 
 const KIND = { ro: ['Read-only', 'blue'], rw: ['Read and write', 'amber'], temp: ['Temporary', 'plain'] } as const;
 
-/** What each folder starts as: the host's pick, else the first shared folder that fits, else its own */
+/** What each folder starts as: the host's pick, else (a read-only folder) a shared folder named like it, else its own */
 export const defaultPicks = (slots: Slot[], fixed: Record<string, 'ask' | 'own' | number>, shared: SharedLite[]) => Object.fromEntries(slots
     .filter((s) => s.kind !== 'temp')
     .map((s) => {
         const f = fixed[s.key];
         if (typeof f === 'number') return [s.key, { shared: f }];
-        //a shared folder named like it ("Films" for Films), else a folder of its own
+        //a folder it writes to starts as a folder of its own; a read-only one as a shared folder named like it ("Films")
         const same = (n: string) => n.trim().toLowerCase();
-        const fit = shared.find((x) => (s.kind === 'ro' || x.mode === 'rw') && [same(s.ask), same(s.key)].includes(same(x.name)));
+        const fit = s.kind === 'ro' ? shared.find((x) => [same(s.ask), same(s.key)].includes(same(x.name))) : undefined;
         return [s.key, f === 'own' || !fit ? { own: true } : { shared: fit.id }];
     })) as Record<string, SlotPick>;
 
@@ -47,16 +47,16 @@ export function RecipeFolders({ slots, fixed, forApp, isHost, who, value, onChan
         if ('shared' in p) return s.kind === 'ro' || shared.find((x) => x.id === p.shared)?.mode === 'ro'
             ? `${who} can read it; it can't change or delete it.` : `${who} can change and delete what's in it.`;
         if ('own' in p) return !forApp ? 'A folder in the server\'s own folder: the server can change it.'
-            : s.kind === 'ro' ? `You fill it on the app's Files page (folders/${s.key}); ${who} can only read it.` : 'In its own storage, backed up with it.';
+            : s.kind === 'ro' ? `You fill it on the app's Files page (folders/${s.key}); ${who} can only read it.` : `Its own: ${who} and you (on its Files page) can add and change files.`;
         return s.kind === 'ro' ? `${who} can read it; it can't change or delete it.` : `${who} can change and delete what's in it.`;
     };
     return (
         <Section title="Folders">
-            <p className="text-sm text-muted-foreground m-0">This recipe gives {who} these folders.</p>
+            <p className="text-sm text-muted-foreground m-0">This recipe gives {who} these folders. A shared folder of the host keeps its own access: a read-only one stays read-only.</p>
             {slots.map((s) => {
                 const p = value[s.key];
                 const lockedTo = typeof fixed[s.key] === 'number' && !isHost ? shared.find((x) => x.id === fixed[s.key]) : undefined;
-                const fits = shared.filter((x) => s.kind === 'ro' || x.mode === 'rw');
+                const fits = shared;
                 const ownOk = forApp || s.to.startsWith('/home/container/');
                 return (
                     <div key={s.key} className="rounded-xl border bg-card p-4 flex flex-col gap-2" data-slot={s.key}>
@@ -74,7 +74,7 @@ export function RecipeFolders({ slots, fixed, forApp, isHost, who, value, onChan
                                     if (v === 'pick') { setPicking(s.key); return; }
                                     onChange({ ...value, [s.key]: v === 'own' ? { own: true } : { shared: Number(v) } });
                                 }}>
-                                {fits.map((x) => <option key={x.id} value={x.id}>{x.name} (shared by the host)</option>)}
+                                {fits.map((x) => <option key={x.id} value={x.id}>{x.name} (shared by the host{x.mode === 'ro' && s.kind !== 'ro' ? ', read-only' : ''})</option>)}
                                 {ownOk && <option value="own">{forApp ? 'A new folder in its own storage' : 'A folder of its own'}</option>}
                                 {isHost && forApp && <option value="pick">{p && 'root' in p ? pickedText(p, roots.data) : 'Pick a folder…'}</option>}
                             </select>

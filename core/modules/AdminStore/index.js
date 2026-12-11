@@ -42,7 +42,7 @@ const migrateProviderIdentifiers = (providerName, providerData) => {
  * Per-server permissions: { serverId: [permission, ...] }, only strings, only server permissions
  * (managing admins and the system log are for the whole gmAdmin)
  */
-export const GLOBAL_ONLY_PERMS = ['all_permissions', 'manage.admins', 'txadmin.log.view'];
+export const GLOBAL_ONLY_PERMS = ['all_permissions', 'manage.admins', 'txadmin.log.view', 'host.overview', 'host.servers', 'host.nodes', 'host.library', 'host.accounts', 'host.roles', 'host.pricing', 'host.credits', 'host.pages', 'host.settings'];
 const cleanServerPerms = (servers) => {
     const out = {};
     if (!servers || typeof servers !== 'object') return out;
@@ -98,6 +98,17 @@ export default class AdminStore {
             'players.spectate': 'Spectate', //self playermode, and also the player spectate option
             'players.teleport': 'Teleport', //self teleport, and the bring/go to on player modal
             'players.troll': 'Slay / Troll Actions', //all the troll options in the player modal
+            //the host area, part by part (roles give them; all_permissions has every part)
+            'host.overview': 'Host area: Overview',
+            'host.servers': 'Host area: Host servers',
+            'host.nodes': 'Host area: Nodes',
+            'host.library': 'Host area: Library and recipes',
+            'host.accounts': 'Host area: Accounts',
+            'host.roles': 'Host area: Roles',
+            'host.pricing': 'Host area: Pricing',
+            'host.credits': 'Host area: Credits & payments',
+            'host.pages': 'Host area: Website pages',
+            'host.settings': 'Host area: Settings',
         };
         //FIXME: pode remover, hardcode na cron function
         this.hardConfigs = {

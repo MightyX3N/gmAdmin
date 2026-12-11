@@ -1,3 +1,4 @@
+import { mutate } from 'swr';
 import type { Slot } from '@/pages/hosting/RecipeFolders';
 import { useState } from 'react';
 import { Loader2Icon, PlusIcon } from 'lucide-react';
@@ -7,11 +8,10 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PageHeading, Section, Segmented, StackTable, Tag } from '@/components/gm/bits';
-import { CheckRow, RadioCard } from '@/pages/billing/bits';
+import { CheckRow } from '@/pages/billing/bits';
 import { act, useApi } from '@/pages/hosting/api';
 import type { StoreResp } from './AppStorePicker';
-import JobDialog from './JobDialog';
-import { firstAppWay, type Ways } from '@/pages/address/bits';
+import { type Ways } from '@/pages/address/bits';
 import { AgentOrError } from './AgentCard';
 
 /** Library: Games | Apps */
@@ -52,20 +52,15 @@ type Check = {
     ways?: Ways,
 };
 
-/** Paste a docker-compose.yml: what it runs, its page, the settings it needs, how it is reached; then it runs as written */
-function ComposeDialog({ open, onClose }: { open: boolean, onClose: () => void }) {
+/** Paste a docker-compose.yml: it is checked and added to the Library (installed from Add server → Apps, like the store apps) */
+function ComposeDialog({ open, onClose, onAdded }: { open: boolean, onClose: () => void, onAdded: () => void }) {
     const [yml, setYml] = useState('');
     const [check, setCheck] = useState<Check | null>(null);
     const [name, setName] = useState('');
     const [page, setPage] = useState('');
-    const [env, setEnv] = useState<Record<string, string>>({});
-    const [way, setWay] = useState<'home' | 'playit' | 'forward' | 'domain'>('home');
-    const [domain, setDomain] = useState('');
-    const [ports, setPorts] = useState<Record<string, number>>({});
-    const [keep, setKeep] = useState(true);
+    const [forAccounts, setForAccounts] = useState(false);
     const [busy, setBusy] = useState(false);
-    const [job, setJob] = useState<{ job: string, id: string } | null>(null);
-    const reset = () => { setYml(''); setCheck(null); setName(''); setPage(''); setEnv({}); setWay('home'); setDomain(''); setPorts({}); setKeep(true); };
+    const reset = () => { setYml(''); setCheck(null); setName(''); setPage(''); setForAccounts(false); };
     const runCheck = async () => {
         setBusy(true);
         const out = await act<Check>('POST', '/gmadmin/store/check', { compose: yml });
@@ -74,28 +69,24 @@ function ComposeDialog({ open, onClose }: { open: boolean, onClose: () => void }
         setCheck(out);
         const web = out.check.ports.find((p) => p.proto === 'tcp');
         setPage(web ? `${web.service}:${web.container}` : 'none');
-        setEnv(Object.fromEntries(out.check.vars.map((v) => [v, ''])));
         setName(out.check.services[0]?.split(' ')[0] ?? 'My app');
-        setPorts(Object.fromEntries(out.check.clashes.map((c) => [`${c.port}/${c.proto}`, c.free])));
-        setWay(firstAppWay(out.ways));
     };
-    const install = async () => {
+    const add = async () => {
         setBusy(true);
         const [service, port] = page.split(':');
-        const out = await act<{ id: string, job: string }>('POST', '/gmadmin/apps', {
-            compose: yml, name: name.trim(), env, net: way, domain: domain.trim(),
+        const out = await act('POST', '/gmadmin/own-apps', {
+            compose: yml, name: name.trim(), forAccounts,
             page: page === 'none' ? { kind: 'none' } : { kind: 'port', service, port: Number(port) },
-            ports, keep,
-        });
+        }, `${name.trim()} is in the Library.`);
         setBusy(false);
-        if (out?.id) setJob({ job: out.job, id: out.id });
+        if (out) { reset(); onAdded(); onClose(); }
     };
-    return <>
-        <Dialog open={open && !job} onOpenChange={(o) => { if (!o) { reset(); onClose(); } }}>
+    return (
+        <Dialog open={open} onOpenChange={(o) => { if (!o) { reset(); onClose(); } }}>
             <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>Paste a docker-compose.yml</DialogTitle>
-                    <DialogDescription>It runs exactly as written, from its own folder, the way <code>docker compose up -d</code> runs it. A compose file can reach the whole machine: only paste ones you trust.</DialogDescription>
+                    <DialogDescription>It is added to the Library. It is installed from Add server → Apps, like the store apps (by you, or accounts if you let them). A compose file can reach the whole machine: only paste ones you trust.</DialogDescription>
                 </DialogHeader>
                 {!check ? (
                     <Textarea aria-label="Compose file" value={yml} onChange={(e) => setYml(e.target.value)} spellCheck={false}
@@ -105,54 +96,32 @@ function ComposeDialog({ open, onClose }: { open: boolean, onClose: () => void }
                         <div><b>Runs:</b> {check.check.services.join(', ')}</div>
                         {check.check.warnings.map((w) => <div key={w} className="rounded-md border border-amber-800 bg-amber-950/50 p-2 text-amber-200">{w}</div>)}
                         <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
-                        <div className="flex flex-col gap-1.5">
-                            <label htmlFor="cmp-name" className="font-medium">Name</label>
-                            <Input id="cmp-name" value={name} onChange={(e) => setName(e.target.value)} />
-                        </div>
-                        <div className="flex flex-col gap-1.5">
-                            <label htmlFor="cmp-page" className="font-medium">Its page</label>
-                            <select id="cmp-page" className="h-10 rounded-md border bg-background px-3" value={page} onChange={(e) => setPage(e.target.value)}>
-                                {check.check.ports.filter((p) => p.proto === 'tcp').map((p) => (
-                                    <option key={`${p.service}:${p.container}`} value={`${p.service}:${p.container}`}>{p.service} · port {p.container}</option>
-                                ))}
-                                <option value="none">It has no page</option>
-                            </select>
-                        </div>
-                        </div>
-                        {check.check.vars.length > 0 && (
-                            <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
-                                {check.check.vars.map((v) => (
-                                    <div key={v} className="flex flex-col gap-1.5">
-                                        <label htmlFor={`cmp-${v}`} className="font-medium font-mono text-[13px]">{v}</label>
-                                        <Input id={`cmp-${v}`} value={env[v] ?? ''} onChange={(e) => setEnv({ ...env, [v]: e.target.value })} />
-                                    </div>
-                                ))}
+                            <div className="flex flex-col gap-1.5">
+                                <label htmlFor="cmp-name" className="font-medium">Name</label>
+                                <Input id="cmp-name" value={name} onChange={(e) => setName(e.target.value)} />
                             </div>
-                        )}
-                        <PortClashes clashes={check.check.clashes} ports={ports} onChange={setPorts} />
-                        <div className="flex flex-col gap-2">
-                            <span className="font-medium">Reached from</span>
-                            {(check.ways)?.local !== false && <RadioCard name="cmp-r" checked={way === 'home'} onChange={() => setWay('home')} title="Local network" />}
-                            {(check.ways)?.playit !== false && <RadioCard name="cmp-r" checked={way === 'playit'} onChange={() => setWay('playit')} title="playit.gg" hint={check.playitLinked ? undefined : 'Connect playit.gg first, under Sharing online.'} />}
-                            {(check.ways)?.forward !== false && <RadioCard name="cmp-r" checked={way === 'forward'} onChange={() => setWay('forward')} title="Port forwarding" />}
-                            {(check.ways)?.https !== false && <RadioCard name="cmp-r" checked={way === 'domain'} onChange={() => setWay('domain')} title="A web address with HTTPS" />}
-                            {way === 'domain' && <Input aria-label="Web address" placeholder="app.example.com" value={domain} onChange={(e) => setDomain(e.target.value)} />}
+                            <div className="flex flex-col gap-1.5">
+                                <label htmlFor="cmp-page" className="font-medium">Its page</label>
+                                <select id="cmp-page" className="h-10 rounded-md border bg-background px-3" value={page} onChange={(e) => setPage(e.target.value)}>
+                                    {check.check.ports.filter((p) => p.proto === 'tcp').map((p) => (
+                                        <option key={`${p.service}:${p.container}`} value={`${p.service}:${p.container}`}>{p.service} · port {p.container}</option>
+                                    ))}
+                                    <option value="none">It has no page</option>
+                                </select>
+                            </div>
                         </div>
-                        <CheckRow checked={keep} onChange={setKeep} title="Keep it in the Library"
-                            hint="Then it can be added again from Add server → Apps, by you, or by accounts if you let them (Library → Apps)." />
+                        <CheckRow checked={forAccounts} onChange={setForAccounts} title="Accounts can add it" />
                     </div>
                 )}
                 <DialogFooter>
                     {check && <Button variant="outline" onClick={() => setCheck(null)}>Back</Button>}
                     {!check
                         ? <Button disabled={busy || !yml.trim()} onClick={runCheck}>{busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}Check it</Button>
-                        : <Button disabled={busy || !name.trim() || (way === 'domain' && !domain.trim()) || portsLeftTaken(check.check.clashes, ports)} onClick={install}>{busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}Install</Button>}
+                        : <Button disabled={busy || !name.trim()} onClick={add}>{busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}Add to the Library</Button>}
                 </DialogFooter>
             </DialogContent>
         </Dialog>
-        <JobDialog appId={job?.id ?? ''} jobId={job?.job ?? null} title={`Installing ${name}`}
-            onClose={() => { const id = job?.id; setJob(null); reset(); onClose(); if (id) navigate(`/app/${id}`); }} />
-    </>;
+    );
 }
 
 export type ReadyApps = {
@@ -160,11 +129,13 @@ export type ReadyApps = {
         id: string, name: string, description: string, app: string, folders: { key: string, ask: string, make: string[] }[], setup: { kind: 'jellyfin', libraries: string[] } | null,
         /** its folders (readonly/readwrite/temp-folders), what the host set for them, the plans it is for (null: all) */
         slots: Slot[], fixed: Record<string, 'ask' | 'own' | number>, plans: number[] | null,
+        /** what it asks before it installs (host-only ones only for the host), and whether it has a host-only part */
+        settings: import('./RecipeSetup').RecipeSetting[], hasHostOnly: boolean,
     }[],
     own: { id: number, name: string, created: number, forAccounts: boolean }[],
 };
 
-/** Pasted compose files the host kept: they show in Add server → Apps */
+/** Pasted compose files in the Library: they show in Add server → Apps */
 function OwnApps() {
     const swr = useApi<ReadyApps>('/gmadmin/ready-apps');
     const own = swr.data?.own ?? [];
@@ -190,7 +161,7 @@ function OwnApps() {
                 </tbody>
             </table>
         </StackTable>
-        <p className="text-xs text-muted-foreground m-0">Pasted compose files you kept. They show in Add server → Apps next to the stores' apps.</p>
+        <p className="text-xs text-muted-foreground m-0">Pasted compose files. They are installed from Add server → Apps, listed with the stores' apps.</p>
     </Section>;
 }
 
@@ -239,6 +210,6 @@ export default function HostAppsPage() {
                         {apps.length > shown && <div><Button variant="outline" onClick={() => setShown(shown + 100)}>Show more ({apps.length - shown})</Button></div>}
                     </>}
         </Section>
-        <ComposeDialog open={paste} onClose={() => setPaste(false)} />
+        <ComposeDialog open={paste} onClose={() => setPaste(false)} onAdded={() => mutate('/gmadmin/ready-apps')} />
     </>;
 }

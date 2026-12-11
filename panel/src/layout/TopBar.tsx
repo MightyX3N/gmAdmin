@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import Avatar from '@/components/Avatar';
 import { useAdminPerms, useAuth } from '@/hooks/auth';
+import { HOST_PERMS, hostNavItems } from './navItems';
 import { useTheme } from '@/hooks/theme';
 import { useAccountModal } from '@/hooks/dialogs';
 import { openExternalLink } from '@/lib/navigation';
@@ -140,13 +141,15 @@ export function TopBar() {
     const [path] = useLocation();
     const area: Area = areaOf(path);
     const { hasPerm } = useAdminPerms();
-    const isHost = hasPerm('all_permissions');
+    const isHost = HOST_PERMS.some((p) => hasPerm(p));
     const serversSwr = useServersList(10_000);
     const [menuOpen, setMenuOpen] = useState(false);
 
     const items: TopItem[] = [{ key: 'servers', href: '/', label: 'Servers', icon: ServerIcon }];
     if (serversSwr.data?.canCreate) items.push({ key: 'add', href: '/servers/new', label: 'Add server', icon: PlusIcon });
-    if (isHost) items.push({ key: 'host', href: '/host', label: 'Host area', icon: ShieldIcon, host: true });
+    //the first part of the host area its roles give (full hosts: the Overview)
+    const hostHome = hostNavItems.find((i) => !i.perm || hasPerm(i.perm))?.href ?? '/host';
+    if (isHost) items.push({ key: 'host', href: hostHome, label: 'Host area', icon: ShieldIcon, host: true });
     const activeKey = area === 'host' ? 'host' : path.startsWith('/servers/new') ? 'add' : 'servers';
 
     return <>

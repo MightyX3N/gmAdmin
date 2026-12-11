@@ -97,6 +97,19 @@ export class SessionMemoryStorage {
         });
     }
 
+    /** Logs an admin out everywhere: every session of that name goes */
+    dropUser(username: string) {
+        let n = 0;
+        for (const [key, sess] of this.sessions) {
+            if ((sess.data as any)?.auth?.username?.toLowerCase() === username.toLowerCase()) {
+                this.sessions.delete(key);
+                n++;
+            }
+        }
+        if (n) this.dirty = true;
+        return n;
+    }
+
     refresh(key: string) {
         const stored = this.sessions.get(key);
         if (!stored) return;

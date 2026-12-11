@@ -13,9 +13,8 @@ import { all, getSetting, one, setSetting } from '@modules/Hosting/db';
 import { listRecipeIndex, loadRecipe, recipeLibraryEntry } from '@modules/Hosting/recipes';
 import { importFromLibrary } from '@modules/Hosting/games';
 import { hostingConfig } from '@modules/Hosting/config';
-import {
-    cancelNewSub, endSubscription, freePlan, freeServerBlocked, getPlan, getSub, plansInUse, subscribe, syncOwnerPerms, checkFitsSub,
-} from '@modules/Hosting/billing';
+import { firstTierBlocked, isLockedOwner, LOCKED_PERMISSIONS } from '@modules/Hosting/billing';
+import { listTiers, poolOf } from '@modules/Hosting/pools';
 import { addServerToShare, shareAllows } from '@modules/Hosting/shares';
 
 /**
@@ -98,13 +97,16 @@ export const serverSummary = (srv: ServerInstance) => serverContext.run(srv, () 
         maxPlayers: ((mc) => typeof mc === 'number' ? mc : null)(txCore.cacheStore.get('fxsRuntime:maxClients')),
         //gmAdmin isn't starting it by itself until someone acts (its EULA, or it kept crashing)
         hold: txCore.fxMonitor.holdInfo,
+        //one of the host's own servers (Host area → Host servers)
+        hostServer: !!hosted?.host_owned,
         //servers on nodes: the account that owns it
         owner: hosted ? (one<{ username: string }>('SELECT username FROM users WHERE id = ?', hosted.owner_id)?.username ?? null) : null,
-        //the plan it's paid with (a locked plan shows fewer pages)
+        //the owner's pool (a locked tier shows fewer pages)
         plan: (() => {
-            const sub = hosted?.subscription_id ? getSub(hosted.subscription_id) : undefined;
-            const plan = sub ? getPlan(sub.plan_id) : undefined;
-            return plan && sub ? { name: plan.name, locked: !!plan.locked, free: sub.period === 'free', unpaid: sub.status === 'unpaid' } : null;
+            const owner = hosted ? one<any>('SELECT * FROM users WHERE id = ?', hosted.owner_id) : undefined;
+            if (!owner || owner.is_admin) return null;
+            const pool = poolOf(owner);
+            return { name: pool.name, locked: pool.locked, free: pool.kind === 'tier' && pool.tier?.id === listTiers()[0]?.id, unpaid: pool.sub?.status === 'unpaid' };
         })(),
     };
 });
@@ -184,74 +186,45 @@ export const serversAdd = async (ctx: AuthedCtx) => {
                 if (!gameId && isFull) gameId = importFromLibrary(hostingConfig.eggsDir, lib.file);
                 if (!gameId) throw new UserError('That game is not available.');
             }
-            //the recipe's folders (shared folders go with their machine), and the plans it is for
+            //the recipe's folders (shared folders go with their machine)
             const fill = recipe?.slots.length ? fillSlots(recipe, body.folders, { isHost: isFull, forApp: false }) : null;
-            if (recipe) {
-                const planId = body.subscriptionId ? getSub(Number(body.subscriptionId))?.plan_id ?? null : body.planId ? Number(body.planId) : null;
-                checkRecipePlan(recipe, isFull, planId);
+            //the tiers a recipe is for, and the first tier may need a checked email
+            const pool = poolOf(owner);
+            if (recipe) checkRecipePlan(recipe, isFull, pool.tier?.id ?? null);
+            const hostOwned = isFull && !!body.hostOwned;
+            const poolId = hostOwned || body.poolId === undefined || body.poolId === null || body.poolId === '' ? null : Number(body.poolId);
+            if (!isFull && poolId === null && pool.kind === 'tier' && pool.tier?.id === listTiers()[0]?.id) {
+                const blocked = firstTierBlocked(owner as any);
+                if (blocked) throw new UserError(blocked);
             }
-            //on a plan: one the account has with room left, a new one paid with credits, or a free server
-            let subId: number | undefined;
-            let newSubId: number | undefined;
-            if (body.subscriptionId) {
-                const sub = getSub(Number(body.subscriptionId));
-                if (!sub || sub.user_id !== owner.id) throw new UserError('That plan isn\'t yours.');
-                subId = sub.id;
-            } else if (body.planId) {
-                const plan = getPlan(Number(body.planId));
-                if (!plan) throw new UserError('That plan doesn\'t exist.');
-                const size = { memory: Number(body.memory), disk: Number(body.disk), cpu: Number(body.cpu ?? 0) };
-                if (body.period === 'free') {
-                    if (plan.id !== freePlan()?.id) throw new UserError('That plan isn\'t free.');
-                    const blocked = freeServerBlocked(owner as any, Number(gameId));
-                    if (blocked) throw new UserError(blocked);
-                    newSubId = subscribe(owner, plan, { source: 'free' }).id;
-                } else {
-                    if (!plan.self_pick && !isFull) throw new UserError('That plan can only be given by the host.');
-                    //check the server fits before paying
-                    const games = plan.games ? JSON.parse(plan.games) as number[] : null;
-                    if (games && !games.includes(Number(gameId))) throw new UserError(`The ${plan.name} plan isn't for this game.`);
-                    newSubId = subscribe(owner, plan, { period: body.period, source: 'credits' }).id;
-                }
-                try {
-                    checkFitsSub(getSub(newSubId)!, size, { gameId: Number(gameId) });
-                } catch (error) {
-                    cancelNewSub(newSubId);
-                    throw error;
-                }
-                subId = newSubId;
-            } else if (!isFull && plansInUse() && !(body.pool && owner.can_create)) {
-                //the account's own pool (from the host) is a choice next to plans
-                throw new UserError('Pick a plan for the server.');
-            }
-            let out;
-            try {
-                out = await createHostedServer(owner, {
+            const out = await createHostedServer(owner, {
                     name: body.name,
                     gameId,
                     recipe,
                     memory: body.memory,
                     disk: body.disk,
                     cpu: body.cpu ?? 0,
-                    //accounts pick a node of their plan's group (checked when it's made)
-                    nodeId: fill?.nodeId ? undefined : (isFull || subId) ? body.nodeId || undefined : undefined,
+                    //the host picks a machine; accounts pick a node class they have (checked when it's made)
+                    nodeId: fill?.nodeId ? undefined : isFull ? body.nodeId || undefined : undefined,
+                    classId: body.classId ? Number(body.classId) : undefined,
                     mustNode: fill?.nodeId ?? undefined,
                     folders: fill?.folders,
                     environment: body.environment,
                     image: body.image,
                     startOnCompletion: !!body.startOnCompletion,
-                    subscriptionId: subId,
+                    poolId,
+                    hostOwned,
                 }, { user: me, isAdmin: isFull, ip: ctx.ip });
-            } catch (error) {
-                if (newSubId) cancelNewSub(newSubId);
-                throw error;
-            }
-            //the owner gets everything on their new server (or what a locked plan allows; admins with every server already see it)
+            //the owner gets everything on their new server (or what a locked tier allows; admins with every server already see it)
             const ownerAdmin = txCore.adminStore.getAdminByName(owner.username) as any;
-            if (subId) {
-                await syncOwnerPerms(subId);
-            } else if (ownerAdmin && ownerAdmin.servers) {
-                await txCore.adminStore.setAdminServerPerms(owner.username, out.instance.id, ownerPermissions());
+            if (ownerAdmin && ownerAdmin.servers) {
+                const perms = isLockedOwner(owner.id) ? ownerPermissions().filter((p) => LOCKED_PERMISSIONS.includes(p)) : ownerPermissions();
+                await txCore.adminStore.setAdminServerPerms(owner.username, out.instance.id, perms);
+            }
+            //a host server: the people the host lets help with it
+            if (hostOwned && body.helpers) {
+                const { giveHelpers } = await import('@modules/Hosting/hostServers');
+                await giveHelpers('server', out.instance.id, body.helpers);
             }
             //made for someone who shares with this account: this account manages it too
             if (owner.id !== me.id) await addServerToShare(owner.id, me.id, out.instance.id);
@@ -278,12 +251,13 @@ export const serversRemove = async (ctx: AuthedCtx) => {
         return ctx.send({ error: 'Only admins with all permissions can remove servers.' });
     }
     try {
-        const subId = hostedOf(id)?.subscription_id;
+        //gmAdmin's own helpers can't be deleted while in use; the host's own servers need their name typed
+        if (hosted) {
+            const { checkDelete } = await import('@modules/Hosting/hostServers');
+            checkDelete('server', hosted, (ctx.request.body as any)?.confirmName);
+        }
         if (hostedOf(id)) await removeHostedServer(id, { ip: ctx.ip }, !!(ctx.request.body as any)?.force);
         else await removeServer(id);
-        //a plan with no servers left ends (nothing to pay for anymore)
-        const sub = subId ? getSub(subId) : undefined;
-        if (sub && !one('SELECT id FROM servers WHERE subscription_id = ? LIMIT 1', sub.id)) await endSubscription(sub, 'Its last server was removed');
         removeServerHistory(id);
         ctx.admin.logAction(`Removed server ${id}.`);
         return ctx.send({ success: true });

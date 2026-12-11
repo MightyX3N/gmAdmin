@@ -19,5 +19,7 @@ export const hostingConfig = {
         return path.resolve(env.GMADMIN_EGGS_DIR ?? path.join(txEnv.txaPath, 'eggs'));
     },
     /** The address nodes (Wings) and people use to reach gmAdmin */
+    /** the port the panel listens on */
+    panelPort: () => txHostConfig.txaPort,
     publicUrl: () => (getSetting('public_url') || env.GMADMIN_PUBLIC_URL || `http://localhost:${txHostConfig.txaPort}`).replace(/\/+$/, ''),
 };

@@ -28,8 +28,10 @@ export type ServerSummary = {
     owner?: string | null;
     /** this admin may start/stop it */
     canControl?: boolean;
-    /** the plan it's paid with (hosting) */
+    /** the owner's pool (hosting): its tier, locked or not */
     plan?: { name: string, locked: boolean, free: boolean, unpaid: boolean } | null;
+    /** one of the host's own servers (Host area → Host servers) */
+    hostServer?: boolean;
 };
 /** An app (Docker Compose, run by gmAdmin's agent): listed with the servers, with its own pages at /app/:appId */
 export type AppSummary = ServerSummary & {
