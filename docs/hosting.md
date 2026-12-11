@@ -122,7 +122,7 @@ An account can have more pools than its own one. **Add server** (and a new app) 
 
 ## Host servers
 
-**Host area → Host servers** (permission **Host servers**): game servers and apps that belong to the host itself, not to an account and not counted in any pool: the website, the billing site, the assistant's Ollama. **Add a host server** makes one (the same as Add server, with **Make host server** and who may help: each helper gets all of it, its console and files, or only a look). gmAdmin's own ones (the assistant's Ollama, the billing site) say **Used by …** and can't be deleted; others ask for their name to be typed before they are deleted. Existing servers and apps can be **adopted** as host servers.
+**Host area → Host servers** (permission **Host servers**): game servers and apps that belong to the host itself, not to an account and not counted in any pool: the website, the billing site, the assistant's Ollama. **Add a host server** makes one (the same as Add server, with **Make host server** and who may help: each helper gets all of it, its console and files, or only a look). gmAdmin's own ones (the assistant's Ollama, the billing site) say **Used by …** and can't be deleted; others ask for their name to be typed before they are deleted. Existing servers and apps can be **adopted** as host servers. Host servers aren't on Home or in the server menu, for the host either: they are here. Someone the host gave one to sees that one on their Home, marked **Host server**.
 
 ## Roles
 
@@ -146,7 +146,7 @@ The **WordPress** recipe (Add server → Apps → Ready-made, or Host area → H
 - **Accounts made in WordPress come to gmAdmin**: someone who signs up on the website gets a gmAdmin account with the roles new accounts get (matched by email when there is one already).
 - **It is the main website**: the address is your domain itself (and www); gmAdmin stays on its own address.
 
-gmAdmin's own small plugin ("gmAdmin", in the site's plugins) does the roles and accounts; what gmAdmin and the site send each other is signed with a secret each site gets. When an account adds the recipe it has no host-only part (and gmAdmin refuses those settings from accounts). How the setup went is in the activity log. Recipes can have host-only parts of their own: see [Recipes](recipe.md#settings-and-setup-steps).
+gmAdmin's own small plugin ("gmAdmin", in the site's plugins) does the roles and accounts; what gmAdmin and the site send each other is signed with a secret each site gets. When an account adds the recipe it has no host-only part (and gmAdmin refuses those settings from accounts). The app's page shows the setup while it runs (**Setting up WordPress**, with the step); if it stops, it says why, with **Try again** (the steps can run twice). Opening the site before the setup is done shows WordPress's own setup screen. Recipes can have host-only parts of their own: see [Recipes](recipe.md#settings-and-setup-steps).
 
 ## Shared folders
 

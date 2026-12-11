@@ -166,6 +166,8 @@ export const removeApp = async (app: AppRow, deleteData: boolean, actor: { userI
     //a WordPress site that signed in with gmAdmin (or kept roles in step) is forgotten with it
     const { forgetWpSite } = await import('./wordpress');
     forgetWpSite(app.uuid);
+    const { forgetRecipeSetup } = await import('./appRecipes');
+    forgetRecipeSetup(app.uuid);
     logActivity({ userId: actor.userId, event: 'app:remove', details: app.name, ip: actor.ip });
 };
 

@@ -1171,6 +1171,8 @@ func startProblem(name string, lines []string) string {
 }
 
 func (m *Manager) Stop(id string) error {
+	// its Adminer (on the app's network) goes first, or the network can't be removed
+	StopAdminer(id)
 	if !m.lock(id) {
 		return ErrBusy
 	}
@@ -1253,6 +1255,8 @@ func (m *Manager) SetFolder(id, key string, p Picked) error {
 // Remove stops the app and deletes it; its own data is deleted too when asked.
 // Folders on the NAS are never touched.
 func (m *Manager) Remove(id string, deleteData bool) error {
+	// its Adminer (on the app's network) goes first, or the network can't be removed
+	StopAdminer(id)
 	if !m.lock(id) {
 		return ErrBusy
 	}

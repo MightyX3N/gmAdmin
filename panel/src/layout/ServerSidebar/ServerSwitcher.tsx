@@ -8,7 +8,7 @@ import { serverNameAtom } from "@/hooks/status";
 import { getCurrentServerId, switchServer } from "@/lib/currentServer";
 import { navigate } from "wouter/use-browser-location";
 import { api } from "@/pages/hosting/api";
-import { ServerStateBadge, useServersList } from "@/pages/gmadmin/ServersPage";
+import { inLists, ServerStateBadge, useServersList } from "@/pages/gmadmin/ServersPage";
 
 /**
  * Which server the panel shows, and switching to another one
@@ -51,7 +51,7 @@ export default function ServerSwitcher() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-[--radix-dropdown-menu-trigger-width] min-w-64">
                 <DropdownMenuLabel>Servers</DropdownMenuLabel>
-                {servers.map((srv) => (
+                {inLists(servers).map((srv) => (
                     <DropdownMenuItem
                         key={srv.id}
                         className="gap-2 cursor-pointer"

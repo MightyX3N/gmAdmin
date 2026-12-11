@@ -264,6 +264,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/apps/import", s.need("system.manage", s.appImport))
 	mux.HandleFunc("PUT /api/apps/{id}/account", s.need("system.manage", s.appAccount))
 	mux.HandleFunc("POST /api/apps/{id}/exec", s.need("system.manage", s.appExec))
+	// the app's database in Adminer (the Database button): what it is, the pages (through gmAdmin), and closing it
+	mux.HandleFunc("GET /api/apps/{id}/database", s.needApp("app.settings", s.appDatabase))
+	mux.HandleFunc("DELETE /api/apps/{id}/database", s.needApp("app.settings", s.appDatabaseClose))
+	mux.HandleFunc("/api/apps/{id}/database/{rest...}", s.needApp("app.settings", s.appDatabasePages))
 	mux.HandleFunc("POST /api/custom/check", s.need("apps.custom", s.customCheck))
 	mux.HandleFunc("POST /api/custom", s.need("apps.custom", s.customInstall))
 	mux.HandleFunc("GET /api/apps/{id}/compose", s.needApp("app.settings", s.customSource))
@@ -462,6 +466,7 @@ func (s *Server) background(ctx context.Context) {
 		case <-tick.C:
 			n++
 			if n%4 == 0 {
+				apps.StopIdleAdminers()
 				s.Apps.BackupTick()
 				s.Playit.Refresh()
 				s.refreshTunnelAddresses()

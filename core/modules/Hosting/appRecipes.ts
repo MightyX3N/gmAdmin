@@ -4,7 +4,7 @@ import path from 'node:path';
 import { hostingConfig } from './config';
 import { agentOf, agentRequest } from './agent';
 import { extraCa, listRecipeIndex, loadRecipe, recipesOff, SETTING_LISTS, type Recipe, type RecipeSetting } from './recipes';
-import { all, one, run } from './db';
+import { all, getSetting, one, run, setSetting } from './db';
 import { logActivity } from './activity';
 import { UserError } from './servers';
 import type { NodeRow } from './wings';
@@ -201,18 +201,50 @@ export const appAddresses = async (node: NodeRow, agentAppId: string, knownPort?
 };
 
 /**
+ * How an app's recipe setup is going, shown on the app's page: running (with the step), done, or failed (with why).
+ * What it was set up with stays only until it is done, for Try again.
+ */
+export type RecipeSetupState = { recipe: string, recipeId?: string, state: 'running' | 'done' | 'failed', step?: string, error?: string, at: number };
+const setupKey = (appUuid: string) => `recipe_setup_${appUuid}`;
+type SetupSaved = RecipeSetupState & { job?: string, inputs?: RecipeInputs, hostServer?: boolean };
+const setupSaved = (appUuid: string): SetupSaved | null => {
+    try { return JSON.parse(getSetting(setupKey(appUuid)) || 'null'); } catch { return null; }
+};
+const saveSetup = (appUuid: string | undefined, change: Partial<SetupSaved>) => {
+    if (!appUuid) return;
+    const now = setupSaved(appUuid) ?? { recipe: '', state: 'running', at: Date.now() };
+    const next = { ...now, ...change, at: Date.now() };
+    //what it was set up with (an admin password among them) only stays while it may be needed again
+    if (next.state === 'done') { delete next.inputs; delete next.error; delete next.step; }
+    setSetting(setupKey(appUuid), JSON.stringify(next));
+};
+/** For the app's page: how its setup is going (null: it has no recipe setup) */
+export const recipeSetupOf = (appUuid: string): RecipeSetupState | null => {
+    const s = setupSaved(appUuid);
+    return s ? { recipe: s.recipe, state: s.state, step: s.step, error: s.error, at: s.at } : null;
+};
+export const forgetRecipeSetup = (appUuid: string) => setSetting(setupKey(appUuid), '');
+
+/**
  * Runs an app recipe's setup steps after it installed: commands in the app (wp: WP-CLI, fetched into the app if
  * it doesn't have it, run as the web server's user), and gmAdmin's own steps (gmadmin-…), done last together.
  */
 const runRecipeSteps = async (node: NodeRow, agentAppId: string, jobId: string, recipe: Recipe, inputs: RecipeInputs, who: { userId: number, appId: number, appUuid?: string, hostServer?: boolean }) => {
     const done: string[] = [];
+    const step_ = (text: string) => saveSetup(who.appUuid, { step: text });
+    saveSetup(who.appUuid, { recipe: recipe.name, recipeId: recipe.id, state: 'running', step: 'Waiting for it to install', error: '', job: jobId, inputs, hostServer: !!who.hostServer });
     try {
         const values = checkRecipeSettings(recipe, inputs.settings, !!who.hostServer);
-        await waitJob(node, jobId);
+        //(Try again: it installed long ago, and the agent may not remember the job any more)
+        if (jobId) await waitJob(node, jobId);
         const exec = (cmd: string[], o: { user?: string, stdin?: string, file?: Buffer, env?: Record<string, string>, timeout?: number } = {}) =>
             agentRequest<ExecOut>(node, 'POST', `/api/apps/${encodeURIComponent(agentAppId)}/exec`, {
                 cmd, user: o.user ?? '', stdin: o.stdin ?? '', stdinBase64: o.file ? o.file.toString('base64') : '', env: o.env ?? {}, timeout: o.timeout ?? 600,
-            }, ((o.timeout ?? 600) + 30) * 1000);
+            }, ((o.timeout ?? 600) + 30) * 1000).catch((error) => {
+                //an agent from before gmAdmin could run commands in apps answers that it doesn't know the address
+                if (/open gmAdmin instead/.test((error as Error).message)) throw new Error('The agent on this machine is older than this gmAdmin, so it can\'t run the setup. Restart gmAdmin: it updates the agent when it starts. Then press Try again.');
+                throw error;
+            });
         //a file gmAdmin downloads (and keeps a week) and gives to the app: the app itself may not reach the internet
         const putFile = async (url: string, to: string, user: string) => {
             const file = await downloadKept(url);
@@ -261,6 +293,7 @@ const runRecipeSteps = async (node: NodeRow, agentAppId: string, jobId: string, 
                 continue;
             }
             const words = splitWords(step.run).map((w) => fill(w, values));
+            step_(words.slice(0, 3).join(' '));
             if (words[0] === 'wp') {
                 const args = words.slice(1);
                 let stdin = '';
@@ -288,6 +321,7 @@ const runRecipeSteps = async (node: NodeRow, agentAppId: string, jobId: string, 
             done.push(step.run);
         }
         if (own.size) {
+            step_('Sign in with gmAdmin and roles');
             const unknown = [...own].filter((x) => !['gmadmin-signin', 'gmadmin-roles', 'gmadmin-accounts'].includes(x));
             if (unknown.length) throw new Error(`gmAdmin has no step ${unknown.join(', ')}.`);
             if (!who.hostServer || !who.appUuid) throw new Error('gmAdmin\'s own steps are only for host servers.');
@@ -310,10 +344,26 @@ const runRecipeSteps = async (node: NodeRow, agentAppId: string, jobId: string, 
             done.push(...own);
         }
         logActivity({ userId: who.userId, event: 'app.recipe', details: `${recipe.name}: set up (${done.join(' · ')})` });
+        saveSetup(who.appUuid, { state: 'done' });
     } catch (error) {
         console.warn(`${recipe.name}: ${(error as Error).message}`);
+        saveSetup(who.appUuid, { state: 'failed', error: (error as Error).message });
         logActivity({ userId: who.userId, event: 'app.recipe', details: `${recipe.name}: the setup didn't finish: ${(error as Error).message}` });
     }
+};
+
+/** Try again: the setup steps once more, with what it was set up with (the steps can run twice) */
+export const retryAppRecipe = async (node: NodeRow, agentAppId: string, who: { userId: number, appId: number, appUuid: string }) => {
+    const saved = setupSaved(who.appUuid);
+    if (!saved || saved.state !== 'failed' || !saved.inputs) throw new UserError('There is nothing to try again.');
+    //the app's page shows it is being set up right away
+    saveSetup(who.appUuid, { state: 'running', step: 'Starting', error: '' });
+    const recipe = (await listAppRecipes()).find((r) => r.id === saved.recipeId);
+    if (!recipe) {
+        saveSetup(who.appUuid, { state: 'failed', error: `The recipe ${saved.recipe} isn't here any more.` });
+        throw new UserError(`The recipe ${saved.recipe} isn't here any more.`);
+    }
+    void runRecipeSteps(node, agentAppId, '', recipe, saved.inputs, { ...who, hostServer: !!saved.hostServer });
 };
 
 /**

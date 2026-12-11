@@ -33,6 +33,8 @@ and starts the agent as the same systemd service `install.sh` makes. On a machin
 its own always-restarting container (`gmadmin-agent`) that works on the machine itself. Accounts that aren't the host
 see "Ask the host to install gmAdmin's agent".
 
+The agent stays the same version as gmAdmin: whenever gmAdmin starts (after an update too, however it was updated), the same helper compares the agent on the machine with the one in gmAdmin's image and, when they differ, copies it over and restarts it (apps keep running). How it went is in `/data/.agent-installer.log`. `gmadmin update` (install.sh installs) does the same.
+
 - Every app runs from its **docker-compose file as written** (`docker compose up -d`), in its own Compose project.
   gmAdmin adds only what it needs next to it: a label, the folders you picked, the app's address, its limits.
 - gmAdmin speaks to the agent over its API (`127.0.0.1:40121` on gmAdmin's own machine, port 40121 on others) with
@@ -88,6 +90,17 @@ The host decides which store apps accounts can add: **Host area → Library → 
 
 App permissions: open it, start/stop/restart, see its logs, see and change its files, change its settings and
 address, backups and updates. The owner (and the host) has them all.
+
+**Database** (beside Open, on apps that have a MariaDB, MySQL or PostgreSQL part, for those who may change the
+app's settings): opens [Adminer](https://www.adminer.org) (Apache-2.0 or GPL-2.0, the official `adminer` image) in
+a new tab, already signed in to the app's database. The agent starts Adminer only then, in its own container on the
+database's network (no port on the machine), signs in itself with what the database was started with
+(`MARIADB_ROOT_PASSWORD`/`MYSQL_ROOT_PASSWORD`, else the app's user; `POSTGRES_USER`/`POSTGRES_PASSWORD`; `_FILE`
+variants too), and gmAdmin passes the tab on to it at `/gmadmin/apps/<id>/database/`, so the password never reaches
+the browser. Adminer stops after half an hour unused, and when the app stops or is removed.
+
+A recipe's setup after an app installs (WordPress) shows on its Dashboard while it runs, and if it stops, why, with
+**Try again**.
 
 ## Network folders
 

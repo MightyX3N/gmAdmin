@@ -1,8 +1,9 @@
+import { Readable } from 'node:stream';
 const modulename = 'WebServer:Apps';
 import { appMounts, checkRecipePlan, fillSlots, recipePlans, recipeSettings } from '@modules/Hosting/sharedFolders';
 import { checkWay, domainPublic, domainsFor, nameOf, namePublic, nodeIpOf, nodeWays, removeName, setHostName, setOwnName } from '@modules/Hosting/domains';
 import { SETTING_LISTS } from '@modules/Hosting/recipes';
-import { finishAppRecipe, getOwnApp, keepOwnApp, listAppRecipes, listOwnApps, prepareAppRecipe } from '@modules/Hosting/appRecipes';
+import { finishAppRecipe, getOwnApp, keepOwnApp, listAppRecipes, listOwnApps, prepareAppRecipe, recipeSetupOf, retryAppRecipe } from '@modules/Hosting/appRecipes';
 import { nanoid } from 'nanoid';
 import consoleFactory from '@lib/console';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
@@ -316,9 +317,89 @@ export const appGet = wrap(async (ctx) => {
             ways: nodeWays(node),
             dnsName: namePublic(nameOf(`app:${app.uuid}`)),
             domains: domainsFor({ isHost: ctx.admin.isFullAdmin, planIds: tierIdsOf(app.owner_id) }).map(domainPublic),
+            //its recipe's setup after it installed (WordPress): running, done or failed
+            setup: recipeSetupOf(app.uuid),
         },
     };
 });
+
+/** POST /gmadmin/apps/:id/setup/retry: its recipe's setup once more, after it failed */
+export const appSetupRetry = wrap(async (ctx) => {
+    const { app, node } = await appFor(ctx, 'app.settings');
+    await retryAppRecipe(node, app.agent_id, { userId: app.owner_id, appId: app.id, appUuid: app.uuid });
+    ctx.admin.logAction(`Set up ${app.name} again.`);
+    return { success: true };
+});
+
+//MARK: Database
+/** GET /gmadmin/apps/:id/database: the app's database, for the Database button (null: none gmAdmin can open) */
+export const appDatabaseInfo = wrap(async (ctx) => {
+    const { app, node, perms } = await appFor(ctx, 'any');
+    if (!perms.includes('app.settings')) return { database: null };
+    return agentRequest<any>(node, 'GET', agentPath(app, '/database'), undefined, 30_000);
+});
+
+/** DELETE /gmadmin/apps/:id/database: closes its Adminer (it also stops by itself after half an hour unused) */
+export const appDatabaseClose = wrap(async (ctx) => {
+    const { app, node } = await appFor(ctx, 'app.settings');
+    await agentRequest(node, 'DELETE', agentPath(app, '/database'));
+    return { success: true };
+});
+
+/**
+ * /gmadmin/apps/:id/database/…: Adminer's pages for the app's database, passed on to the app's machine (the agent
+ * runs Adminer and signs in to the database itself). Opened in its own tab from the Database button. Only
+ * Adminer's own cookies go on; Adminer's own forms carry its own check against other sites, and gmAdmin's session
+ * cookie isn't sent by other sites' forms (SameSite).
+ */
+export const appDatabasePages = async (ctx: AuthedCtx) => {
+    const page = (status: number, text: string) => {
+        ctx.status = status;
+        ctx.type = 'html';
+        ctx.body = `<!doctype html><meta charset="utf-8"><title>Database</title><p style="font-family:system-ui,sans-serif;padding:2em">${text.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]!))}</p>`;
+    };
+    let found;
+    try {
+        found = await appFor(ctx, 'app.settings');
+    } catch (error) {
+        return page(403, (error as Error).message);
+    }
+    const { app, node } = found;
+    const agent = agentOf(node);
+    if (!agent) return page(502, 'The app\'s machine has no agent.');
+    const rest = String((ctx as any).params[0] ?? '');
+    const prefix = `/gmadmin/apps/${encodeURIComponent(app.uuid)}/database/`;
+    const headers: Record<string, string> = { Authorization: `Bearer ${agent.token}`, 'X-GmAdmin-Prefix': prefix };
+    for (const h of ['content-type', 'accept', 'accept-language', 'user-agent', 'referer']) {
+        const v = ctx.get(h);
+        if (v) headers[h] = v;
+    }
+    const cookies = (ctx.get('cookie') || '').split(/;\s*/).filter((c) => c.startsWith('adminer_'));
+    if (cookies.length) headers.cookie = cookies.join('; ');
+    const method = ctx.method.toUpperCase();
+    let body: any;
+    if (method !== 'GET' && method !== 'HEAD') {
+        const raw = (ctx.request as any).rawBody;
+        //forms koa-bodyparser read come as they were sent; anything else (an uploaded SQL file) is passed on as it comes
+        body = typeof raw === 'string' ? raw : Readable.toWeb(ctx.req);
+    }
+    let resp: Response;
+    try {
+        resp = await fetch(`${agent.url}${agentPath(app, `/database/${rest}`)}${ctx.querystring ? `?${ctx.querystring}` : ''}`, {
+            method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(10 * 60_000), ...(body && typeof body !== 'string' ? { duplex: 'half' } : {}),
+        } as any);
+    } catch (error) {
+        return page(502, `The app's machine doesn't answer (${(error as Error).message}).`);
+    }
+    ctx.status = resp.status;
+    for (const [k, v] of (resp.headers as any).entries() as IterableIterator<[string, string]>) {
+        if (['set-cookie', 'content-encoding', 'content-length', 'transfer-encoding', 'connection', 'keep-alive'].includes(k)) continue;
+        ctx.set(k, v);
+    }
+    const setCookies = resp.headers.getSetCookie();
+    if (setCookies.length) ctx.set('Set-Cookie', setCookies);
+    ctx.body = resp.body ? Readable.fromWeb(resp.body as any) : '';
+};
 
 /** GET /gmadmin/apps/:id/stats: CPU, RAM and storage it uses now */
 export const appStats = wrap(async (ctx) => {

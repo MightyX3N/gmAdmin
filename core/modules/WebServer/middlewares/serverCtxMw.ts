@@ -16,14 +16,17 @@ export const pickServerId = (header: unknown, query: unknown) => {
 
 /** Host-wide actions (gmAdmin's extensions, removing a server, the host area) that aren't one server's history */
 const NOT_SERVER_HISTORY = [/^\/hosting\//, /^\/gmadmin\/plugins(\/|$)/, /^\/gmadmin\/servers\//];
+/** Pages passed on to an app whose own addresses use ?server= for something else (Adminer: the database server) */
+const OWN_QUERY = /^\/gmadmin\/apps\/[^/]+\/database\//;
 
 export default async function serverCtxMw(ctx: CtxWithVars, next: Next) {
     //requests from a game server say which one they are by their token
     const gameToken = ctx.get('x-txadmin-token') || (ctx.request as any).body?.txAdminToken;
     const byToken = serverContext.byGameToken(gameToken);
     //panel requests send a header; links opened directly (downloads) fall back to the panel's last server cookie
-    const explicit = ctx.get('x-gmadmin-server') || ctx.query.server;
-    let id = byToken?.id ?? pickServerId(ctx.get('x-gmadmin-server'), ctx.query.server ?? ctx.cookies.get('gmadmin_server'));
+    const query = OWN_QUERY.test(ctx.path) ? undefined : ctx.query.server;
+    const explicit = ctx.get('x-gmadmin-server') || query;
+    let id = byToken?.id ?? pickServerId(ctx.get('x-gmadmin-server'), query ?? ctx.cookies.get('gmadmin_server'));
     let server = byToken ?? serverContext.get(id);
     //only the cookie named it (opening the panel) and that server is gone: the main server, the panel moves on from there
     if (!byToken && !explicit && (!server || server.state !== 'running')) {

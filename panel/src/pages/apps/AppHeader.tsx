@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { ChevronLeftIcon, ExternalLinkIcon, PlayIcon, RotateCwIcon, SquareIcon } from 'lucide-react';
+import { ChevronLeftIcon, DatabaseIcon, ExternalLinkIcon, PlayIcon, RotateCwIcon, SquareIcon } from 'lucide-react';
 import { navigate } from 'wouter/use-browser-location';
 import { useLocation } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { StatusPill, Tag } from '@/components/gm/bits';
 import { useOpenConfirmDialog } from '@/hooks/dialogs';
-import { act } from '@/pages/hosting/api';
+import { act, useApi } from '@/pages/hosting/api';
 import { appKind, can, useApp, type AppDetail } from './appsApi';
 
 /** Opens an app's page in a new tab (its home address, or where it is reached from outside) */
@@ -51,6 +51,8 @@ export default function AppHeader() {
     const swr = useApp(id);
     const d = swr.data;
     const { busy, power } = useAppPower(d, () => swr.mutate());
+    //its database (WordPress's MariaDB…), for the Database button: only for those who may change the app
+    const db = useApi<{ database: { kind: string, db: string } | null }>(d && can(d, 'app.settings') && d.app.state === 'running' ? `/gmadmin/apps/${id}/database` : null, { refreshInterval: 60_000 });
     if (!d) return null;
     const running = ['running', 'starting'].includes(d.app.state);
     const url = d.net.way !== 'home' ? d.net.address.url : d.net.address.home || d.net.address.url;
@@ -78,6 +80,11 @@ export default function AppHeader() {
                 <div className="flex gap-2 flex-wrap">
                     {can(d, 'app.open') && !d.app.noGui && (
                         <Button disabled={!running} onClick={() => openApp(d.gm.id)}><ExternalLinkIcon className="size-[15px] mr-2" />Open</Button>
+                    )}
+                    {running && db.data?.database && (
+                        <Button variant="outline" title={`${db.data.database.kind}${db.data.database.db ? ` · ${db.data.database.db}` : ''}, in Adminer`} onClick={() => window.open(`/gmadmin/apps/${d.gm.id}/database/`, '_blank', 'noopener')}>
+                            <DatabaseIcon className="size-[15px] mr-2" />Database
+                        </Button>
                     )}
                     {can(d, 'app.power') && (running ? <>
                         <Button variant="outline" disabled={busy} onClick={() => power('stop')}><SquareIcon className="size-[15px] mr-2" />Stop</Button>

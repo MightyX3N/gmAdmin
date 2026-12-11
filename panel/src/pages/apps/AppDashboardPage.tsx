@@ -18,6 +18,7 @@ export default function AppDashboardPage() {
     const backups = useApi<{ plan: BackupPlan, list: Backup[], auto: boolean }>(d && can(d, 'app.backups') ? `/gmadmin/apps/${id}/backups` : null);
     const update = useAppUpdate(id, () => swr.mutate());
     const [backingUp, setBackingUp] = useState(false);
+    const [retrying, setRetrying] = useState(false);
     if (!d) return <div className="flex justify-center py-16"><Loader2Icon className="size-8 animate-spin text-muted-foreground" /></div>;
     const lim = d.gm.limits;
     const ram = lim.memory ? `${gb(d.usage?.mem ?? 0)} / ${gb(lim.memory * 1024 ** 2)} GB` : bytesText(d.usage?.mem ?? 0);
@@ -34,7 +35,28 @@ export default function AppDashboardPage() {
         setTimeout(() => backups.mutate(), 3000);
     };
 
+    const setup = d.gm.setup;
+    const retry = async () => {
+        setRetrying(true);
+        await act('POST', `/gmadmin/apps/${id}/setup/retry`, {}, 'Setting it up again.');
+        setRetrying(false);
+        swr.mutate();
+    };
+
     return <>
+        {setup && setup.state !== 'done' && (
+            <Section title={setup.state === 'running' ? `Setting up ${setup.recipe}` : `${setup.recipe} isn't set up`}>
+                {setup.state === 'running' ? (
+                    <div className="flex gap-2.5 items-center text-sm">
+                        <Loader2Icon className="size-4 animate-spin shrink-0" />
+                        <span className="[overflow-wrap:anywhere]">{setup.step || 'Starting'}… Opening it before this is done shows its own setup screen.</span>
+                    </div>
+                ) : <>
+                    <p className="text-sm m-0 [overflow-wrap:anywhere]">The setup stopped: {setup.error}</p>
+                    {can(d, 'app.settings') && <div><Button disabled={retrying} onClick={retry}>Try again</Button></div>}
+                </>}
+            </Section>
+        )}
         <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))]">
             {stats.map(([k, v]) => (
                 <div key={k} className="rounded-xl border bg-card p-4">

@@ -32,7 +32,12 @@ export type ServerSummary = {
     plan?: { name: string, locked: boolean, free: boolean, unpaid: boolean } | null;
     /** one of the host's own servers (Host area → Host servers) */
     hostServer?: boolean;
+    /** in lists (Home, the server menu): false for host servers, which are in Host area → Host servers, unless the
+     * host gave this one to this admin. Their own pages still know them. */
+    inLists?: boolean;
 };
+/** What lists (Home, the server menu) show */
+export const inLists = <T extends { inLists?: boolean }>(list: T[]) => list.filter((x) => x.inLists !== false);
 /** An app (Docker Compose, run by gmAdmin's agent): listed with the servers, with its own pages at /app/:appId */
 export type AppSummary = ServerSummary & {
     kind: 'app';
@@ -106,7 +111,7 @@ export default function ServersPage() {
         });
     };
 
-    const servers = swr.data?.servers ?? [];
+    const servers = inLists(swr.data?.servers ?? []);
     return (
         <div className="w-full px-2 md:px-0 mb-10">
             <PageHeader title="Servers" icon={<ServerIcon />} />

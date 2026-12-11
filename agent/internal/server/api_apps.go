@@ -778,6 +778,31 @@ func (s *Server) appExec(w http.ResponseWriter, r *http.Request) {
 	ok(w, out)
 }
 
+// appDatabase: the app's database, for the Database button (null: none gmAdmin knows)
+func (s *Server) appDatabase(w http.ResponseWriter, r *http.Request) {
+	d, err := s.Apps.Database(r.PathValue("id"))
+	if err != nil {
+		ok(w, map[string]any{"database": nil, "problem": err.Error()})
+		return
+	}
+	ok(w, map[string]any{"database": d})
+}
+
+// appDatabasePages: Adminer's pages for the app's database. gmAdmin passes the browser on to here and says in
+// X-GmAdmin-Prefix where the browser sees them.
+func (s *Server) appDatabasePages(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if r.Method == http.MethodGet && r.PathValue("rest") == "" && r.URL.RawQuery == "" {
+		s.log(r, "opened the database of", id, id, true, "")
+	}
+	s.Apps.ServeDatabase(w, r, id, "/"+r.PathValue("rest"), r.Header.Get("X-GmAdmin-Prefix"))
+}
+
+func (s *Server) appDatabaseClose(w http.ResponseWriter, r *http.Request) {
+	apps.StopAdminer(r.PathValue("id"))
+	ok(w, map[string]any{"success": true})
+}
+
 func (s *Server) appAccount(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Account string                 `json:"account"`

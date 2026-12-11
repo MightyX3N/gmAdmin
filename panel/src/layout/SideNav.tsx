@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 import { useAdminPerms } from '@/hooks/auth';
 import { getCurrentServerId, switchServer } from '@/lib/currentServer';
 import { navigate } from 'wouter/use-browser-location';
-import { ServerStateBadge, useServersList } from '@/pages/gmadmin/ServersPage';
+import { inLists, ServerStateBadge, useServersList } from '@/pages/gmadmin/ServersPage';
 import { useGmGet } from '@/pages/gmadmin/api';
 import { appNavItems, hostNavItems, isCurrent, serverNavItems, type NavItem } from './navItems';
 import { useApp } from '@/pages/apps/appsApi';
@@ -90,14 +90,14 @@ export function ServerSwitchCard({ onPick, appId }: { onPick?: () => void, appId
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-[--radix-dropdown-menu-trigger-width] min-w-64">
                 <DropdownMenuLabel>Servers</DropdownMenuLabel>
-                {servers.map((srv) => (
+                {inLists(servers).map((srv) => (
                     <DropdownMenuItem key={srv.id} className="gap-2 cursor-pointer" onSelect={() => { onPick?.(); if (srv.id !== currentId) switchServer(srv.id); }}>
                         <CheckIcon className={srv.id === currentId ? 'size-4' : 'size-4 invisible'} />
                         <span className="grow truncate">{srv.name}</span>
                         <ServerStateBadge server={srv} />
                     </DropdownMenuItem>
                 ))}
-                {apps.map((app) => (
+                {inLists(apps).map((app) => (
                     <DropdownMenuItem key={app.id} className="gap-2 cursor-pointer" onSelect={() => { onPick?.(); navigate(`/app/${app.appId}`); }}>
                         <CheckIcon className={app.id === currentId ? 'size-4' : 'size-4 invisible'} />
                         <span className="grow truncate">{app.name}</span>

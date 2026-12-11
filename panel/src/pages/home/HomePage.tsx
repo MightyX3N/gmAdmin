@@ -5,7 +5,7 @@ import { switchServer } from '@/lib/currentServer';
 import { useState } from 'react';
 import { api } from '@/pages/hosting/api';
 import { txToast } from '@/components/TxToaster';
-import { useServersList, type AppSummary, type ServerSummary } from '@/pages/gmadmin/ServersPage';
+import { inLists, useServersList, type AppSummary, type ServerSummary } from '@/pages/gmadmin/ServersPage';
 import { PageHeading, StatusPill } from '@/components/gm/bits';
 
 /** Opens a server's panel (its dashboard, or the page given) */
@@ -80,8 +80,8 @@ function Attention({ server }: { server: ServerSummary }) {
  */
 export default function HomePage() {
     const swr = useServersList(5000);
-    const servers = swr.data?.servers ?? [];
-    const apps = swr.data?.apps ?? [];
+    const servers = inLists(swr.data?.servers ?? []);
+    const apps = inLists(swr.data?.apps ?? []);
     const waiting = servers.filter((s) => s.hold || s.install === 'install_failed');
     return <>
         <PageHeading

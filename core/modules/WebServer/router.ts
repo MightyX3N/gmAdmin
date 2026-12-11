@@ -194,6 +194,12 @@ export default () => {
     router.delete('/gmadmin/apps/:id', apiAuthMw, routes.gmadmin_appRemove);
     router.get('/gmadmin/apps/:id/stats', apiAuthMw, routes.gmadmin_appStats);
     router.post('/gmadmin/apps/:id/start', apiAuthMw, routes.gmadmin_appStart);
+    router.post('/gmadmin/apps/:id/setup/retry', apiAuthMw, routes.gmadmin_appSetupRetry);
+    //the app's database in Adminer: what it is, closing it, and its pages (opened in a tab: the session, no API header)
+    //(the pages first: the router doesn't tell /database from /database/)
+    router.all('/gmadmin/apps/:id/database/(.*)', webAuthMw, routes.gmadmin_appDatabasePages);
+    router.get('/gmadmin/apps/:id/database', apiAuthMw, routes.gmadmin_appDatabaseInfo);
+    router.delete('/gmadmin/apps/:id/database', apiAuthMw, routes.gmadmin_appDatabaseClose);
     router.post('/gmadmin/apps/:id/stop', apiAuthMw, routes.gmadmin_appStop);
     router.post('/gmadmin/apps/:id/restart', apiAuthMw, routes.gmadmin_appRestart);
     router.get('/gmadmin/apps/:id/logs', apiAuthMw, routes.gmadmin_appLogs);

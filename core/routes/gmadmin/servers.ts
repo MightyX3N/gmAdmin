@@ -137,9 +137,15 @@ export const serversList = async (ctx: AuthedCtx) => {
     const nodeIds = [...new Set(visible.map((v) => v.app.node_id))];
     const nodes = new Map(nodeIds.map((id) => [id, one<any>('SELECT * FROM nodes WHERE id = ?', id)]));
     const live = new Map(await Promise.all(nodeIds.map(async (id) => [id, nodes.get(id) ? await agentAppsOf(nodes.get(id)) : null] as const)));
+    //host servers are in Host area → Host servers: in the lists (Home, the server menu) only for someone the host
+    //gave that one to. They stay in the answer, so their own pages still know them.
+    const me = txCore.adminStore.getAdminByName(ctx.admin.name) as any;
+    const given = new Set(all<{ app_id: number }>('SELECT app_id FROM app_admins WHERE username = ? COLLATE NOCASE', ctx.admin.name).map((r) => r.app_id));
+    list = list.map((s) => ({ ...s, inLists: !s.hostServer || !!me?.servers?.[s.id] }));
     const apps = visible.map(({ app, perms }) => ({
         ...appSummary(app, live.get(app.node_id)?.get(app.agent_id), nodes.get(app.node_id)),
         canControl: perms.includes('app.power'),
+        inLists: !app.host_owned || given.has(app.id),
     }));
     return ctx.send({
         servers: list,

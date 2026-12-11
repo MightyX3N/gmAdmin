@@ -192,6 +192,42 @@ const install = async () => {
 };
 
 /*
+ * Keeping the agent the same version as gmAdmin. Only "Install the agent" (and `gmadmin update`) copied the agent onto
+ * the machine, so updating gmAdmin any other way (Update now with a compose file, docker compose pull, an app manager)
+ * left the old agent running. Now, whenever gmAdmin starts, the agent on the machine is compared with the one in
+ * gmAdmin's image; when they differ it is copied over and restarted. A machine without an agent is left alone. Apps
+ * keep running while the agent restarts.
+ */
+const AGENT_UPDATE = path.join(DIR, 'agent-update.json');
+const UPDATE_AGENT = `set -e
+[ -x /host/usr/local/bin/gmadmin-agent ] || { echo "NONE"; exit 0; }
+NEW="$(sha256sum /usr/local/bin/gmadmin-agent | cut -d' ' -f1)"
+OLD="$(sha256sum /host/usr/local/bin/gmadmin-agent | cut -d' ' -f1)"
+[ "$NEW" = "$OLD" ] && { echo "SAME"; exit 0; }
+cp /usr/local/bin/gmadmin-agent /host/usr/local/bin/gmadmin-agent.new && chmod 755 /host/usr/local/bin/gmadmin-agent.new && mv /host/usr/local/bin/gmadmin-agent.new /host/usr/local/bin/gmadmin-agent
+cp /opt/gmadmin/scripts/gmadmin /host/usr/local/bin/gmadmin.new && chmod 755 /host/usr/local/bin/gmadmin.new && mv /host/usr/local/bin/gmadmin.new /host/usr/local/bin/gmadmin
+if [ -f /host/etc/systemd/system/gmadmin-agent.service ] && nsenter -t 1 -m -- true 2>/dev/null; then
+    nsenter -t 1 -m -- systemctl restart gmadmin-agent
+    echo "UPDATED systemd"
+else
+    echo "UPDATED container"
+fi
+`;
+const updateAgent = async () => {
+    const self = await docker('GET', `/containers/${ownContainerId()}/json`);
+    const log = await helper(await ownImage(self), UPDATE_AGENT);
+    if (/UPDATED container/.test(log)) {
+        //the agent's own container runs the machine's copy: a restart starts the new one
+        const has = await docker('GET', '/containers/gmadmin-agent/json').then(() => true, () => false);
+        if (has) await docker('POST', '/containers/gmadmin-agent/restart');
+    }
+    const state = /UPDATED/.test(log) ? 'updated' : /SAME/.test(log) ? 'same' : 'none';
+    writeJson(AGENT_UPDATE, { state });
+    console.log(state === 'updated' ? 'The agent on this machine was updated to the one in this gmAdmin.'
+        : state === 'same' ? 'The agent on this machine is up to date.' : 'No agent on this machine yet.');
+};
+
+/*
  * Updating gmAdmin ("Check for updates" → Update now in the panel).
  * The update runs in a helper container on the machine that outlives gmAdmin's own container (which gets replaced):
  * with gmAdmin's command (install.sh) it is `gmadmin update` (keeps the version before, goes back if the new one
@@ -270,7 +306,14 @@ if OUT="$(${cmd} 2>&1)"; then w done ""; else w failed "$(printf '%s' "$OUT" | t
 
 fs.mkdirSync(DIR, { recursive: true });
 fs.chownSync(DIR, PUID, PGID);
-let busy = false;
+//first: the agent the same version as this gmAdmin (nothing else runs until that's done)
+let busy = true;
+updateAgent()
+    .catch((error) => {
+        console.log(`The agent couldn't be updated: ${error.message}`);
+        try { writeJson(AGENT_UPDATE, { state: 'failed', error: error.message }); } catch { }
+    })
+    .finally(() => { busy = false; });
 setInterval(async () => {
     if (busy) return;
     const job = fs.existsSync(REQUEST) ? 'agent' : fs.existsSync(UPDATE_REQUEST) ? 'update' : fs.existsSync(PROBE_REQUEST) ? 'probe' : null;

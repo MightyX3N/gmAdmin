@@ -42,6 +42,8 @@ export type AppDetail = {
         limits: { memory: number; disk: number; cpu: number };
         poolInfo: import('@/pages/billing/Pools').ItemPool | null;
         hostOwned: boolean;
+        /** its recipe's setup after it installed (WordPress): running, done or failed */
+        setup?: { recipe: string; state: 'running' | 'done' | 'failed'; step?: string; error?: string; at: number } | null;
         usedBy: string | null;
         mine: boolean;
         ways: import('@/pages/address/bits').Ways;
