@@ -141,6 +141,12 @@ func (s *Server) guardRemote(h http.Handler) http.Handler {
 	})
 }
 
+// secureFor: the HTTPS address made on playit.gg for a local port (gmAdmin's panel), if there is one
+func (s *Server) secureFor(w http.ResponseWriter, r *http.Request) {
+	port, _ := strconv.Atoi(r.URL.Query().Get("port"))
+	ok(w, map[string]any{"linked": s.Playit.Linked(), "premium": s.Playit.Premium(), "agentId": s.Playit.InfoCached().AgentID, "secure": s.secureInfo(port)})
+}
+
 func (s *Server) remoteInfo() map[string]any {
 	var id int64
 	var addr string

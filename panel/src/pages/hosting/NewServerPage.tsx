@@ -12,11 +12,11 @@ import { PageHeading, Section, Segmented } from "@/components/gm/bits";
 import AppStorePicker from "@/pages/apps/AppStorePicker";
 import { switchServer } from "@/lib/currentServer";
 import { LocalNodeDialog, type LocalNodeState } from "./NodesPage";
-import { ExtraPoolCards, leftIn, PoolSelect, usePools } from "@/pages/billing/Pools";
 import HostHelpers, { type Helper } from "@/pages/host/HostHelpers";
 import type { RecipeInfo } from "@/pages/gmadmin/WelcomePage";
-import { PoolCard, type PoolFull } from "@/pages/billing/PoolCard";
+import { WherePicker, type PlansResp, type Where } from "@/pages/pools/WherePicker";
 import { RecipeFolders, type SlotPick } from "./RecipeFolders";
+import PoolRecipePicker from "@/pages/pools/PoolRecipePicker";
 
 /**
  * No node yet: this machine (Wings inside gmAdmin), or why it can't be one
@@ -166,12 +166,6 @@ type AccountResp = {
     canCreate?: boolean;
     games?: Game[];
 };
-/** What Add server shows an account: the pool it is made from and the node classes it has (GET /gmadmin/plans) */
-export type PoolOffer = {
-    name: string, credits: { total: number }, isHost: boolean, pool: PoolFull | null, blocked: string | null,
-    classes: { id: number, name: string }[], owner: { id: number, username: string }, owners: { id: number, username: string }[],
-};
-
 export default function NewServerPage() {
     //full admins pick from the whole library and the node; accounts (hosting) from the enabled games, in their pool
     const accountSwr = useApi<AccountResp>('/gmadmin/account');
@@ -193,35 +187,32 @@ export default function NewServerPage() {
         } as unknown as PickableGame));
         return [...added, ...extra];
     }, [isFull, gamesSwr.data, accountSwr.data, libSwr.data]);
-    //accounts make it from their pool (or the pool of someone who shares "make new servers" with them)
+    //the pools it can go in (each on a node, with its free ports): the account's own, or of someone who shares "make
+    //new servers" with it; the host's own servers: a node and its free ports
     const [ownerId, setOwnerId] = useState<number | null>(null);
-    const offerSwr = useApi<PoolOffer>(accountSwr.data && !isFull ? `/gmadmin/plans${ownerId ? `?owner=${ownerId}` : ''}` : null, { keepPreviousData: true });
-    const offer = offerSwr.data;
-    //extra pools (a test pool, ones the host gave): the server can be made in one of them
-    const poolsSwr = usePools();
-    const pools = !isFull && !ownerId ? poolsSwr.data : undefined;
-    const [poolPick, setPoolPick] = useState('main');
+    const plansSwr = useApi<PlansResp>(accountSwr.data ? `/gmadmin/plans${ownerId ? `?owner=${ownerId}` : ''}` : null, { keepPreviousData: true });
+    const plans = plansSwr.data;
     //Add a host server (Host area → Host servers): no pool, any node, people who can help with it
     const hostMode = isFull && new URLSearchParams(search).get('host') === '1';
     const [helpers, setHelpers] = useState<Helper[]>([]);
-    const picked = leftIn(pools, poolPick);
-    const pickedPool = picked?.pool ?? null;
-    const pool = offer?.pool ?? null;
+    const [where, setWhere] = useState<Where>({ poolId: null, port: '', nodeId: null });
+    const pickedPool = plans?.pools.find((p) => p.id === where.poolId) ?? null;
+    //the host's own servers and the host account's: on a node, no pool (unless the host picks one of its pools)
+    const noPool = hostMode || (isFull && !pickedPool);
     const [recipe, setRecipe] = useState<RecipeInfo | null>(null);
     const [picks, setPicks] = useState<Record<string, SlotPick>>({});
-    const [classId, setClassId] = useState<number | ''>('');
     const [game, setGame] = useState<Game | null>(null);
     const [name, setName] = useState('');
     const [memory, setMemory] = useState<number | null>(0);
     const [disk, setDisk] = useState<number | null>(0);
     const [cpu, setCpu] = useState('0');
     const [image, setImage] = useState('');
-    const [nodeId, setNodeId] = useState<number | ''>('');
     const [startAfter, setStartAfter] = useState(true);
     const [env, setEnv] = useState<Record<string, string>>({});
     const [busy, setBusy] = useState(false);
     const recipes = useApi<RecipeInfo[]>('/gmadmin/recipes').data ?? [];
     const nodes = (nodesSwr.data ?? []).filter((n) => n.acceptsNew);
+    const nodeId = noPool ? where.nodeId ?? '' : '';
 
     const pick = async (picked: PickableGame, withRecipe: RecipeInfo | null = null) => {
         let g: Game = picked;
@@ -267,8 +258,8 @@ export default function NewServerPage() {
     }, [wantRecipe, recipes, games]);
     const gameRecipes = game ? recipes.filter((r) => r.game.uuid === game.uuid) : [];
     //what is left of the pool (RAM only counts while a server runs)
-    const left = (k: 'memory' | 'disk') => pickedPool ? picked![k] : pool && pool.limits[k] !== null ? Math.max(0, pool.limits[k]! - pool.used[k]) : null;
-    const leftWhere = pickedPool ? (pickedPool.kind === 'test' ? 'in your test pool' : `in ${pickedPool.label}`) : 'in your pool';
+    const left = (k: 'memory' | 'disk') => pickedPool && pickedPool.size[k] !== null ? Math.max(0, pickedPool.size[k]! - pickedPool.used[k]) : null;
+    const leftWhere = pickedPool ? `in ${pickedPool.label}` : '';
 
     const create = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -276,8 +267,9 @@ export default function NewServerPage() {
         setBusy(true);
         const out = await act<{ id: string }>('POST', '/gmadmin/servers/add', {
             where: 'node', name, gameId: game.id, memory, disk, cpu: Number(cpu) || 0, image,
-            environment: env, nodeId: nodeId || undefined, startOnCompletion: startAfter, recipe: recipe?.id,
-            ownerId: ownerId ?? undefined, classId: classId || undefined, poolId: pickedPool ? pickedPool.id : undefined,
+            environment: env, nodeId: noPool ? where.nodeId || undefined : undefined, startOnCompletion: startAfter, recipe: recipe?.id,
+            ownerId: ownerId ?? undefined, poolId: !hostMode && pickedPool ? pickedPool.id : undefined,
+            ports: where.port && where.port !== 'own' ? [Number(where.port)] : undefined, ownIp: where.port === 'own' || undefined,
             hostOwned: hostMode || undefined, helpers: hostMode ? helpers : undefined,
             folders: recipe?.slots?.length ? picks : undefined,
         }, 'Server created, it is installing now.');
@@ -287,22 +279,26 @@ export default function NewServerPage() {
     };
 
     const fmt = (mb: number | null) => mb ? (mb >= 1024 ? `${+(mb / 1024).toFixed(1)} GB` : `${mb} MB`) : mb === 0 ? '0 MB' : 'no limit';
-    const nodeName = nodeId ? nodes.find((n) => n.id === nodeId)?.name : null;
+    const nodeName = pickedPool ? pickedPool.node?.name : nodeId ? nodes.find((n) => n.id === nodeId)?.name : null;
 
     if (accountSwr.isLoading || gamesSwr.isLoading || nodesSwr.isLoading) {
         return <div className="flex justify-center py-16 text-muted-foreground"><Loader2Icon className="size-6 animate-spin" /></div>;
     }
     if (!game) {
-        const tab = new URLSearchParams(search).get('tab') === 'apps' ? 'apps' : 'games';
+        const t0 = new URLSearchParams(search).get('tab');
+        const tab = t0 === 'apps' ? 'apps' : t0 === 'recipes' && !hostMode ? 'recipes' : 'games';
         return <>
             {hostMode && <Link href="/host/servers" className="self-start text-sm text-muted-foreground inline-flex gap-1.5 items-center hover:text-foreground"><ChevronLeftIcon className="size-4" />Host servers</Link>}
-            <PageHeading title={hostMode ? 'Add a host server' : 'Add server'} sub={hostMode ? 'Games, apps and recipes, the same as Add server. No pool: you set the size.' : pool ? (pools?.pools.some((p) => p.kind === 'test') ? 'Pick a game or an app. It is made from your pool or your test pool.' : pools?.pools.length ? 'Pick a game or an app. It is made from one of your pools.' : 'Pick a game or an app. It is made from your pool.') : 'Pick a game or an app.'} />
-            {pool && <PoolCard pool={pool} />}
-            <ExtraPoolCards d={pools} />
-            {offer?.blocked && <div className="rounded-xl border border-amber-800 bg-amber-950/60 p-4 text-sm" role="alert">{offer.blocked}</div>}
-            <Segmented label="Add" value={tab} onChange={(t) => setLocation(`/servers/new${t === 'apps' ? '?tab=apps' : ''}${hostMode ? `${t === 'apps' ? '&' : '?'}host=1` : ''}`)}
-                options={[{ id: 'games', label: 'Games' }, { id: 'apps', label: 'Apps' }]} />
-            {tab === 'apps' ? <AppStorePicker host={hostMode} /> : !isFull && !accountSwr.data?.canCreate ? (
+            <PageHeading title={hostMode ? 'Add a host server' : 'Add server'} sub={hostMode ? 'Games, apps and recipes, the same as Add server. No pool: you set the size.' : 'Pick a game or an app.'} />
+            {!isFull && plans && !plans.pools.length && (
+                <div className="rounded-xl border bg-card p-4 flex gap-3 items-center flex-wrap" data-testid="no-pool">
+                    <span className="text-sm flex-1 min-w-[220px]"><b>You don't have a pool yet.</b> Servers and apps are made in a pool{plans.shop ? ': pick one in the shop.' : '. Ask the host for one.'}</span>
+                    {plans.shop && <Button asChild><Link href="/shop">Open the shop</Link></Button>}
+                </div>
+            )}
+            <Segmented label="Add" value={tab} onChange={(t) => setLocation(`/servers/new${t === 'apps' ? '?tab=apps' : t === 'recipes' ? '?tab=recipes' : ''}${hostMode ? `${t === 'games' ? '?' : '&'}host=1` : ''}`)}
+                options={[{ id: 'games', label: 'Games' }, { id: 'apps', label: 'Apps' }, ...(!hostMode ? [{ id: 'recipes' as const, label: 'From a recipe' }] : [])]} />
+            {tab === 'apps' ? <AppStorePicker host={hostMode} /> : tab === 'recipes' ? <PoolRecipePicker /> : !isFull && !accountSwr.data?.canCreate ? (
                 <div className="rounded-xl border bg-card p-6 text-sm">Your account can't make servers here. Ask the host.</div>
             ) : isFull && !nodes.length ? (
                 <NoNodeCard onAdded={() => nodesSwr.mutate()} />
@@ -317,28 +313,14 @@ export default function NewServerPage() {
                 <ChevronLeftIcon className="size-4" />{hostMode ? 'Add a host server' : 'Add server'}
             </button>
             <PageHeading title={recipe?.name ?? game.name} sub={recipe ? `${game.name} · ${recipe.description}` : game.description} />
-            {pool && <PoolCard pool={pool} />}
-            <ExtraPoolCards d={pools} />
             <Section title="Server">
                 <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
                     <Field label="Name">
                         <Input aria-label="Name" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} required />
                     </Field>
-                    {offer && offer.owners.length > 1 && <Field label="Whose pool">
-                        <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={ownerId ?? ''} onChange={(e) => { setOwnerId(e.target.value ? Number(e.target.value) : null); setClassId(''); }}>
-                            {offer.owners.map((o, i) => <option key={o.id} value={i === 0 ? '' : o.id}>{i === 0 ? 'Mine' : `${o.username}'s (shared with you)`}</option>)}
-                        </select>
-                    </Field>}
-                    <PoolSelect d={pools} value={poolPick} onChange={setPoolPick} />
-                    {offer && offer.classes.length > 1 && !pickedPool?.classId && <Field label="Nodes">
-                        <select aria-label="Nodes" className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={classId || offer.classes[0].id} onChange={(e) => setClassId(Number(e.target.value))}>
-                            {offer.classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                        </select>
-                    </Field>}
-                    {isFull && <Field label="Node">
-                        <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={nodeId} onChange={(e) => setNodeId(e.target.value ? Number(e.target.value) : '')}>
-                            <option value="">Picked for you</option>
-                            {nodes.map((n) => <option key={n.id} value={n.id}>{n.local ? 'This machine' : n.name}</option>)}
+                    {plans && plans.owners.length > 1 && <Field label="Whose pool">
+                        <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={ownerId ?? ''} onChange={(e) => setOwnerId(e.target.value ? Number(e.target.value) : null)}>
+                            {plans.owners.map((o, i) => <option key={o.id} value={i === 0 ? '' : o.id}>{i === 0 ? 'Mine' : `${o.username}'s (shared with you)`}</option>)}
                         </select>
                     </Field>}
                     {Object.keys(game.images).length > 1 && (
@@ -357,6 +339,7 @@ export default function NewServerPage() {
             {recipe?.slots?.length ? (
                 <RecipeFolders slots={recipe.slots} fixed={recipe.fixed ?? {}} forApp={false} isHost={isFull} who="the server" value={picks} onChange={setPicks} />
             ) : null}
+            {plans && <WherePicker plans={plans} game={game} hostMode={hostMode} isFull={isFull} value={where} onChange={setWhere} />}
             <Section title="Resources">
                 <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
                     <Field label="RAM" hint={<>{left('memory') !== null && <>{fmt(left('memory'))} left {leftWhere}. </>}{capFirst(minText(game.minimums.memory, game.measured?.memory))}.</>}>
@@ -369,7 +352,7 @@ export default function NewServerPage() {
                         <Input inputMode="numeric" value={cpu} onChange={(e) => setCpu(e.target.value.replace(/\D/g, ''))} />
                     </Field>
                 </div>
-                {pickedPool?.endsAt && <p className="text-xs text-muted-foreground m-0">Made in {pickedPool.kind === 'test' ? 'the test pool' : `"${pickedPool.label}"`}: deleted when it ends, unless you move it to your pool first.</p>}
+                {pickedPool?.endsAt && <p className="text-xs text-muted-foreground m-0">Made in "{pickedPool.label}": deleted when the pool ends ({new Date(pickedPool.endsAt).toLocaleDateString()}).</p>}
             </Section>
             {hostMode && <HostHelpers value={helpers} onChange={setHelpers} />}
             {game.variables.some((v) => v.userViewable) && (
@@ -383,7 +366,7 @@ export default function NewServerPage() {
                         <b>{name || game.name}</b> · {game.name}{nodeName ? ` on ${nodeName}` : ''} · {fmt(memory)} RAM · {fmt(disk)} storage
                     </div>
                 )}
-                <Button type="submit" disabled={busy} className={hostMode ? 'bg-amber-500 hover:bg-amber-400 text-amber-950' : ''}>{busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}{hostMode ? 'Make host server' : 'Make server'}</Button>
+                <Button type="submit" disabled={busy || (!noPool && !pickedPool)} className={hostMode ? 'bg-amber-500 hover:bg-amber-400 text-amber-950' : ''}>{busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}{hostMode ? 'Make host server' : 'Make server'}</Button>
             </div>
         </form>
     );

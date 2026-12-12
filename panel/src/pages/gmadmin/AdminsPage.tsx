@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { txToast } from "@/components/TxToaster";
 import { act, api, formatMb, useApi, type PoolInfo } from "@/pages/hosting/api";
-import type { NodeClass, PoolFull } from "@/pages/billing/PoolCard";
+import type { Pool } from "@/pages/pools/poolsApi";
 import { ConfirmButton, Empty, Field, PageTitle, SizeInput, copyText } from "@/pages/hosting/bits";
 import { cn } from "@/lib/utils";
 import { StackTable } from "@/components/gm/bits";
@@ -26,10 +26,10 @@ type AdminRow = {
     discordId: string;
     permissions: string[];
     servers: Record<string, string[]> | null;
-    pool: (PoolInfo & { canCreate: boolean }) | null;
+    pool: { canCreate: boolean, pools: Pool[] } | null;
     billing: {
         userId: number, credits: number | null, email: string | null, emailChecked: boolean,
-        pool: PoolFull, classes: NodeClass[], roles: { id: number, name: string, color: string, system: string | null }[],
+        roles: { id: number, name: string, color: string, system: string | null }[],
     } | null;
 };
 type Limits = { memory?: number | null, disk?: number | null, cpu?: number | null, ports?: number | null, servers?: number | null };
@@ -42,7 +42,7 @@ type AdminsResp = {
     myPermissions: string[];
     myServers: Record<string, string[]> | null;
     /** hosting on: accounts have pools */
-    hosting: { defaults: Limits, emailReady: boolean, mode: 'tiers' | 'units', tiers: { id: number, name: string }[] } | null;
+    hosting: { defaults: Limits, emailReady: boolean } | null;
 };
 
 /** The legacy admin actions answer with { type, message } */
@@ -112,17 +112,8 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
     const [scope, setScope] = useState<'all' | 'some'>(editing?.servers || editorLimited ? 'some' : 'all');
     const [servers, setServers] = useState<Record<string, string[]>>(editing?.servers ?? {});
     const [saving, setSaving] = useState(false);
-    //hosting: if they can make servers, and their pool: a tier, the size they bought per unit, or its own size
-    const acPool = editing?.billing?.pool;
-    const startPool: Limits = acPool?.limits ?? editing?.pool?.limits ?? data.hosting?.defaults ?? {};
+    //hosting: if they can make servers (their pools are given on Host area → Accounts → Pools)
     const [canCreate, setCanCreate] = useState(editing?.pool?.canCreate ?? true);
-    const [limits, setLimits] = useState<Limits>(startPool);
-    const tiers = data.hosting?.mode === 'tiers' ? data.hosting.tiers : [];
-    const startKind = !acPool || acPool.kind === 'own' || acPool.kind === 'open' ? (tiers.length || data.hosting?.mode === 'units' ? (acPool?.kind === 'own' ? 'own' : isNew ? (tiers[0] ? `t${tiers[0].id}` : 'units') : 'own') : 'own')
-        : acPool.kind === 'tier' ? `t${acPool.tierId}` : 'units';
-    const [poolKind, setPoolKind] = useState<string>(startKind);
-    const startClasses = Object.fromEntries((editing?.billing?.classes ?? []).filter((c) => !c.included).map((c) => [c.id, !!c.has]));
-    const [classes, setClasses] = useState<Record<number, boolean>>(startClasses);
     //email: the host can type it and say it's checked (no link needed)
     const [email, setEmail] = useState(editing?.billing?.email ?? '');
     const [emailChecked, setEmailChecked] = useState(editing?.billing?.emailChecked ?? false);
@@ -149,11 +140,7 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
         const out = await adminAction(isNew ? 'add' : 'edit', body);
         if (out && data.hosting && data.isFullAdmin && !isAll) {
             try {
-                //only what changed: giving a tier again would end what they paid for
-                const poolPart = poolKind === 'own' ? (poolKind !== startKind || JSON.stringify(limits) !== JSON.stringify(startPool) ? { limits } : {})
-                    : poolKind === startKind ? {} : poolKind === 'units' ? { free: true } : { tierId: Number(poolKind.slice(1)) };
-                const classPart = JSON.stringify(classes) !== JSON.stringify(startClasses) ? { classes } : {};
-                const r = await api<any>('POST', '/gmadmin/admins/hosting', { name: body.name, canCreate, ...poolPart, ...classPart });
+                const r = await api<any>('POST', '/gmadmin/admins/hosting', { name: body.name, canCreate });
                 if (r?.error) throw new Error(r.error);
             } catch (error) {
                 txToast.error({ title: 'Pool not saved', msg: (error as Error).message });
@@ -263,59 +250,7 @@ function AdminDialog({ data, editing, open, onOpenChange, onSaved }: {
                                 <Checkbox checked={canCreate} onCheckedChange={(c) => setCanCreate(c === true)} data-testid="pool-can-create" />
                                 Can make their own servers and apps on the nodes, from this pool
                             </label>
-                            {(tiers.length > 0 || data.hosting.mode === 'units') && (
-                                <div className="grid gap-3 sm:grid-cols-2">
-                                    <Field label={data.hosting.mode === 'units' ? 'Size' : 'Tier'} hint="Or set its own size below.">
-                                        <select className="h-10 rounded-md border bg-background px-3 text-sm" value={poolKind} data-testid="pool-tier" onChange={(e) => setPoolKind(e.target.value)}>
-                                            {tiers.map((t) => <option key={t.id} value={`t${t.id}`}>{t.name}</option>)}
-                                            {data.hosting.mode === 'units' && <option value="units">{acPool?.kind === 'units' && acPool.paid ? 'What they bought (per unit)' : 'The free pool'}</option>}
-                                            <option value="own">Its own size</option>
-                                        </select>
-                                    </Field>
-                                    <Field label="Paid until">
-                                        <Input disabled value={poolKind !== startKind ? '—' : acPool?.paid?.source === 'host' || acPool?.kind === 'own' ? 'Given by you: no end.' : acPool?.paid?.until ? new Date(acPool.paid.until).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : acPool?.paid?.period === 'external' ? 'Paid elsewhere' : 'Nothing to pay'} />
-                                    </Field>
-                                </div>
-                            )}
-                            {poolKind === 'own' && (
-                                <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,140px),1fr))]">
-                                    <Field label="RAM"><SizeInput value={limits.memory ?? null} allowEmpty placeholder="No limit" onChange={(v) => setLimits({ ...limits, memory: v })} /></Field>
-                                    <Field label="Storage"><SizeInput value={limits.disk ?? null} allowEmpty placeholder="No limit" onChange={(v) => setLimits({ ...limits, disk: v })} /></Field>
-                                    <Field label="CPU (%)">
-                                        <Input inputMode="numeric" placeholder="No limit" value={limits.cpu ?? ''}
-                                            onChange={(e) => setLimits({ ...limits, cpu: e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')) })} />
-                                    </Field>
-                                    <Field label="Ports">
-                                        <Input inputMode="numeric" placeholder="No limit" value={limits.ports ?? ''} data-testid="pool-ports"
-                                            onChange={(e) => setLimits({ ...limits, ports: e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')) })} />
-                                    </Field>
-                                    <Field label="Servers and apps">
-                                        <Input inputMode="numeric" placeholder="No limit" value={limits.servers ?? ''} data-testid="pool-servers"
-                                            onChange={(e) => setLimits({ ...limits, servers: e.target.value === '' ? null : Number(e.target.value.replace(/\D/g, '')) })} />
-                                    </Field>
-                                </div>
-                            )}
-                            {acPool && (
-                                <p className="text-xs text-muted-foreground m-0">
-                                    Using now: {formatMb(acPool.used.memory)} RAM, {formatMb(acPool.used.disk)} storage, {acPool.used.servers} server{acPool.used.servers === 1 ? '' : 's'} and apps.
-                                </p>
-                            )}
-                        </Card>
-                    )}
-
-                    {data.hosting && data.isFullAdmin && !isAll && editing?.billing && editing.billing.classes.length > 1 && (
-                        <Card className="p-4 grid gap-3" data-testid="class-editor">
-                            <div className="text-sm font-medium">Node classes</div>
-                            <div className="flex gap-4 flex-wrap">
-                                {editing.billing.classes.map((c) => (
-                                    <label key={c.id} className="flex items-center gap-2 text-sm" data-class={c.name}>
-                                        <Checkbox checked={c.included || !!classes[c.id]} disabled={c.included}
-                                            onCheckedChange={(v) => setClasses({ ...classes, [c.id]: v === true })} />
-                                        {c.name}
-                                    </label>
-                                ))}
-                            </div>
-                            <p className="text-xs text-muted-foreground m-0">Ticked here: given by you, free.</p>
+                            <p className="text-xs text-muted-foreground m-0">Pools are given on Host area → Accounts → the account → Pools.{editing?.pool?.pools.length ? ` They have ${editing.pool.pools.map((p) => p.label).join(', ')}.` : ''}</p>
                         </Card>
                     )}
 
@@ -356,7 +291,7 @@ const accessText = (a: AdminRow, servers: AdminsResp['servers']) => {
 /** What an account is: the host (everything), the owner of servers, or an admin on some servers */
 const roleOf = (a: AdminRow) => a.master || a.permissions.includes('all_permissions')
     ? 'Host'
-    : a.pool && a.pool.used.servers > 0 ? 'Server owner' : 'Server admin';
+    : a.pool && a.pool.pools.some((p) => p.used.items > 0) ? 'Server owner' : 'Server admin';
 
 export default function AdminsPage({ embedded }: { embedded?: boolean }) {
     const swr = useApi<AdminsResp>('/gmadmin/admins');
@@ -418,13 +353,13 @@ export default function AdminsPage({ embedded }: { embedded?: boolean }) {
                                                         ? 'inline-flex text-xs font-semibold px-2.5 py-[3px] rounded-full bg-amber-950 text-amber-300'
                                                         : 'inline-flex text-xs font-semibold px-2.5 py-[3px] rounded-full bg-secondary text-foreground'}>{role}</span>}
                                             </td>
-                                            <td className="p-2.5">{role === 'Host' ? 'All' : a.pool?.used.servers ?? 0}</td>
+                                            <td className="p-2.5">{role === 'Host' ? 'All' : a.pool?.pools.reduce((n, p) => n + p.used.items, 0) ?? 0}</td>
                                             <td className="p-2.5">{a.billing && role !== 'Host'
-                                                ? <span className="whitespace-nowrap">{a.billing.pool.name}{a.billing.pool.classes.length > 1 ? ` · ${a.billing.pool.classes.slice(1).join(', ')}` : ''}</span>
+                                                ? <span className="whitespace-nowrap">{a.pool?.pools.length ? a.pool.pools.map((p) => p.plan || p.label).join(', ') : 'No pool'}</span>
                                                 : role === 'Server admin' ? accessText(a, data.servers) : '—'}</td>
                                             <td className="p-2.5 whitespace-nowrap">{a.billing ? <>
                                                 {a.billing.credits !== null ? <Cr n={a.billing.credits} /> : '—'}
-                                                {a.billing.pool.paid?.status === 'unpaid' && <span className="text-amber-300 text-xs"> · not paid</span>}
+                                                {a.pool?.pools.some((p) => p.status === 'paused') && <span className="text-amber-300 text-xs"> · paused</span>}
                                             </> : '—'}</td>
                                             <td className="p-2.5">
                                                 <div className="flex gap-1.5 justify-end">

@@ -64,8 +64,8 @@ The zip can have these files at its root or inside one folder.
 - `main`: *(optional)* The entry file. Without it, the plugin can still ship pages and a Lua addon.
 - `pages`: *(optional)* Panel pages. Each becomes a link in the server sidebar and opens at `/plugin/<id>/<pageId>`.
 - `games`: *(optional)* A list of games the plugin is for: a game's name in the game library (like `"Garrys Mod"`) or a game adapter id (like `"gmod"`). On servers of other games it doesn't run and its pages don't show. Leave it out for every server.
-- `global`: *(optional)* `true`: the extension runs once for all of gmAdmin instead of once per server. Use it for things about accounts and payments. Global extensions can have public addresses (`registerHook`) and get `api.payments`.
-- A page's `place`: *(optional)* `"credits"` links the page from **Host area → Payments** (for a global extension's settings) instead of the server's menu. The page tells its frame how tall it is by itself.
+- `global`: *(optional)* `true`: the extension runs once for all of gmAdmin instead of once per server. Use it for things about accounts, the shop, tunnels and apps. Global extensions can have public addresses (`registerHook`) and get `api.payments`, `api.shop`, `api.tunnels`, `api.discord` and `api.players`.
+- A page's `place`: *(optional)* `"credits"` keeps a global extension's settings page out of the server's menu: it opens from its card in **Host area → Extensions** (Settings). The page tells its frame how tall it is by itself.
 - `gmodAddon`: *(optional)* A folder that gmAdmin copies to `garrysmod/addons/gmadmin_plugin_<id>` every time the server starts (and removes when the plugin is disabled or removed).
 
 
@@ -106,6 +106,11 @@ exports.register = (api) => {
 | `api.map.setWaypoint(netid, point)` | Sets a player's waypoint (`{ x, y, z, label }`, or `null` to clear it). The game gets it right away (Lua hook `gmAdmin_WaypointChanged`, source `plugin:<id>`), so Teleport: Waypoint goes there. |
 | `api.map.onWaypoint(handler)` | `handler(netid, point, source)` runs when any waypoint changes (`point` is `null` when cleared). Returns a function that stops it; it stops by itself when the plugin unloads. |
 | `api.registerGameAdapter(adapter)` | Adds another game (see below). |
+| `api.shop` | *(global)* The shop by part: `payments.register(gateway)` (a way to pay at checkout, see below), `payments.orderPaid/orderFailed/renewed/renewFailed`, `on(fn)` (shop events), `settings()`, `money(cents)`. |
+| `api.tunnels.register({ id, name, carries, make, remove, hint? })` | *(global)* A way to reach servers, apps and gmAdmin. `carries`: `['tcp', 'udp', 'http']` (some of them). `make(target)` makes or updates the tunnel and returns `{ address }` (`https://…` for a page, `host:port` for TCP/UDP); `remove(target)` removes it. `target` is `{ key, nodeId, port, proto, name, hostname? }`. The host turns it on per node (Nodes → Ways to reach it); then it shows on Address pages and in Settings → Reach gmAdmin from anywhere. |
+| `api.discord.register({ key, label, hint?, forApps?(app) })`, `api.discord.send(appId, key, text)` | *(global)* Something more the Discord bot can send for apps: it shows on an app's Discord page → More (only for apps `forApps({ id, name, storeId })` says yes to), and `send` posts it only when the app's owner turned it on. |
+| `api.players.check(appId, who)`, `api.players.saw(appId, who)` | *(global)* For apps without Sign in with gmAdmin: may this account use the app (`{ allowed, known, why }`: banned, allow list), and add someone to its Players. |
+| `api.ui.register({ where: 'host', id, label })` | A link to one of the extension's pages on its card in Host area → Extensions. |
 | `api.onShutdown(handler)` | Runs when the plugin is disabled, reloaded or removed, or gmAdmin stops. Clear timers here. |
 
 Plugins can `require()` Node's built-in modules and anything they bundle in their folder.
@@ -113,24 +118,44 @@ Plugins can `require()` Node's built-in modules and anything they bundle in thei
 
 ## Payment extensions
 
-Payments, credits and invoices are kept by **Paymenter** (Host area → Payments, see [hosting.md](hosting.md#pricing-one-pool-per-account-payments-and-node-classes)). A new way to pay is best made as a Paymenter gateway extension (or like gmAdmin's Ko-fi extension for Paymenter, in `recipes/files/paymenter/extensions/Others/Kofi`). A global gmAdmin extension (`"global": true`) can still take a payment service's webhook and add credits in Paymenter:
+The shop (Host area → Shop, see [hosting.md](hosting.md#the-shop)) takes payments with Stripe, PayPal and the credits wallet. A global extension (`"global": true`) adds more:
+
+**A way to pay at checkout** (like Mollie):
 
 ```js
 exports.register = (api) => {
-    //the payment service calls this address (no login): POST /plugins/<id>/hook/webhook
-    api.registerHook('POST', 'webhook', async (req) => {     // req: { body, rawBody, query, headers, ip }
-        const p = JSON.parse(req.body.data);
-        const account = api.payments.findAccount({ email: p.email, text: p.message });   // or { discordId }, { code }
-        const credits = await api.payments.creditsFor(Number(p.amount), p.currency);    // null: no rate for it
-        if (!account || credits === null) return { ok: false };
-        await api.payments.addCredits(account.id, credits, { what: `Payment ${p.amount}`, ref: p.id });   // false if this ref was counted before; throws without Paymenter
+    api.shop.payments.register({
+        id: 'mollie', name: 'Mollie', takes: 'money',          // or 'credits'
+        ready: () => !!settings.key,
+        //an order to pay: either paid now ({ paid: true, ref }), or an address to send the buyer to ({ redirect })
+        //order: { id, what, amount (cents), credits, … }; o: { user, returnUrl, renews, period }
+        checkout: async (order, o) => ({ redirect: await makePayment(order, o.returnUrl) }),
+        charge: async (sub, amount, what) => true,             // optional: a renewal, for gateways that don't renew by themselves
+        cancel: async (sub) => { /* … */ },                    // optional
+        refund: async (order) => { /* … */ },                  // optional: Refund in Orders
+    });
+    //the payment service says it's paid: POST /plugins/<id>/hook/webhook (no login)
+    api.registerHook('POST', 'webhook', async (req) => {
+        const p = await checkWithService(req.body.id);         // never trust the body alone
+        if (p.status === 'paid') api.shop.payments.orderPaid(Number(p.metadata.order), p.id);
         return { ok: true };
     });
-    api.log('Paste this address in the payment service:', api.hookUrl('webhook'));
 };
 ```
 
-`api.payments` also has `plans()`, `settings()` (what credits are called, the currency and rate), `currency()` and `money(amount, currency)` (a payment as text, with the host's currency next to it when it differs: "£5.00 (DKK 44.81)"). A global extension's page with `"place": "credits"` is linked on **Host area → Payments**.
+**Credits from a service without a checkout** (like Ko-fi): find the account and put credits in its wallet; what can't be matched waits in Shop → Ways to pay → Payments not matched.
+
+```js
+api.registerHook('POST', 'webhook', async (req) => {
+    const p = JSON.parse(req.body.data);
+    const account = api.payments.findAccount({ email: p.email, text: p.message });   // or { discordId }, { code }
+    if (!account) { api.payments.unmatched({ from: p.from_name, contact: p.email, paid: `${p.amount} ${p.currency}`, reason: 'No account has that email', gives: { credits: 500 }, ref: p.message_id }); return { ok: true }; }
+    await api.payments.addCredits(account.id, 500, { what: `Ko-fi ${p.amount}`, ref: p.message_id });   // false if this ref was counted before
+    return { ok: true };
+});
+```
+
+`api.payments` also has `settings()` (the currency, and what credits are called), `money(cents)`, `credits(n)`, `balance(accountId)`, `order(id)` and `on(fn)` (shop events: paid, renewed, changed, failed, cancelled, refunded, credits).
 
 ## Pages
 

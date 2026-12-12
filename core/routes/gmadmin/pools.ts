@@ -1,16 +1,11 @@
 const modulename = 'WebServer:Pools';
-import consoleFactory from '@lib/console';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { hostingUserFor } from '@modules/Hosting/accounts';
-import { one } from '@modules/Hosting/db';
+import { all, one } from '@modules/Hosting/db';
 import { UserError } from '@modules/Hosting/servers';
-import { chooseTier, chooseUnits, poolPublicOf } from '@modules/Hosting/pools';
-import {
-    askTestPool, cancelPool, getExtraPool, moveToPool, poolsOf, testInfo, upgradeFor, withdrawTestRequest,
-} from '@modules/Hosting/extraPools';
+import { assignPort, getPool, poolPorts, poolPublic, poolsOfUser, type ItemKind } from '@modules/Hosting/nodePools';
 import { acceptTransfer, checkTransfer, dropTransfer, startTransfer, transfersOf } from '@modules/Hosting/transfers';
-import { PERIODS, type Period } from '@modules/Hosting/billing';
-const console = consoleFactory(modulename);
+import { shareAllows } from '@modules/Hosting/shares';
 
 const meOf = (ctx: AuthedCtx) => hostingUserFor(ctx.admin.name, ctx.admin.isFullAdmin);
 const body = (ctx: AuthedCtx) => (ctx.request.body ?? {}) as any;
@@ -19,94 +14,159 @@ const wrap = (fn: (ctx: AuthedCtx) => Promise<unknown> | unknown) => async (ctx:
         const out = await fn(ctx);
         return ctx.send(out ?? { success: true });
     } catch (error) {
-        if (error instanceof UserError) return ctx.send({ error: error.message, ...((error as any).upgrade ? { upgrade: (error as any).upgrade } : {}), ...((error as any).needs ? { needs: (error as any).needs } : {}) });
-        console.error(`${(error as Error).message}`);
+        if (error instanceof UserError) return ctx.send({ error: error.message });
+        console.error(`${modulename}: ${(error as Error).message}`);
         return ctx.send({ error: (error as Error).message });
     }
 };
-/** A server (its gmAdmin id or uuid) or app (uuid) of the account */
-const itemOf = (kind: string, id: string) => {
-    if (kind === 'server') return one<{ id: number }>('SELECT id FROM servers WHERE gm_server_id = ? OR uuid = ?', id, id);
-    if (kind === 'app') return one<{ id: number }>('SELECT id FROM apps WHERE uuid = ?', id);
-    return undefined;
+/** A pool this person may look at: their own, or an owner's who shares billing with them */
+const poolFor = (ctx: AuthedCtx, id: unknown) => {
+    const p = getPool(Number(id));
+    const me = meOf(ctx);
+    if (!p || (p.user_id !== me.id && !ctx.admin.isFullAdmin && !shareAllows(p.user_id, me.id, 'billing'))) throw new UserError('That pool isn\'t yours.');
+    return p;
 };
 
-/** GET /gmadmin/pools: the account's main pool, its extra pools, the test pool it can ask for, transfers */
+/** GET /gmadmin/pools: your pools (one per node), what each uses, its ports, own IP and SQL server */
 export const poolsGet = wrap((ctx) => {
     const me = meOf(ctx);
-    return { main: poolPublicOf(me), pools: poolsOf(me), test: testInfo(me), transfers: transfersOf(me) };
+    return { pools: poolsOfUser(me.id).map(poolPublic), transfers: transfersOf(me) };
 });
-
-/** POST /gmadmin/pools/test: ask for a test pool {memory, disk, cpu, servers, days}; DELETE: take the request back */
-export const poolsTestAsk = wrap(async (ctx) => {
-    const out = await askTestPool(meOf(ctx), body(ctx));
-    ctx.admin.logAction('Asked for a test pool.');
-    return out;
+/** GET /gmadmin/pools/:id/ports: the pool's ports, and what uses each; the servers and apps in it to give one to */
+export const poolPortsGet = wrap((ctx) => {
+    const p = poolFor(ctx, (ctx as any).params.id);
+    return {
+        pool: poolPublic(p), ports: poolPorts(p),
+        items: [
+            ...all<{ id: number, name: string }>('SELECT id, name FROM servers WHERE pool_id = ? ORDER BY name COLLATE NOCASE', p.id).map((x) => ({ kind: 'server', ...x })),
+            ...all<{ id: number, name: string }>('SELECT id, name FROM apps WHERE pool_id = ? ORDER BY name COLLATE NOCASE', p.id).map((x) => ({ kind: 'app', ...x })),
+        ],
+    };
 });
-export const poolsTestWithdraw = wrap((ctx) => withdrawTestRequest(meOf(ctx)));
-
-/** POST /gmadmin/pools/:id/cancel: a pool it pays for ends at its next payment */
-export const poolsCancel = wrap((ctx) => {
-    const p = getExtraPool(Number((ctx as any).params.id));
-    if (!p) throw new UserError('No such pool.');
-    cancelPool(meOf(ctx), p);
-    return { success: true };
-});
-
 /**
- * POST /gmadmin/pools/move: {kind: server|app, id, poolId (null: the main pool), keep?, upgrade?: {tierId, period} | {units}}
- * Moves a server or app to another of the account's pools; with upgrade, the main pool is upgraded first.
+ * PUT /gmadmin/pools/:id/ports/:alloc {to: {kind, id} | null, notes}: gives a port to another server or app in the pool
+ * (both restart), frees it, or changes its notes
  */
-export const poolsMove = wrap(async (ctx) => {
-    const me = meOf(ctx);
+export const poolPortSet = wrap(async (ctx) => {
+    const p = poolFor(ctx, (ctx as any).params.id);
+    if (p.user_id !== meOf(ctx).id && !ctx.admin.isFullAdmin) throw new UserError('Only the pool\'s owner changes its ports.');
+    const alloc = Number((ctx as any).params.alloc);
     const b = body(ctx);
-    const item = itemOf(String(b.kind), String(b.id ?? ''));
-    if (!item) throw new UserError('Not found.');
-    const poolId = b.poolId === null || b.poolId === undefined || b.poolId === 'main' ? null : Number(b.poolId);
-    //an upgrade is bought on the billing site first
-    if (b.upgrade) throw new UserError('Upgrade on the billing site first (Credits & billing → Upgrade), then move it.');
-    await moveToPool(meOf(ctx), b.kind, item.id, poolId, { keep: !!b.keep });
-    ctx.admin.logAction(`Moved a ${b.kind} to another pool.`);
-    return { success: true };
+    if (b.notes !== undefined) {
+        const { run } = await import('@modules/Hosting/db');
+        run('UPDATE allocations SET notes = ? WHERE id = ? AND pool_id = ?', String(b.notes).slice(0, 60), alloc, p.id);
+    }
+    if (b.to !== undefined) {
+        const to = b.to ? { kind: (b.to.kind === 'app' ? 'app' : 'server') as ItemKind, id: Number(b.to.id) } : null;
+        const changed = assignPort(p, alloc, to);
+        //both get their new ports: a server through Wings, an app through its agent; then they restart
+        const { applyPorts } = await import('@modules/Hosting/portSync');
+        for (const it of [changed.before, changed.after]) if (it) await applyPorts(it.kind, it.id).catch((error: Error) => console.warn(`${modulename}: ${error.message}`));
+        ctx.admin.logAction(`Gave a port of ${p.label} to ${to ? `${to.kind} ${to.id}` : 'nothing'}.`);
+    }
+    return { ports: poolPorts(getPool(p.id)!) };
 });
-/** GET /gmadmin/pools/upgrade-for?memory=&disk=: the nearest tier (or per-unit size) that fits that much more */
-export const poolsUpgradeFor = wrap((ctx) => upgradeFor(meOf(ctx), {
-    memory: Number(ctx.query.memory ?? 0), disk: Number(ctx.query.disk ?? 0), items: Number(ctx.query.items ?? 1), ports: Number(ctx.query.ports ?? 0),
-}));
 
 //MARK: Transfers
-/** POST /gmadmin/transfers: {kind: server|app|pool|main, id, to, upgrade?: sender|receiver} */
 export const transfersStart = wrap(async (ctx) => {
-    const me = meOf(ctx);
     const b = body(ctx);
-    let id: number | undefined;
-    if (b.kind === 'server' || b.kind === 'app') {
-        const item = itemOf(b.kind, String(b.id ?? ''));
-        if (!item) throw new UserError('Not found.');
-        id = item.id;
-    } else if (b.kind === 'pool') {
-        id = Number(b.id);
-    }
-    const out = await startTransfer(me, { kind: String(b.kind), id, to: String(b.to ?? ''), upgrade: b.upgrade });
-    ctx.admin.logAction(`Started a transfer to ${b.to}.`);
-    return out;
+    const me = meOf(ctx);
+    let id = Number(b.id);
+    if (b.kind === 'server' && typeof b.id === 'string' && !Number(b.id)) id = one<{ id: number }>('SELECT id FROM servers WHERE gm_server_id = ? OR uuid = ?', b.id, b.id)?.id ?? 0;
+    if (b.kind === 'app' && typeof b.id === 'string' && !Number(b.id)) id = one<{ id: number }>('SELECT id FROM apps WHERE uuid = ?', b.id)?.id ?? 0;
+    return startTransfer(me, { kind: String(b.kind), id, to: String(b.to ?? ''), keepAdmin: !!b.keepAdmin });
 });
-/** POST /gmadmin/transfers/:id/accept: {intoPoolId, keepAdmin, period} */
 export const transfersAccept = wrap(async (ctx) => {
     const b = body(ctx);
-    const out = await acceptTransfer(meOf(ctx), Number((ctx as any).params.id), {
-        intoPoolId: b.intoPoolId === undefined || b.intoPoolId === null || b.intoPoolId === 'main' ? null : Number(b.intoPoolId),
-        keepAdmin: !!b.keepAdmin, period: b.period,
-    });
-    ctx.admin.logAction('Accepted a transfer.');
+    return acceptTransfer(meOf(ctx), Number((ctx as any).params.id), { intoPoolId: b.intoPoolId ?? null, keepAdmin: !!b.keepAdmin });
+});
+export const transfersDrop = wrap((ctx) => dropTransfer(meOf(ctx), Number((ctx as any).params.id)));
+export const transfersCheck = wrap((ctx) => {
+    const kind = ctx.query.kind === 'app' ? 'app' : 'server';
+    let id = Number(ctx.query.id);
+    if (!id && kind === 'server') id = one<{ id: number }>('SELECT id FROM servers WHERE gm_server_id = ? OR uuid = ?', String(ctx.query.id), String(ctx.query.id))?.id ?? 0;
+    if (!id && kind === 'app') id = one<{ id: number }>('SELECT id FROM apps WHERE uuid = ?', String(ctx.query.id))?.id ?? 0;
+    return checkTransfer(meOf(ctx), kind, id, String(ctx.query.to ?? ''));
+});
+
+//MARK: A pool's location (moving it to another node)
+/** GET /gmadmin/pools/:id/location: each node it can move to (free, changes the plan, or not possible and why), and how far a move is */
+export const poolLocationGet = wrap(async (ctx) => {
+    const p = poolFor(ctx, (ctx as any).params.id);
+    const { locationChoices, poolMoveState } = await import('@modules/Hosting/moving');
+    const { money, creditsText } = await import('@modules/Hosting/shop');
+    const c = locationChoices(p);
+    return {
+        pool: poolPublic(p), ...c,
+        nodes: c.nodes.map((n) => ({ ...n, priceText: n.price ? (c.sub?.pay === 'credits' ? creditsText(n.price.credits) : money(n.price.price)) : null })),
+        move: poolMoveState(p),
+    };
+});
+/** POST /gmadmin/pools/:id/move {nodeId}: moves it (a plan change first where the host charges for that node) */
+export const poolMove = wrap(async (ctx) => {
+    const p = poolFor(ctx, (ctx as any).params.id);
+    const me = meOf(ctx);
+    if (p.user_id !== me.id && !ctx.admin.isFullAdmin) throw new UserError('Only the pool\'s owner can move it.');
+    const nodeId = Number(body(ctx).nodeId);
+    const { locationChoices, movePool } = await import('@modules/Hosting/moving');
+    const c = locationChoices(p);
+    const choice = c.nodes.find((n) => n.nodeId === nodeId);
+    if (!choice) throw new UserError('No such node.');
+    if (choice.result === 'no') throw new UserError(`It can't move there: ${choice.why}.`);
+    if (choice.result === 'plan' && c.sub) {
+        const { changePlan } = await import('@modules/Hosting/shop');
+        const { hostingConfig } = await import('@modules/Hosting/config');
+        const out = await changePlan(me, c.sub.id, { nodeId, moveTo: nodeId }, `${hostingConfig.peopleUrl().replace(/\/+$/, '')}/account/pools`);
+        ctx.admin.logAction(`Moving the pool ${p.label} to ${choice.name} (plan changed).`);
+        return out;
+    }
+    const out = await movePool(p, nodeId, { userId: me.id, ip: ctx.ip });
+    ctx.admin.logAction(`Moving the pool ${p.label} to ${choice.name}.`);
+    return { done: true, ...out };
+});
+/** PUT /gmadmin/pools/:id {label}: renames it */
+export const poolRename = wrap(async (ctx) => {
+    const p = poolFor(ctx, (ctx as any).params.id);
+    if (p.user_id !== meOf(ctx).id && !ctx.admin.isFullAdmin) throw new UserError('Only the pool\'s owner can rename it.');
+    const label = String(body(ctx).label ?? '').trim().slice(0, 40);
+    if (!label) throw new UserError('Give it a name.');
+    const { run } = await import('@modules/Hosting/db');
+    run('UPDATE pools SET label = ? WHERE id = ?', label, p.id);
+    return { success: true };
+});
+
+//MARK: Pool recipes (several servers set up together)
+/** GET /gmadmin/pool-recipes: the pool recipes offered, and for each of your pools whether it fits */
+export const poolRecipesGet = wrap(async (ctx) => {
+    const me = meOf(ctx);
+    const { listPoolRecipes, loadPoolRecipe, recipeFits, runsOf, runPublic } = await import('@modules/Hosting/poolRecipes');
+    const recipes = await listPoolRecipes();
+    const pools = poolsOfUser(me.id);
+    const fits: Record<string, Record<number, string | null>> = {};
+    for (const r of recipes) {
+        const full = await loadPoolRecipe(r.id);
+        fits[r.id] = Object.fromEntries(pools.map((p) => [p.id, recipeFits(p, full)]));
+    }
+    return { recipes, pools: pools.map(poolPublic), fits, runs: runsOf(me.id).slice(0, 10).map(runPublic) };
+});
+/** POST /gmadmin/pool-recipes/run {recipeId, poolId, answers}: sets it up in that pool */
+export const poolRecipeRun = wrap(async (ctx) => {
+    const b = body(ctx);
+    const me = meOf(ctx);
+    const p = poolFor(ctx, b.poolId);
+    if (p.user_id !== me.id) throw new UserError('That pool isn\'t yours.');
+    const { runPoolRecipe } = await import('@modules/Hosting/poolRecipes');
+    const out = await runPoolRecipe(me, p, String(b.recipeId ?? ''), b.answers ?? {});
+    ctx.admin.logAction(`Setting up the recipe ${b.recipeId} in ${p.label}.`);
     return out;
 });
-/** POST /gmadmin/transfers/:id/drop: declined by the receiver, or taken back by the sender */
-export const transfersDrop = wrap((ctx) => dropTransfer(meOf(ctx), Number((ctx as any).params.id)));
-/** GET /gmadmin/transfers/check?kind=&id=&to=: whether it fits in their pool, and the upgrade it needs if not */
-export const transfersCheck = wrap((ctx) => {
-    const kind = String(ctx.query.kind);
-    const item = itemOf(kind, String(ctx.query.id ?? ''));
-    if (!item) throw new UserError('Not found.');
-    return checkTransfer(meOf(ctx), kind as 'server' | 'app', item.id, String(ctx.query.to ?? ''));
+export const poolRecipeRunGet = wrap(async (ctx) => {
+    const { runState, runPublic } = await import('@modules/Hosting/poolRecipes');
+    const s = runState(String((ctx as any).params.id));
+    if (!s || (s.userId !== meOf(ctx).id && !ctx.admin.isFullAdmin)) throw new UserError('No such setup.');
+    return runPublic(s);
+});
+export const poolRecipeRetry = wrap(async (ctx) => {
+    const { retryRun } = await import('@modules/Hosting/poolRecipes');
+    return retryRun(meOf(ctx), String((ctx as any).params.id));
 });

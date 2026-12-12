@@ -55,8 +55,10 @@ const findReadme = (eggDir: string, repoDir: string) => {
 };
 
 const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true })
-    //json before yaml, so the json copy of an egg wins
-    .sort((a, b) => Number(/\.ya?ml$/i.test(a.name)) - Number(/\.ya?ml$/i.test(b.name)))
+    //the Pelican egg before an old Pterodactyl copy of it in the same folder (that one can be outdated, like Velocity's
+    //that still downloads from an API PaperMC turned off); then json before yaml, so the json copy of an egg wins
+    .sort((a, b) => Number(/pterodactyl/i.test(a.name)) - Number(/pterodactyl/i.test(b.name))
+        || Number(/\.ya?ml$/i.test(a.name)) - Number(/\.ya?ml$/i.test(b.name)))
     .flatMap((d) => {
     if (d.name.startsWith('.')) return [];
     const p = path.join(dir, d.name);

@@ -63,6 +63,12 @@ export const gamePublic = (g: ReturnType<typeof listGames>[number], forAdmin = f
         measured: measuredUsage(g.id),
         minSet: { memory: g.min_memory, disk: g.min_disk, cpu: g.min_cpu },
         portsNeeded: g.ports_needed,
+        //a game that only works on exact ports (Library → the game → Ports): which
+        fixedPorts: (() => { try { const f = JSON.parse((g as any).fixed_ports || 'null'); return f?.kind === 'exact' && Array.isArray(f.ports) ? f.ports.map(Number) : []; } catch { return []; } })() as number[],
+        fixedWhy: (() => { try { return String(JSON.parse((g as any).fixed_ports || 'null')?.why ?? ''); } catch { return ''; } })(),
+        //Library → the game → Ports: any, exact ports, or several in a row
+        portRule: (() => { try { const f = JSON.parse((g as any).fixed_ports || 'null'); return f ? { kind: String(f.kind), ports: (f.ports ?? []).map(Number), proto: String(f.proto ?? 'both') } : { kind: 'any', ports: [], proto: 'both' }; } catch { return { kind: 'any', ports: [], proto: 'both' }; } })(),
+        icon: (g as any).icon ? `/gmadmin/icon/game/${g.id}?v=${(() => { try { return JSON.parse((g as any).icon).at ?? 0; } catch { return 0; } })()}` : null,
         gmadminPanel: !!g.gmadmin_panel,
         images: JSON.parse(g.docker_images) as Record<string, string>,
         variables: forAdmin ? vars : vars.filter((v) => v.userViewable),

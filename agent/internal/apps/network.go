@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"sort"
 	"strconv"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -33,6 +34,7 @@ const (
 	NetHome    = "home"
 	NetPlayit  = "playit"
 	NetForward = "forward"
+	NetTunnel  = "tunnel"
 )
 
 // NetOf is how the app is reached.
@@ -40,6 +42,10 @@ func (a *App) NetOf() string {
 	switch a.Settings.Net {
 	case NetPlayit, NetForward:
 		return a.Settings.Net
+	case NetTunnel:
+		if a.Settings.Tunnel != "" {
+			return NetTunnel
+		}
 	case NetDomain:
 		if a.Settings.Domain != "" {
 			return NetDomain
@@ -121,7 +127,7 @@ func (p *composePlan) ports(in buildInput) []AppPort {
 			}
 			ports, _ := sm["ports"].([]any)
 			for _, pv := range ports {
-				host, target, proto, ok := hostPortOf(pv)
+				host, target, proto, ok := hostPortOf(withAppPort(pv, in.Port))
 				if !ok {
 					continue
 				}
@@ -251,7 +257,7 @@ func portFree(port int, proto string) bool {
 type PortClash struct {
 	Port  int    `json:"port"`
 	Proto string `json:"proto"`
-	By    string `json:"by"` // who has it, in words
+	By    string `json:"by"`   // who has it, in words
 	Free  int    `json:"free"` // a free port to use instead
 }
 
@@ -491,6 +497,10 @@ func (m *Manager) reach(a *App, ports []AppPort, tunnels map[string]string) []Ap
 			if p.Page {
 				ports[i].Outside = net.JoinHostPort(a.Settings.Domain, "443")
 			}
+		case NetTunnel:
+			if p.Page || (len(ports) == 1) {
+				ports[i].Outside = tunnelHostPort(a.Settings.Tunnel)
+			}
 		case NetForward:
 			if fw != nil && fw.Public != "" {
 				for _, f := range fw.Ports {
@@ -527,27 +537,51 @@ func addressOf(a *App, ports []AppPort) Address {
 	if main == nil {
 		return Address{}
 	}
-	where := main.Home
+	// the main website is at the machine's own address, without a port (gmAdmin's proxy has port 80)
+	home := main.Home
+	if a.Settings.Main && main.Page && home != "" {
+		home = net.JoinHostPort(hostIP(), "80")
+	}
+	where := home
 	if a.NetOf() != NetHome && main.Outside != "" {
 		where = main.Outside
 	}
 	h, p, _ := net.SplitHostPort(where)
 	port, _ := strconv.Atoi(p)
 	out := Address{Host: h, Port: port}
-	if a.NetOf() == NetDomain && main.Outside != "" {
+	if a.NetOf() == NetTunnel && main.Outside != "" && strings.Contains(a.Settings.Tunnel, "://") {
+		out.URL = strings.TrimRight(a.Settings.Tunnel, "/")
+		if home != "" {
+			out.Home = webURL(a.Scheme(), home) + a.URLSuffix
+		}
+	} else if a.NetOf() == NetDomain && main.Outside != "" {
 		out.URL = "https://" + a.Settings.Domain
-		if main.Home != "" {
-			out.Home = webURL(a.Scheme(), main.Home) + a.URLSuffix
+		if home != "" {
+			out.Home = webURL(a.Scheme(), home) + a.URLSuffix
 		}
 	} else if main.Page || (!a.NoGUI && main.Proto == "tcp") {
 		out.URL = webURL(a.Scheme(), where)
-		if main.Home != "" {
-			out.Home = webURL(a.Scheme(), main.Home) + a.URLSuffix
+		if home != "" {
+			out.Home = webURL(a.Scheme(), home) + a.URLSuffix
 		}
 	} else {
 		out.URL = where
 	}
 	return out
+}
+
+// tunnelHostPort: "https://films.example.com" → films.example.com:443, "a.example.com:21844" stays
+func tunnelHostPort(t string) string {
+	if u, err := url.Parse(t); err == nil && u.Host != "" {
+		if u.Port() != "" {
+			return u.Host
+		}
+		if u.Scheme == "http" {
+			return net.JoinHostPort(u.Hostname(), "80")
+		}
+		return net.JoinHostPort(u.Hostname(), "443")
+	}
+	return t
 }
 
 func webURL(scheme, hostport string) string {
@@ -790,6 +824,7 @@ type NetInfo struct {
 	Ports   []AppPort   `json:"ports"`
 	Address Address     `json:"address"`
 	Forward *Forwarding `json:"forward,omitempty"`
+	Main    bool        `json:"main"` // it is the main website (the machine's address on port 80)
 }
 
 // Network says how the app is reached right now.
@@ -807,7 +842,7 @@ func (m *Manager) Network(a *App) NetInfo {
 	if ports == nil {
 		ports = []AppPort{}
 	}
-	out := NetInfo{HostIP: hostIP(), Way: a.NetOf(), Ports: ports, Address: addressOf(a, ports), Forward: a.Settings.Forward, HostNet: plan.usesHostNet()}
+	out := NetInfo{HostIP: hostIP(), Way: a.NetOf(), Ports: ports, Address: addressOf(a, ports), Forward: a.Settings.Forward, HostNet: plan.usesHostNet(), Main: a.Settings.Main}
 	if a.Settings.LAN != nil && plan.lanService(in) != "" {
 		out.OwnIP = a.Settings.LAN.IP
 	}
@@ -954,10 +989,44 @@ func (m *Manager) KeepForwards() {
 	}
 }
 
+// SetTunnel gives the app its address through a tunnel gmAdmin made (Cloudflare Tunnel, an extension's) and
+// makes that its way; an empty address goes back to the local network.
+func (m *Manager) SetTunnel(id, address string) error {
+	a, err := m.Get(id)
+	if err != nil {
+		return err
+	}
+	address = strings.TrimSpace(address)
+	if address == "" {
+		a.Settings.Tunnel = ""
+		m.saveSettings(a)
+		return m.SetNet(id, NetHome)
+	}
+	if len(address) > 300 || strings.ContainsAny(address, " \n\"'") {
+		return errors.New("That isn't an address.")
+	}
+	same := a.NetOf() == NetTunnel
+	a.Settings.Tunnel = address
+	m.saveSettings(a)
+	if !same {
+		return m.SetNet(id, NetTunnel)
+	}
+	if err := m.writeCompose(id, false); err != nil {
+		return err
+	}
+	if a.Settings.Desired == "running" {
+		out := &Job{}
+		if err := m.compose(id, out, "up", "-d", "--remove-orphans"); err != nil {
+			return errors.New(startProblem(a.Name, out.Lines))
+		}
+	}
+	return nil
+}
+
 // SetNet changes how the app is reached. The app starts again, told its new address.
 func (m *Manager) SetNet(id, way string) error {
 	switch way {
-	case NetHome, NetPlayit, NetForward, NetDomain:
+	case NetHome, NetPlayit, NetForward, NetDomain, NetTunnel:
 	default:
 		return errors.New("Choose how people reach the app.")
 	}
@@ -972,6 +1041,9 @@ func (m *Manager) SetNet(id, way string) error {
 	}
 	if way == NetDomain && a.Settings.Domain == "" {
 		return errors.New("Type the app's web address first.")
+	}
+	if way == NetTunnel && a.Settings.Tunnel == "" {
+		return errors.New("The tunnel's address isn't known yet.")
 	}
 	if a.NetOf() == way {
 		return nil
@@ -1061,6 +1133,48 @@ func (m *Manager) StorePorts(sa *StoreApp) []AppPort {
 		// ports for finding the app at home don't go outside
 		p.HomeOnly = disc[p.Container] || (p.Proto == "udp" && (p.Container == 1900 || p.Container == 5353 || p.Container == 7359))
 		out = append(out, p)
+	}
+	return out
+}
+
+// withAppPort fills in ${APP_PORT} in a compose port, the port gmAdmin gave the app's page.
+func withAppPort(v any, port int) any {
+	if port <= 0 {
+		return v
+	}
+	n := strconv.Itoa(port)
+	fill := func(x string) string { return appPortVarFull.ReplaceAllString(x, n) }
+	switch x := v.(type) {
+	case string:
+		return fill(x)
+	case map[string]any:
+		out := map[string]any{}
+		for k, val := range x {
+			if s, ok := val.(string); ok {
+				out[k] = fill(s)
+			} else {
+				out[k] = val
+			}
+		}
+		return out
+	}
+	return v
+}
+
+// TakenOf tells, for each of the ports, who uses it on this machine (TCP or UDP); free ones aren't listed.
+func (m *Manager) TakenOf(ports []int) map[int]string {
+	used := hostPorts()
+	out := map[int]string{}
+	for i, port := range ports {
+		if i >= 5000 {
+			break
+		}
+		for _, proto := range []string{"tcp", "udp"} {
+			if who := m.whoHas(port, proto, "", used); who != "" {
+				out[port] = who
+				break
+			}
+		}
 	}
 	return out
 }

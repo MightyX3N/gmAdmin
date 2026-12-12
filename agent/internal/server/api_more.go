@@ -3,11 +3,14 @@ package server
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/MightyX3N/gmAdmin/agent/internal/apps"
+	"net"
 	"net/http"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -356,7 +359,7 @@ func (s *Server) portCheck(w http.ResponseWriter, r *http.Request) {
 // appPorts changes an app's ports (Address page): new numbers, ports added, ports taken off
 func (s *Server) appPorts(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Changes map[string]int  `json:"changes"`
+		Changes map[string]int `json:"changes"`
 		Add     []apps.AddPort `json:"add"`
 		Remove  []string       `json:"remove"`
 	}
@@ -379,9 +382,22 @@ func (s *Server) appNet(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Way    string `json:"way"`
 		Domain string `json:"domain"`
+		Tunnel string `json:"tunnel"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		failErr(w, err)
+		return
+	}
+	if in.Way == apps.NetTunnel {
+		id := r.PathValue("id")
+		a, _ := s.Apps.Get(id)
+		err := s.Apps.SetTunnel(id, in.Tunnel)
+		s.log(r, "is reached through a tunnel:", a.Name, id, err == nil, errText(err))
+		if err != nil {
+			failErr(w, err)
+			return
+		}
+		ok(w, map[string]bool{"ok": true})
 		return
 	}
 	if in.Way == apps.NetDomain {
@@ -397,6 +413,39 @@ func (s *Server) appNet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setNet(w, r, in.Way)
+}
+
+// appMain makes the app the main website (the machine's address on port 80), or stops it being that.
+func (s *Server) appMain(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		On bool `json:"on"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	id := r.PathValue("id")
+	a, _ := s.Apps.Get(id)
+	name := id
+	if a != nil {
+		name = a.Name
+	}
+	err := s.Apps.SetMain(id, in.On)
+	what := "made the main website"
+	if !in.On {
+		what = "stopped the main website being"
+	}
+	s.log(r, what, name, id, err == nil, errText(err))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	ok(w, map[string]any{"ok": true, "address": s.Apps.Network(mustApp(s, id)).Address})
+}
+
+func mustApp(s *Server, id string) *apps.App {
+	a, _ := s.Apps.Get(id)
+	return a
 }
 
 func (s *Server) setNet(w http.ResponseWriter, r *http.Request, way string) {
@@ -912,4 +961,86 @@ func (s *Server) routerUnforward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, map[string]bool{"ok": true})
+}
+
+// dockerNetwork says a Docker network's gateway on this machine (the address the machine has on it). gmAdmin uses
+// the game servers' network (Wings': pterodactyl_nw) for private ports: published only on that address, other
+// containers reach them and the internet doesn't.
+func (s *Server) dockerNetwork(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	if name == "" {
+		name = wingsNetwork()
+	}
+	if !regexp.MustCompile(`^[\w.-]{1,64}$`).MatchString(name) {
+		fail(w, http.StatusBadRequest, "Which network?")
+		return
+	}
+	out, err := exec.Command("docker", "network", "inspect", "-f", `{{range .IPAM.Config}}{{.Gateway}} {{end}}`, name).Output()
+	if err != nil {
+		fail(w, http.StatusNotFound, "There is no Docker network "+name+" on this machine.")
+		return
+	}
+	gw := ""
+	for _, f := range strings.Fields(string(out)) {
+		if net.ParseIP(f).To4() != nil {
+			gw = f
+			break
+		}
+	}
+	ok(w, map[string]any{"name": name, "gateway": gw})
+}
+
+// portsTaken: which of the ports something on this machine uses already (gmAdmin leaves them out of allocations)
+func (s *Server) portsTaken(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Ports []int `json:"ports"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20)).Decode(&in); err != nil {
+		fail(w, 400, "The request wasn't understood.")
+		return
+	}
+	ok(w, map[string]any{"taken": s.Apps.TakenOf(in.Ports)})
+}
+
+// machineIPs lists the machine's own IPv4 addresses (not Docker's bridges or loopback): the IPs a host can give
+// allocations on.
+func (s *Server) machineIPs(w http.ResponseWriter, r *http.Request) {
+	out := []map[string]string{}
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		if i.Flags&net.FlagLoopback != 0 || i.Flags&net.FlagUp == 0 {
+			continue
+		}
+		n := i.Name
+		if strings.HasPrefix(n, "docker") || strings.HasPrefix(n, "br-") || strings.HasPrefix(n, "veth") || strings.HasPrefix(n, "pterodactyl") || strings.HasPrefix(n, "pelican") || strings.HasPrefix(n, "cni") || strings.HasPrefix(n, "flannel") {
+			continue
+		}
+		addrs, _ := i.Addrs()
+		for _, a := range addrs {
+			ipn, ok := a.(*net.IPNet)
+			if !ok || ipn.IP.To4() == nil {
+				continue
+			}
+			out = append(out, map[string]string{"ip": ipn.IP.String(), "interface": n})
+		}
+	}
+	ok(w, map[string]any{"ips": out})
+}
+
+// wingsNetwork finds the Docker network Wings puts game servers on: the one its server containers are on, else
+// the network it makes by default (Pelican's or Pterodactyl's name).
+func wingsNetwork() string {
+	if out, err := exec.Command("docker", "ps", "-a", "--filter", "label=ContainerType=server_process", "--format", `{{.Networks}}`).Output(); err == nil {
+		for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if n := strings.Split(strings.TrimSpace(l), ",")[0]; n != "" && n != "host" && n != "none" {
+				return n
+			}
+		}
+	}
+	for _, n := range []string{"pelican_nw", "pterodactyl_nw"} {
+		if exec.Command("docker", "network", "inspect", n).Run() == nil {
+			return n
+		}
+	}
+	return ""
 }

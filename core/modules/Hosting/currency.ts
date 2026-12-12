@@ -51,3 +51,30 @@ export const formatMoney = (amount: number, currency: string) => {
         return `${amount.toFixed(2)} ${currency}`;
     }
 };
+
+/** Today's exchange rates (ECB, through frankfurter.dev), kept for a day */
+let fxCache: { day: string, base: string, rates: Record<string, number> }[] = [];
+export const fxRate = async (from: string, to: string) => {
+    const day = new Date().toISOString().slice(0, 10);
+    fxCache = fxCache.filter((c) => c.day === day);
+    let entry = fxCache.find((c) => c.base === from);
+    if (!entry) {
+        const resp = await fetch(`https://api.frankfurter.dev/v1/latest?base=${encodeURIComponent(from)}`, { signal: AbortSignal.timeout(10_000) });
+        if (!resp.ok) throw new Error(`No exchange rate for ${from} (${resp.status})`);
+        const data = await resp.json() as { rates: Record<string, number> };
+        entry = { day, base: from, rates: data.rates };
+        fxCache.push(entry);
+    }
+    const r = entry.rates[to];
+    if (!r) throw new Error(`No exchange rate from ${from} to ${to}`);
+    return r;
+};
+/** An amount in another currency, in the shop's (today's rate), or null when there's no rate */
+export const inShopCurrency = async (amount: number, from: string, to: string) => {
+    if (from.toUpperCase() === to) return { amount, currency: to };
+    try {
+        return { amount: amount * await fxRate(from.toUpperCase(), to), currency: to };
+    } catch {
+        return null;
+    }
+};

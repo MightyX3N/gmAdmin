@@ -4,8 +4,8 @@ import { validatePassword } from './auth';
 import consts from '@shared/consts';
 import { UserError, type UserRow } from './servers';
 import { emitEvent } from './webhooks';
-import { knownCredits } from './paymenter';
-import { poolPublicOf } from './pools';
+import { poolPublic, poolsOfUser } from './nodePools';
+import { balanceOf } from './shop';
 
 const parseLimit = (v: unknown, name: string): number | null => {
     if (v === null || v === undefined || v === '') return null;
@@ -23,8 +23,8 @@ export const userPublic = (u: UserRow) => ({
     canCreate: !!u.can_create,
     externalId: u.external_id,
     createdAt: u.created_at,
-    pool: poolPublicOf(u),
-    credits: knownCredits(u.id) ?? null,
+    pools: poolsOfUser(u.id).map(poolPublic),
+    credits: balanceOf(u.id),
     roles: all<{ name: string }>('SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id = r.id WHERE ur.user_id = ? ORDER BY r.sort, r.id', u.id).map((r) => r.name),
 });
 

@@ -12,7 +12,7 @@ type AccountResp = {
     hosting: boolean;
     isFullAdmin?: boolean;
     canCreate?: boolean;
-    pool?: PoolInfo & { canCreate: boolean };
+    pool?: { canCreate: boolean, pools: PoolInfo[] };
     apiKeys?: { id: number, identifier: string, description: string, lastUsedAt: number | null, createdAt: number }[];
 };
 
@@ -38,8 +38,9 @@ export default function AccountPage() {
             </PageTitle>
             {data.pool && (
                 <Card className="p-5 grid gap-3">
-                    <div className="font-medium">Your pool</div>
-                    <PoolBars pool={data.pool} />
+                    <div className="font-medium flex items-center gap-2 flex-wrap"><span className="flex-1">Your pools</span><Button size="sm" variant="outline" asChild><Link href="/account/pools">Your pools</Link></Button></div>
+                    {data.pool.pools.map((p) => <div key={p.id} className="grid gap-2"><div className="text-sm font-medium">{p.label}{p.node ? ` · ${p.node.name}` : ''}</div><PoolBars pool={p} /></div>)}
+                    {!data.pool.pools.length && <p className="text-sm text-muted-foreground">No pools yet.</p>}
                     {!data.pool.canCreate && <p className="text-sm text-muted-foreground">Your account can't make new servers. Ask the host.</p>}
                 </Card>
             )}

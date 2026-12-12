@@ -68,10 +68,8 @@ export const formatBytes = (b: number) => {
     return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
 };
 
-export type PoolInfo = {
-    limits: { memory: number | null, disk: number | null, cpu: number | null, ports: number | null };
-    used: { memory: number, cpu: number, disk: number, ports: number, servers: number };
-};
+/** A pool (one per node) as the server pages get it */
+export type PoolInfo = import('@/pages/pools/poolsApi').Pool;
 export type User = {
     id: number;
     uuid: string;
@@ -106,6 +104,9 @@ export type Game = {
     measured?: { memory: number | null, disk: number | null, servers: number } | null;
     minSet: { memory: number | null, disk: number | null, cpu: number | null };
     portsNeeded: number;
+    /** a game that only works on these ports (Library → the game → Ports) */
+    fixedPorts?: number[];
+    fixedWhy?: string;
     gmadminPanel: boolean;
     images: Record<string, string>;
     variables: GameVariable[];

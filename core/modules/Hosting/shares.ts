@@ -160,8 +160,8 @@ export const removeShare = async (row: ShareRow | undefined, user: UserRow) => {
 /** The permissions the owner has on a server (what "manage" gives) */
 const ownerPermsOn = async (server: ServerRow) => {
     const { ownerPermissions } = await import('./accounts');
-    const { isLockedServer, LOCKED_PERMISSIONS } = await import('./billing');
-    return isLockedServer(server) ? ownerPermissions().filter((p) => LOCKED_PERMISSIONS.includes(p)) : ownerPermissions();
+    void server;
+    return ownerPermissions();
 };
 
 const setPerms = async (username: string, serverId: string, perms: string[] | null) => {

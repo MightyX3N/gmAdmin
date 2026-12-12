@@ -5,15 +5,14 @@ import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { hostedOf } from '@modules/Hosting/hostedServers';
 import { gameMinimums, getNode, getServer, reinstallServer, serverPublic, setServerPorts, updateServer, UserError } from '@modules/Hosting/servers';
 import { all, one } from '@modules/Hosting/db';
-import { clearMoveError, moveChoices, moveServer, serverMoveState } from '@modules/Hosting/moving';
-import { itemPoolInfo } from '@modules/Hosting/extraPools';
+import { clearMoveError, serverMoveState } from '@modules/Hosting/moving';
 import type { UserRow } from '@modules/Hosting/servers';
 import { portFree } from '@lib/host/portFree';
 import { syncGmPort } from '@modules/Hosting/hostedServers';
-import { hostingEnabled, hostingUserFor, poolPublic } from '@modules/Hosting/accounts';
+import { hostingEnabled, hostingUserFor } from '@modules/Hosting/accounts';
+import { getPool, poolPublic } from '@modules/Hosting/nodePools';
 import { getGame } from '@modules/Hosting/games';
 import { measuredUsage } from '@modules/Hosting/usage';
-import { isLockedServer } from '@modules/Hosting/billing';
 const console = consoleFactory(modulename);
 
 /**
@@ -23,12 +22,11 @@ const managerOf = (ctx: AuthedCtx, hosted: { owner_id: number }) => {
     if (ctx.admin.isFullAdmin) return { user: hostingUserFor(ctx.admin.name, true), isAdmin: true };
     if (!hostingEnabled()) return null;
     //a locked tier: no settings for the owner
-    if (isLockedServer(hosted)) return null;
     const me = hostingUserFor(ctx.admin.name, false);
     return hosted.owner_id === me.id ? { user: me, isAdmin: false } : null;
 };
 /** What the owner can give the server: the account's pool */
-const poolFor = (user: Parameters<typeof poolPublic>[0], hosted: { pool_id?: number | null, owner_id: number }) => hosted.owner_id === user.id ? poolPublic(user, hosted.pool_id ?? null) : poolPublic(user);
+const poolFor = (_user: unknown, hosted: { pool_id?: number | null, owner_id: number }) => { const p = hosted.pool_id ? getPool(hosted.pool_id) : undefined; return p ? poolPublic(p) : null; };
 
 /** The node server behind the server this request is for, if it runs on a node */
 const currentHosted = () => {
@@ -62,20 +60,14 @@ export const nodeServerGet = async (ctx: AuthedCtx) => {
         })(),
         canManage: !!managerOf(ctx, hosted),
         isFullAdmin: ctx.admin.isFullAdmin,
-        //its node class, where it can move to, and how far a move is
-        move: (() => {
-            const owner = one<UserRow>('SELECT * FROM users WHERE id = ?', hosted.owner_id);
-            if (!owner) return null;
-            return { ...moveChoices(owner, hosted.node_id), state: serverMoveState(hosted) };
-        })(),
-        //the pool it is in (its owner's main pool or an extra one), for "Move to the test pool" and back
-        poolInfo: itemPoolInfo('server', hosted),
+        //how far a move of its pool is (pools move on Your pools → Location)
+        move: { state: serverMoveState(hosted) },
         hostOwned: !!hosted.host_owned,
     });
 };
 
 /**
- * POST /gmadmin/node-server/move {classId}: moves it to a node of that class (the owner must have the class)
+ * POST /gmadmin/node-server/move {dismiss}: hides what went wrong with its last move (servers move with their pool)
  */
 export const nodeServerMove = async (ctx: AuthedCtx) => {
     const hosted = currentHosted();
@@ -87,9 +79,7 @@ export const nodeServerMove = async (ctx: AuthedCtx) => {
             clearMoveError('servers', hosted.id);
             return ctx.send({ success: true });
         }
-        const state = await moveServer(getServer(hosted.id)!, Number((ctx.request.body as any)?.classId), { user: manager.user, ip: ctx.ip });
-        ctx.admin.logAction(`Started moving server ${serverContext.current()?.id} to ${state.toName} (${state.className}).`);
-        return ctx.send({ success: true, state });
+        return ctx.send({ error: 'A server moves with its pool: Your pools → its pool → Location.' });
     } catch (error) {
         if (error instanceof UserError) return ctx.send({ error: error.message });
         console.error(`Failed to move a server: ${(error as Error).message}`);

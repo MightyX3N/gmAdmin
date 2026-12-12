@@ -102,6 +102,15 @@ the browser. Adminer stops after half an hour unused, and when the app stops or 
 A recipe's setup after an app installs (WordPress) shows on its Dashboard while it runs, and if it stops, why, with
 **Try again**.
 
+## Apps like games
+
+Apps get what game servers have:
+- **Console**: what the app prints, live, and a line that runs a command inside its container (as the app's own user; it goes in History). Apps with more than one part show them together; pick one to see only it.
+- **Files → logs**: everything its console printed, one file a day, read-only, kept 14 days (Settings → Logs: 1 to 30). It counts in the pool's disk.
+- **Players** (Settings → Players turns it on): who signed in to the app with gmAdmin, an **allow list** (on or off) and **bans** (with a reason and for how long). Enforced at **Sign in with gmAdmin**, or the app (its plugin, an extension) asks `GET /api/apps/<id>/players/allowed?id=<name or email>` with the app's key (`Authorization: Bearer gma_…`, made on Settings → Players). When nothing checks the lists, the page says so.
+- **History**: starts and stops (also ones nobody asked for: "Stopped unexpectedly"), changes, commands, sign-ins and bans, and who did each.
+- **Discord**: a status message kept up to date, alerts when it stops unexpectedly or runs again, its logs in a channel (off by default), and more from extensions. With the host's Discord bot (Host area → Roles → Discord) or the owner's own bot (its token is kept like a password).
+
 ## Network folders
 
 **Host area → Network folders → Add a network folder**: computers on your network that share folders (SMB) are

@@ -37,6 +37,7 @@ export default function HostNodeEditPage({ id }: { id: number }) {
     const [saving, setSaving] = useState(false);
     const [diskGb, setDiskGb] = useState('');
     const [ways, setWays] = useState<Ways | null>(null);
+    const extWays = useApi<{ ways: { key: string, name: string, from: string, carries: string[] }[] }>('/hosting/ways/extensions');
     useEffect(() => {
         if (!swr.data) return;
         setGroupId(swr.data.groupId ?? '');
@@ -72,7 +73,10 @@ export default function HostNodeEditPage({ id }: { id: number }) {
 
     return <>
         <Link href="/host/nodes" className="self-start text-sm text-muted-foreground inline-flex gap-1.5 items-center hover:text-foreground"><ChevronLeftIcon className="size-4" />Nodes</Link>
-        <PageHeading title={n.name} sub={sub} actions={<Button className="bg-amber-500 hover:bg-amber-400 text-amber-950" disabled={saving} onClick={save}>Save</Button>} />
+        <PageHeading title={n.name} sub={sub} actions={<>
+            <Button variant="outline" asChild><Link href={`/host/nodes/${n.id}/allocations`}>Allocations</Link></Button>
+            <Button className="bg-amber-500 hover:bg-amber-400 text-amber-950" disabled={saving} onClick={save}>Save</Button>
+        </>} />
         <Section title="Node class">
             <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,240px),1fr))]">
                 <div className="flex flex-col gap-1.5">
@@ -110,11 +114,16 @@ export default function HostNodeEditPage({ id }: { id: number }) {
             <Section title="How servers and apps on it can be reached">
                 <div className="flex flex-col gap-2.5">
                     {([['local', 'Local network', ''], ['playit', 'playit.gg', 'Needs playit.gg connected (Sharing online).'], ['forward', 'Port forwarding', 'The router of this machine is asked (UPnP or NAT-PMP); off when you don\'t control the router.'],
-                        ['https', 'A web address with HTTPS (apps)', ''], ['hostDomains', 'Names on the host\'s domains', 'Settings → Domains.'], ['ownDomains', 'Own domains', 'Owners point their own domain here.']] as [keyof Ways, string, string][]).map(([k, t, h]) => (
-                        <Check key={k} id={`ne-way-${k}`} checked={ways[k]} onChange={(v) => setWays({ ...ways, [k]: v })} hint={h || undefined}>{t}</Check>
+                        ['cloudflare', 'Cloudflare Tunnel (web pages)', 'Needs a domain on Cloudflare (Settings → Domains), its token with Cloudflare Tunnel: Edit. For apps\' pages and gmAdmin; not for games.'],
+                        ['https', 'A web address with HTTPS (apps)', 'On this machine\'s ports 80 and 443.'], ['hostDomains', 'Names on the host\'s domains', 'Settings → Domains.'], ['ownDomains', 'Own domains', 'Owners point their own domain here.']] as [string, string, string][]).map(([k, t, h]) => (
+                        <Check key={k} id={`ne-way-${k}`} checked={!!ways[k]} onChange={(v) => setWays({ ...ways, [k]: v })} hint={h || undefined}>{t}</Check>
+                    ))}
+                    {(extWays.data?.ways ?? []).map((x) => (
+                        <Check key={x.key} id={`ne-way-${x.key}`} checked={!!ways[x.key]} onChange={(v) => setWays({ ...ways, [x.key]: v })}
+                            hint={`${x.carries.map((c) => (c === 'http' ? 'web pages' : c.toUpperCase())).join(', ')}, from the ${x.from} extension.`}>{x.name} (extension)</Check>
                     ))}
                 </div>
-                <p className="m-0 text-xs text-muted-foreground">Turned off: not offered on Address pages or when adding. A server or app already using one is asked to pick another. New nodes start with the default in Settings.</p>
+                <p className="m-0 text-xs text-muted-foreground">Turned off: not offered on Address pages or when adding. A server or app already using one is asked to pick another. New nodes start with the default in Settings. Extensions can add more ways (Host area → Extensions).</p>
             </Section>
         )}
         <Section title="gmAdmin's own ports on it">

@@ -8,6 +8,7 @@ import { hostingConfig } from './config';
 import { serverContext } from '@lib/serverContext';
 import { getLibrary, type GameRow } from './games';
 import { all, getSetting, one } from './db';
+import { parsePoolRecipe, type PoolRecipe } from './poolRecipeSpec';
 const console = consoleFactory('Recipes');
 
 /**
@@ -53,6 +54,8 @@ export type Recipe = {
     slots: FolderSlot[];
     /** plan-only: the plans (by name) that may use it; the host can change it on the recipe's Edit page */
     planOnly: string[] | null;
+    /** a pool recipe (kind: pool): its parts and the steps that connect them */
+    pool?: PoolRecipe;
 };
 /**
  * A setting an app recipe asks for. kind: text (the default), select (from: a list gmAdmin knows, like languages),
@@ -125,7 +128,7 @@ const parseSlots = (data: any): Pick<Recipe, 'slots' | 'planOnly'> => {
     const planOnly = raw === undefined || raw === null ? null : (Array.isArray(raw) ? raw : [raw]).map((x) => String(x).trim()).filter(Boolean);
     return { slots, planOnly: planOnly?.length ? planOnly : null };
 };
-export type RecipeIndexEntry = { id: string, name: string, description: string, url: string, game?: string, base?: RecipeIndexEntry };
+export type RecipeIndexEntry = { id: string, name: string, description: string, url: string, game?: string, app?: string, kind?: 'pool', base?: RecipeIndexEntry };
 
 const REMOTE_INDEX = 'https://raw.githubusercontent.com/MightyX3N/gmAdmin/main/recipes/index.json';
 const recipesDir = () => path.join(txEnv.txaPath, 'recipes');
@@ -136,13 +139,14 @@ export const listRecipeIndex = async (): Promise<RecipeIndexEntry[]> => {
     const list: RecipeIndexEntry[] = [];
     try {
         for (const r of all<{ id: string, yaml: string }>('SELECT id, yaml FROM recipes ORDER BY created_at')) {
-            let name = r.id, description = '';
+            let name = r.id, description = '', kind: 'pool' | undefined;
             try {
                 const d = yaml.load(r.yaml) as any;
                 name = String(d?.name ?? r.id);
                 description = String(d?.description ?? '');
+                if (d?.kind === 'pool') kind = 'pool';
             } catch { }
-            list.push({ id: r.id, name, description, url: `host:${r.id}` });
+            list.push({ id: r.id, name, description, url: `host:${r.id}`, ...(kind ? { kind } : {}) });
         }
     } catch { }
     const hostCount = list.length;
@@ -211,6 +215,11 @@ export const parseRecipe = (id: string, raw: string): Recipe => {
     if (!data || typeof data !== 'object') throw new Error('The recipe is not valid YAML.');
     if (data.$engine !== 4) throw new Error('The recipe is not for this version of gmAdmin ($engine: 4).');
     if (typeof data.app === 'string' && data.app) return parseAppRecipe(id, data);
+    //a pool recipe (several servers set up together): poolRecipes.ts reads it; checked here so it can be saved
+    if (data.kind === 'pool') {
+        const p = parsePoolRecipe(id, data);
+        return { id, name: p.name, description: p.description, author: String(data.author ?? ''), game: '', variables: {}, tasks: [], workshop: [], slots: [], planOnly: null, pool: p };
+    }
     if (typeof data.game !== 'string' || !data.game) throw new Error('The recipe does not say which game or app it is for.');
     const variables: Record<string, string> = {};
     for (const [k, v] of Object.entries(data.variables ?? {})) {

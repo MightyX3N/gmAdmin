@@ -73,6 +73,7 @@ function NodeCard({ n }: { n: HostNode }) {
  */
 export default function HostNodesPage() {
     const nodes = useApi<HostNode[]>('/hosting/nodes', { refreshInterval: 15_000 });
+    const shop = useApi<{ products: { name: string, locations: { nodeId: number, sold: boolean }[] }[] }>('/hosting/shop');
     const groups = useApi<NodeGroup[]>('/hosting/node-groups');
     const openPrompt = useOpenPromptDialog();
     const openConfirm = useOpenConfirmDialog();
@@ -100,13 +101,13 @@ export default function HostNodesPage() {
         <Section title="Node classes" extra={<Button variant="outline" size="sm" onClick={newGroup}><PlusIcon className="size-4 mr-1.5" />New node class</Button>}>
             <div className="overflow-x-auto">
                 <table className="w-full text-sm">
-                    <thead><tr className="text-left text-muted-foreground [&>th]:font-medium [&>th]:py-2 [&>th]:pr-4"><th>Node class</th><th>Nodes</th><th>Access costs</th><th></th></tr></thead>
+                    <thead><tr className="text-left text-muted-foreground [&>th]:font-medium [&>th]:py-2 [&>th]:pr-4"><th>Node class</th><th>Nodes</th><th>Plans sold on it</th><th></th></tr></thead>
                     <tbody>
                         {(groups.data ?? []).map((g) => (
                             <tr key={g.id} className="border-t [&>td]:py-2.5 [&>td]:pr-4" data-group={g.name}>
                                 <td className="font-semibold">{g.name}</td>
                                 <td>{g.nodes.map((x) => x.name).join(', ') || '—'}</td>
-                                <td>{Object.keys(g.prices).length ? <Link href="/host/pricing" className="underline">In Pricing</Link> : 'Included'}</td>
+                                <td>{(shop.data?.products ?? []).filter((pr) => pr.locations.some((l) => l.sold && g.nodes.some((x) => x.id === l.nodeId))).map((pr) => pr.name).join(', ') || <Link href="/host/shop" className="underline">None yet</Link>}</td>
                                 <td><div className="flex gap-2 flex-wrap justify-end">
                                     <Button variant="outline" size="sm" onClick={() => editGroup(g)}>Edit</Button>
                                     {!g.nodes.length && (groups.data?.length ?? 0) > 1 && <Button variant="outline" size="sm" className="text-destructive-inline" onClick={() => deleteGroup(g)}>Delete</Button>}

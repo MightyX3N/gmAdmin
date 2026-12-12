@@ -8,11 +8,14 @@ import { PageHeading, Section } from '@/components/gm/bits';
 import { act, api, useApi } from '@/pages/hosting/api';
 import { CheckRow } from '@/pages/billing/bits';
 import { describeSource, type Kind } from '@/pages/server/SourcePages';
+import { GameTile } from '@/components/gm/GameTile';
+import { RadioCard } from '@/pages/billing/bits';
+import { txToast } from '@/components/TxToaster';
 
 type Source = any;
 type Mandatory = { id?: string, title: string, from: 'modrinth' | 'link' | 'workshop', ref: string, kind: 'plugins' | 'mods' | 'addons', versions: string, clientDownload?: boolean, type?: string | null };
 type Extras = {
-    game: { id: number, name: string, category: string, source?: string | null };
+    game: { id: number, name: string, category: string, source?: string | null, icon: string | null, portsNeeded: number, portRule: { kind: string, ports: number[], proto: string } };
     servers: number;
     sources: { players?: Source, allowlist?: Source, bans?: Source, admins?: Source, ownersCanChange?: boolean };
     custom: boolean;
@@ -182,6 +185,76 @@ function MandatoryForm({ onAdd, onCancel }: { onAdd: (m: Mandatory) => void, onC
     );
 }
 
+/** A picture as a data: URL (for icons) */
+export const readPicture = (file: File) => new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error('Couldn\'t read the picture.'));
+    r.readAsDataURL(file);
+});
+
+/** The game's icon on Home and in Add server: a picture the host picks, else its first letters */
+function GameIcon({ game, onDone }: { game: Extras['game'], onDone: () => void }) {
+    const pick = async (file?: File) => {
+        if (!file) return;
+        try {
+            await api('PUT', `/gmadmin/icon/game/${game.id}`, { data: await readPicture(file) });
+            txToast.success('Icon saved.');
+            onDone();
+        } catch (e) { txToast.error({ title: 'Couldn\'t save it', msg: (e as Error).message }); }
+    };
+    const clear = async () => { if (await act('PUT', `/gmadmin/icon/game/${game.id}`, { data: null }, 'Icon removed.')) onDone(); };
+    return (
+        <Section title="Icon">
+            <div className="flex gap-3 items-center flex-wrap">
+                <GameTile name={game.name} icon={game.icon} size={56} />
+                <label className="inline-flex items-center h-10 px-4 rounded-md border text-sm font-medium cursor-pointer hover:bg-secondary/60">
+                    Pick a picture<input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" className="sr-only" onChange={(e) => pick(e.target.files?.[0])} />
+                </label>
+                {game.icon && <Button variant="outline" onClick={clear}>Remove</Button>}
+            </div>
+            <p className="text-xs text-muted-foreground m-0">Shown on Home and in Add server. PNG, JPEG, WebP, GIF or SVG, at most 256 KB. Without one: its first letters.</p>
+        </Section>
+    );
+}
+
+/** Library → a game → Ports: any port (most games), these exact ones, or several in a row */
+function GamePorts({ game, onDone }: { game: Extras['game'], onDone: () => void }) {
+    const [kind, setKind] = useState(game.portRule.kind);
+    const [ports, setPorts] = useState(game.portRule.ports.join(', '));
+    const [proto, setProto] = useState(game.portRule.proto);
+    const [count, setCount] = useState(String(Math.max(2, game.portsNeeded)));
+    const changed = kind !== game.portRule.kind || ports !== game.portRule.ports.join(', ') || proto !== game.portRule.proto || (kind === 'row' && Number(count) !== game.portsNeeded);
+    const save = async () => {
+        const body: any = { fixedPorts: { kind, ports, proto } };
+        if (kind === 'row') body.portsNeeded = Number(count);
+        if (await act('PATCH', `/hosting/games/${game.id}`, body, 'Saved.')) onDone();
+    };
+    return (
+        <Section title="Ports" extra={<Button className="bg-amber-500 hover:bg-amber-400 text-amber-950" disabled={!changed} onClick={save}>Save</Button>}>
+            <div className="flex flex-col gap-2">
+                <RadioCard name="gp" checked={kind === 'any'} onChange={() => setKind('any')} title="Any port" hint="Most games: the server is told its port (SERVER_PORT)." />
+                <RadioCard name="gp" checked={kind === 'exact'} onChange={() => setKind('exact')} title="These exact ports" hint="The game only works on these. It gets them in a pool that has them, or on the pool's own IP." />
+                {kind === 'exact' && (
+                    <div className="flex gap-2 flex-wrap items-center pl-[30px]">
+                        <input aria-label="Ports" value={ports} placeholder="19132" onChange={(e) => setPorts(e.target.value)} className="h-10 w-[160px] rounded-md border bg-background px-3 text-sm" />
+                        <select aria-label="Kind" value={proto} onChange={(e) => setProto(e.target.value)} className="h-10 rounded-md border bg-background px-3 text-sm">
+                            <option value="udp">UDP</option><option value="tcp">TCP</option><option value="both">TCP + UDP</option>
+                        </select>
+                    </div>
+                )}
+                <RadioCard name="gp" checked={kind === 'row'} onChange={() => setKind('row')} title="Several ports in a row" hint="Like Valheim (2456–2458): it gets the next free run." />
+                {kind === 'row' && (
+                    <label className="flex gap-2 items-center pl-[30px] text-sm">How many
+                        <input aria-label="How many" inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value.replace(/\D/g, ''))} className="h-10 w-[80px] rounded-md border bg-background px-3 text-sm" />
+                    </label>
+                )}
+            </div>
+            <p className="text-xs text-muted-foreground m-0">Filled in from the game's egg when it says; change it when it's wrong.</p>
+        </Section>
+    );
+}
+
 /**
  * Host area > Library > a game: where its players, allowlist and bans come from, and its mandatory plugins
  */
@@ -205,6 +278,8 @@ export default function HostGamePage({ id }: { id: number }) {
             <ChevronLeftIcon className="size-[15px]" />Library
         </a>
         <PageHeading title={data.game.name} sub={`${data.game.source ?? data.game.category} · ${data.servers} server${data.servers === 1 ? '' : 's'}`} />
+        <GameIcon game={data.game} onDone={() => swr.mutate()} />
+        <GamePorts key={JSON.stringify(data.game.portRule) + data.game.portsNeeded} game={data.game} onDone={() => swr.mutate()} />
         <Section title="Players, allowlist, bans and admins" extra={data.custom ? <Button variant="outline" size="sm" onClick={() => saveSources(null)}>Back to gmAdmin's default</Button> : null}>
             {isBuiltin ? <p className="m-0 text-sm text-muted-foreground">Built in (gmAdmin's addon) for all four: kept in each server's gmAdmin database, by Steam ID.</p> : <>
                 <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,300px),1fr))]">

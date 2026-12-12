@@ -290,6 +290,7 @@ func (s *Server) appDetail(w http.ResponseWriter, r *http.Request) {
 	out["net"] = s.Apps.Network(a)
 	out["parts"] = s.Apps.Parts(a.ID)
 	out["dataSize"] = s.Apps.DataSize(a.ID)
+	out["logDays"] = s.Apps.LogDays(a.ID)
 	out["usage"] = s.Apps.Usage()[a.ID]
 	if inStore {
 		out["store"] = map[string]any{"name": sa.Name, "shortDesc": sa.ShortDesc, "version": sa.Version, "website": sa.Website, "verified": sa.Verified}
@@ -354,6 +355,23 @@ func (s *Server) appLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, map[string]string{"log": out})
+}
+
+// appLogDays: how many days the app's logs folder keeps
+func (s *Server) appLogDays(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Days int `json:"days"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.Apps.SetLogDays(id, in.Days); err != nil {
+		failErr(w, err)
+		return
+	}
+	ok(w, map[string]int{"days": s.Apps.LogDays(id)})
 }
 
 func (s *Server) appFolder(w http.ResponseWriter, r *http.Request) {

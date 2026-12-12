@@ -40,7 +40,7 @@ export const wpSiteSettings = async (o: {
     const { managedWpRoles } = await import('./roleSync');
     const old = wpSites().find((s) => s.appId === o.appId);
     const secret = old?.secret ?? crypto.randomBytes(32).toString('base64url');
-    const issuer = `${hostingConfig.publicUrl()}${OIDC_PREFIX}`;
+    const issuer = `${hostingConfig.peopleUrl()}${OIDC_PREFIX}`;
     let client = oidcClients().find((c) => c.appId === o.appId);
     if (o.steps.signin) {
         const home = o.home.replace(/\/$/, '');
@@ -63,6 +63,83 @@ export const wpSiteSettings = async (o: {
         managed: managedWpRoles(), signin: o.steps.signin, roles: o.steps.roles, accounts: o.steps.accounts,
     };
     return { settings, site };
+};
+
+type Exec = (cmd: string[], o?: { user?: string, stdin?: string, timeout?: number }) => Promise<{ code: number, out: string }>;
+
+/**
+ * gmAdmin's plugin, as a must-use plugin (wp-content/mu-plugins: WordPress loads it always, and it can't be turned
+ * off or deleted there). A site set up before that had it as a normal plugin: that one goes.
+ */
+export const writeWpPlugin = async (exec: Exec) => {
+    const put = await exec(['sh', '-c', 'mkdir -p wp-content/mu-plugins && cat > wp-content/mu-plugins/gmadmin.php.new && mv wp-content/mu-plugins/gmadmin.php.new wp-content/mu-plugins/gmadmin.php'], { user: 'www-data', stdin: wpPluginSource(), timeout: 60 });
+    if (put.code !== 0) throw new Error(`gmAdmin's plugin couldn't be written: ${put.out.trim().slice(-300)}`);
+    //the old normal plugin: out of the active list, then its folder
+    const old = await exec(['sh', '-c', '[ -d wp-content/plugins/gmadmin ] && echo OLD || true'], { user: 'www-data', timeout: 30 });
+    if (/OLD/.test(old.out)) {
+        await exec(['wp', 'plugin', 'deactivate', 'gmadmin', '--skip-plugins=gmadmin'], { user: 'www-data', timeout: 120 }).catch(() => null);
+        await exec(['rm', '-rf', 'wp-content/plugins/gmadmin'], { user: 'www-data', timeout: 30 });
+    }
+};
+
+/** Runs a command in a WordPress app (as its web server's user) */
+const wpExecFor = async (appUuid: string): Promise<Exec | null> => {
+    const { getApp, appNode } = await import('./apps');
+    const { agentRequest } = await import('./agent');
+    const app = getApp(appUuid);
+    if (!app) return null;
+    const node = appNode(app);
+    if (!node) return null;
+    return (cmd, o = {}) => agentRequest(node, 'POST', `/api/apps/${encodeURIComponent(app.agent_id)}/exec`, {
+        cmd, user: o.user ?? 'www-data', stdin: o.stdin ?? '', stdinBase64: '', env: { HOME: '/tmp', WP_CLI_CACHE_DIR: '/tmp/wp-cli-cache' }, timeout: o.timeout ?? 120,
+    }, ((o.timeout ?? 120) + 30) * 1000);
+};
+
+/**
+ * A WordPress app's address changed (it became the main website, or stopped being it): WordPress is told,
+ * else it keeps sending people to the old address. Apps that aren't WordPress are left alone.
+ */
+export const wpSetAddress = async (appUuid: string, url: string) => {
+    const exec = await wpExecFor(appUuid);
+    if (!exec) return false;
+    const is = await exec(['sh', '-c', 'command -v wp >/dev/null && wp core is-installed && echo WP'], { timeout: 60 }).catch(() => null);
+    if (!is || !/WP/.test(is.out)) return false;
+    const u = url.replace(/\/+$/, '');
+    for (const opt of ['home', 'siteurl']) {
+        const r = await exec(['wp', 'option', 'update', opt, u], { timeout: 120 });
+        if (r.code !== 0) throw new Error(`WordPress's address couldn't be changed: ${r.out.trim().slice(-300)}`);
+    }
+    //Sign in with gmAdmin sends people back to the site's address: the new one
+    const client = oidcClients().find((c) => c.appId === appUuid);
+    if (client) {
+        saveOidcClient({
+            ...client,
+            redirect_uris: [`${u}/wp-admin/admin-ajax.php?action=openid-connect-authorize`],
+            post_logout_redirect_uris: [`${u}/`],
+        });
+    }
+    return true;
+};
+
+/**
+ * When gmAdmin starts: every WordPress site gmAdmin set up gets gmAdmin's plugin as it is in this version (a new
+ * gmAdmin brings its plugin along), as a must-use plugin.
+ */
+export const refreshWpPlugins = async () => {
+    const ids = [...new Set([...oidcClients().map((c) => c.appId), ...wpSites().map((s) => s.appId)])].filter((x): x is string => !!x);
+    for (const id of ids) {
+        try {
+            const exec = await wpExecFor(id);
+            if (!exec) continue;
+            const want = crypto.createHash('sha256').update(wpPluginSource()).digest('hex');
+            const has = await exec(['sh', '-c', '[ -d wp-content/plugins/gmadmin ] && echo OLD; sha256sum wp-content/mu-plugins/gmadmin.php 2>/dev/null || true'], { timeout: 30 });
+            if (!/OLD/.test(has.out) && has.out.includes(want)) continue;
+            await writeWpPlugin(exec);
+            console.log(`Updated gmAdmin's plugin on WordPress ${id}.`);
+        } catch (error) {
+            console.warn(`gmAdmin's plugin on WordPress ${id}: ${(error as Error).message}`);
+        }
+    }
 };
 
 /** After the plugin is set up: everyone's roles on the site */

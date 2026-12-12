@@ -89,7 +89,7 @@ export const sendCheckMail = async (user: UserRow) => {
     const expires = Date.now() + 2 * 86_400_000;
     const data = `${user.id}.${expires}`;
     const token = `${data}.${sign(`${data}.${email.toLowerCase()}`)}`;
-    const link = `${hostingConfig.publicUrl().replace(/\/+$/, '')}/auth/email-check?t=${encodeURIComponent(token)}`;
+    const link = `${hostingConfig.peopleUrl().replace(/\/+$/, '')}/auth/email-check?t=${encodeURIComponent(token)}`;
     await sendMail(email, 'Check your email for gmAdmin',
         `Hi ${user.username},\n\nOpen this link to check this is your email:\n${link}\n\nThe link works for 2 days. If you didn't ask for this, ignore this email.`);
 };

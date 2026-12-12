@@ -5,11 +5,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageHeading, Section } from '@/components/gm/bits';
 import { CheckRow } from '@/pages/billing/bits';
-import { PoolCard } from '@/pages/billing/PoolCard';
-import type { PoolOffer } from '@/pages/hosting/NewServerPage';
+import type { PlansResp } from '@/pages/pools/WherePicker';
+import { AppPoolPick, leftOf } from '@/pages/pools/ItemPool';
 import { act, formatMb } from '@/pages/hosting/api';
 import { SizeInput } from '@/pages/hosting/bits';
-import { leftIn, PoolSelect, type usePools } from '@/pages/billing/Pools';
 import type { Ways } from '@/pages/address/bits';
 import JobDialog from './JobDialog';
 import type { ReadyApps } from './HostAppsPage';
@@ -30,21 +29,21 @@ const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
  * An app recipe with settings (WordPress): its settings in sections, an address, its host-only part (only when it is
  * added as a host server), then the server or app itself.
  */
-export default function RecipeSetup({ recipe, d, hostMode, isHost, offer, pools }: {
+export default function RecipeSetup({ recipe, d, hostMode, isHost, plans }: {
     recipe: Recipe & { settings: RecipeSetting[] },
     d: {
         app: { id: string, name: string }, node: { id: number, name: string }, nodes: { id: number, name: string }[],
         ways?: Ways, startSize?: { memory: number, disk: number, measured: number | null }, domains?: Domain[], me?: string, playitLinked: boolean,
     },
-    hostMode: boolean, isHost: boolean, offer?: PoolOffer, pools?: ReturnType<typeof usePools>['data'],
+    hostMode: boolean, isHost: boolean, plans?: PlansResp,
 }) {
     const hostOnly = recipe.settings.filter((s) => s.hostOnly);
     const shown = recipe.settings.filter((s) => !s.hostOnly || hostMode);
     const [values, setValues] = useState<Record<string, unknown>>({});
     const [name, setName] = useState(recipe.name === d.app.name ? (hostMode ? 'Main website' : 'My website') : recipe.name);
     const [nodeId, setNodeId] = useState<number>(d.node.id);
-    const [poolPick, setPoolPick] = useState('main');
-    const picked = leftIn(pools, poolPick);
+    const [poolId, setPoolId] = useState<number | null>(null);
+    const pool = plans?.pools.find((p) => p.id === poolId);
     const [memory, setMemory] = useState<number | null>(d.startSize?.memory ?? null);
     const [disk, setDisk] = useState<number | null>(d.startSize?.disk ?? null);
     const [busy, setBusy] = useState(false);
@@ -113,7 +112,7 @@ export default function RecipeSetup({ recipe, d, hostMode, isHost, offer, pools 
         const out = await act<{ id: string, job: string }>('POST', '/gmadmin/apps', {
             storeId: d.app.id, name: name.trim(), nodeId: isHost ? nodeId : undefined, env: {}, folders: {},
             net,
-            memory: memory ?? undefined, disk: disk ?? undefined, poolId: picked?.pool ? picked.pool.id : undefined,
+            memory: memory ?? undefined, disk: disk ?? undefined, poolId: !isHost && poolId ? poolId : undefined,
             hostOwned: hostMode || undefined,
             recipeId: recipe.id, recipe: { folders: {}, settings },
             ...(addr?.kind === 'host' ? { domainName: { kind: 'host', domainId: addr.domainId, label: addr.label } } : {}),
@@ -125,15 +124,13 @@ export default function RecipeSetup({ recipe, d, hostMode, isHost, offer, pools 
 
     const left = (what: 'memory' | 'disk') => {
         if (isHost) return '';
-        const v = picked ? picked[what] : offer?.pool && offer.pool.limits[what] !== null ? offer.pool.limits[what]! - offer.pool.used[what] : null;
-        return v === null ? '' : `${formatMb(Math.max(0, v))} left in ${picked?.pool ? (picked.pool.kind === 'test' ? 'your test pool' : picked.pool.label) : 'your pool'}.`;
+        const v = pool ? leftOf(pool)[what] : null;
+        return v === null || !pool ? '' : `${formatMb(Math.max(0, v))} left in ${pool.label}.`;
     };
     const grid = 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]';
 
     return <>
         <PageHeading title={recipe.name} sub={`A recipe · ${recipe.description.replace(/\.$/, '')}`} />
-        {!hostMode && offer?.pool && <PoolCard pool={offer.pool} />}
-        {!hostMode && offer?.blocked && <div className="rounded-xl border border-amber-800 bg-amber-950/60 p-4 text-sm" role="alert">{offer.blocked}</div>}
         {sections.map((sec, i) => (
             <Section key={sec.title} title={sec.title}>
                 <div className={grid}>
@@ -190,7 +187,7 @@ export default function RecipeSetup({ recipe, d, hostMode, isHost, offer, pools 
                             {d.nodes.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
                         </select>
                     </div>
-                ) : <PoolSelect d={pools} value={poolPick} onChange={setPoolPick} id="rs-pool" />}
+                ) : <AppPoolPick plans={plans} value={poolId} onChange={setPoolId} id="rs-pool" />}
                 <div className="flex flex-col gap-1.5 min-w-0">
                     <span className="text-sm font-medium">RAM</span>
                     <SizeInput value={memory} onChange={setMemory} />

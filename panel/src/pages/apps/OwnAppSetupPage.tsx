@@ -8,7 +8,7 @@ import { PageHeading, Section } from '@/components/gm/bits';
 import { RadioCard } from '@/pages/billing/bits';
 import { act, formatMb, useApi } from '@/pages/hosting/api';
 import { SizeInput } from '@/pages/hosting/bits';
-import { leftIn, PoolSelect, usePools } from '@/pages/billing/Pools';
+import { AppPoolPick, usePlans } from '@/pages/pools/ItemPool';
 import HostHelpers, { type Helper } from '@/pages/host/HostHelpers';
 import JobDialog from './JobDialog';
 import { reachText } from './appsApi';
@@ -33,10 +33,8 @@ export default function OwnAppSetupPage() {
     //its size and pool (accounts), or a host server (the host)
     const hostMode = !!d?.isHost && new URLSearchParams(useSearch()).get('host') === '1';
     const [helpers, setHelpers] = useState<Helper[]>([]);
-    const poolsSwr = usePools();
-    const pools = d && !d.isHost ? poolsSwr.data : undefined;
-    const [poolPick, setPoolPick] = useState('main');
-    const picked = leftIn(pools, poolPick);
+    const plans = usePlans(!!d && !d.isHost).data;
+    const [poolId, setPoolId] = useState<number | null>(null);
     const [memory, setMemory] = useState<number | null>(null);
     const [disk, setDisk] = useState<number | null>(null);
     useEffect(() => {
@@ -56,7 +54,7 @@ export default function OwnAppSetupPage() {
         setBusy(true);
         const out = await act<{ id: string, job: string }>('POST', '/gmadmin/apps', {
             ownAppId: d.id, name: name.trim(), env, net: way, domain: domain.trim(), ports, memory: memory ?? undefined, disk: disk ?? undefined,
-            poolId: picked?.pool ? picked.pool.id : undefined, hostOwned: hostMode || undefined, helpers: hostMode ? helpers : undefined,
+            poolId: !hostMode && poolId ? poolId : undefined, hostOwned: hostMode || undefined, helpers: hostMode ? helpers : undefined,
         });
         setBusy(false);
         if (out?.id) setJob({ job: out.job, id: out.id });
@@ -73,16 +71,14 @@ export default function OwnAppSetupPage() {
                 <Input id="oa-name" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
             </div>
             <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
-                <PoolSelect d={pools} value={poolPick} onChange={setPoolPick} id="oa-pool" />
+                {!d.isHost && <AppPoolPick plans={plans} value={poolId} onChange={setPoolId} id="oa-pool" />}
                 <div className="flex flex-col gap-1.5 min-w-0">
                     <span className="text-sm font-medium">RAM</span>
                     <SizeInput value={memory} onChange={setMemory} />
-                    {picked && picked.memory !== null && <span className="text-xs text-muted-foreground">{formatMb(picked.memory)} left in {picked.pool ? (picked.pool.kind === 'test' ? 'your test pool' : picked.pool.label) : 'your pool'}.</span>}
                 </div>
                 <div className="flex flex-col gap-1.5 min-w-0">
                     <span className="text-sm font-medium">Storage</span>
                     <SizeInput value={disk} onChange={setDisk} />
-                    {picked && picked.disk !== null && <span className="text-xs text-muted-foreground">{formatMb(picked.disk)} left.</span>}
                 </div>
             </div>
             <p className="text-xs text-muted-foreground m-0">Apps always run, so their RAM counts all the time.</p>

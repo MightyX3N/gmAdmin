@@ -11,6 +11,7 @@ import { ConfirmButton, Field, PageTitle, SizeInput, copyText } from "./bits";
 type Settings = {
     hostingEnabled: boolean;
     publicUrl: string;
+    publicAddress?: string;
     allowSignup: boolean;
     defaultLimits: { memory?: number | null, disk?: number | null, cpu?: number | null, ports?: number | null };
 };
@@ -43,7 +44,7 @@ export default function HostingPage({ embedded }: { embedded?: boolean }) {
     const [saving, setSaving] = useState(false);
     const [keyDesc, setKeyDesc] = useState('');
     const [newKey, setNewKey] = useState<string | null>(null);
-    useEffect(() => { if (swr.data && !s) setS(swr.data); }, [swr.data]);
+    useEffect(() => { if (swr.data && !s) setS({ ...swr.data, publicUrl: swr.data.publicAddress ?? '' }); }, [swr.data]);
 
     if (!s) return <div className="p-8 flex justify-center"><Loader2Icon className="animate-spin" /></div>;
     const lim = s.defaultLimits ?? {};
@@ -101,7 +102,7 @@ export default function HostingPage({ embedded }: { embedded?: boolean }) {
                             </Field>
                         </div>
                     </div>
-                    <Field label="gmAdmin's public address" hint="How nodes on other machines and people outside reach gmAdmin, like https://panel.example.com.">
+                    <Field label="gmAdmin's address" hint="Only the address: an IP or a name. Empty: this machine's address on your network. Write https:// in front when gmAdmin is behind HTTPS.">
                         <Input value={s.publicUrl} onChange={(e) => setS({ ...s, publicUrl: e.target.value })} />
                     </Field>
                     <div className="flex justify-end">

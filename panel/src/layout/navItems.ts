@@ -1,7 +1,4 @@
-import {
-    ActivityIcon, BanIcon, BookOpenIcon, CpuIcon, FolderIcon, LockIcon, Gamepad2Icon, GlobeIcon, HistoryIcon, HomeIcon, PlugIcon,
-    PuzzleIcon, SettingsIcon, ShieldIcon, ClockIcon, SquareCheckIcon, TerminalIcon, UsersIcon, TagIcon, CircleDollarSignIcon, GiftIcon, SparklesIcon, ServerIcon, AwardIcon, type LucideIcon,
-} from 'lucide-react';
+import { ActivityIcon, BanIcon, BookOpenIcon, CpuIcon, FolderIcon, LockIcon, Gamepad2Icon, GlobeIcon, HistoryIcon, HomeIcon, PlugIcon, PuzzleIcon, SettingsIcon, ShieldIcon, ClockIcon, SquareCheckIcon, TerminalIcon, UsersIcon, TagIcon, CircleDollarSignIcon, GiftIcon, SparklesIcon, ServerIcon, AwardIcon, DatabaseIcon, SendIcon, type LucideIcon } from 'lucide-react';
 
 export type NavItem = {
     href: string;
@@ -16,7 +13,7 @@ export type NavItem = {
 };
 
 /** The pages of one game server, in the order of the side menu */
-export const serverNavItems = (opts: { workshop: boolean, contentLabel: string | null, contentHref: string | null }): NavItem[] => {
+export const serverNavItems = (opts: { workshop: boolean, contentLabel: string | null, contentHref: string | null, databases?: boolean }): NavItem[] => {
     const items: NavItem[] = [
         { href: '/server', label: 'Dashboard', icon: HomeIcon, also: ['/'] },
         { href: '/server/console', label: 'Console', icon: TerminalIcon, perm: 'console.view' },
@@ -26,6 +23,7 @@ export const serverNavItems = (opts: { workshop: boolean, contentLabel: string |
         { href: '/server/history', label: 'History', icon: HistoryIcon },
         { href: '/server/admins', label: 'Admins', icon: ShieldIcon },
         { href: '/server/address', label: 'Address', icon: GlobeIcon },
+        ...(opts.databases ? [{ href: '/server/databases', label: 'Databases', icon: DatabaseIcon }] : []),
         { href: '/server/files', label: 'Files', icon: FolderIcon },
     ];
     if (opts.workshop) items.push({ href: '/server/workshop', label: 'Workshop & addons', icon: PuzzleIcon, also: ['/server/addons'] });
@@ -35,15 +33,19 @@ export const serverNavItems = (opts: { workshop: boolean, contentLabel: string |
 };
 
 /** The pages of one app (/app/:id/...), in the order of the side menu; perm: the app permission it needs */
-export const appNavItems = (id: string, perms: string[], isHost: boolean): NavItem[] => {
+export const appNavItems = (id: string, perms: string[], isHost: boolean, opts: { players?: boolean, databases?: boolean } = {}): NavItem[] => {
     const base = `/app/${id}`;
     const items: (NavItem & { appPerm?: string })[] = [
         { href: base, label: 'Dashboard', icon: HomeIcon },
-        { href: `${base}/logs`, label: 'Logs', icon: TerminalIcon, appPerm: 'app.logs' },
+        { href: `${base}/console`, label: 'Console', icon: TerminalIcon, appPerm: 'app.logs', also: [`${base}/logs`] },
+        ...(opts.players ? [{ href: `${base}/players`, label: 'Players', icon: UsersIcon }] : []),
+        { href: `${base}/history`, label: 'History', icon: HistoryIcon, appPerm: 'app.logs' },
         { href: `${base}/files`, label: 'Files', icon: FolderIcon, appPerm: 'app.files' },
+        ...(opts.databases ? [{ href: `${base}/databases`, label: 'Databases', icon: DatabaseIcon, appPerm: 'app.settings' }] : []),
         { href: `${base}/address`, label: 'Address', icon: GlobeIcon, appPerm: 'app.settings' },
         { href: `${base}/backups`, label: 'Backups & updates', icon: ClockIcon, appPerm: 'app.backups' },
         { href: `${base}/admins`, label: 'Admins', icon: ShieldIcon },
+        { href: `${base}/discord`, label: 'Discord', icon: SendIcon, appPerm: 'app.settings' },
         { href: `${base}/settings`, label: 'Settings', icon: SettingsIcon, appPerm: 'app.settings' },
     ];
     return items.filter((i) => isHost || !i.appPerm || perms.includes(i.appPerm));
@@ -59,9 +61,7 @@ export const hostNavItems: NavItem[] = [
     { href: '/host/accounts', label: 'Accounts & hosting', icon: UsersIcon, also: ['/hosting'], perm: 'host.accounts' },
     { href: '/host/roles', label: 'Roles', icon: AwardIcon, perm: 'host.roles' },
     { href: '/host/pages', label: 'Website pages', icon: GlobeIcon, perm: 'host.pages' },
-    { href: '/host/pricing', label: 'Pricing', icon: TagIcon, perm: 'host.pricing' },
-    { href: '/host/credits', label: 'Payments', icon: CircleDollarSignIcon, perm: 'host.credits' },
-    { href: '/host/free', label: 'Free servers', icon: GiftIcon, perm: 'host.pricing' },
+    { href: '/host/shop', label: 'Shop', icon: TagIcon, perm: 'host.shop' },
     { href: '/host/storage', label: 'Network folders', icon: FolderIcon, perm: 'host.library' },
     { href: '/host/shared', label: 'Shared folders', icon: LockIcon, perm: 'host.library' },
     { href: '/host/sharing', label: 'Sharing online', icon: GlobeIcon, perm: 'host.settings' },
@@ -92,4 +92,4 @@ export const isCurrent = (item: NavItem, path: string) => {
 };
 
 /** The parts of the host area (Host area → Roles) */
-export const HOST_PERMS = ['host.overview', 'host.servers', 'host.nodes', 'host.library', 'host.accounts', 'host.roles', 'host.pricing', 'host.credits', 'host.pages', 'host.settings'];
+export const HOST_PERMS = ['host.overview', 'host.servers', 'host.nodes', 'host.library', 'host.accounts', 'host.roles', 'host.shop', 'host.pages', 'host.settings'];

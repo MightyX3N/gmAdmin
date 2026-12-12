@@ -234,6 +234,9 @@ const replacePlaceholders = (value: unknown, server: ServerFull, env: Record<str
     const legacy: Record<string, string | number> = {
         'server.build.default.ip': main.ip,
         'server.build.default.port': main.port,
+        //Pelican's eggs write the main allocation this way
+        'server.allocations.default.ip': main.ip,
+        'server.allocations.default.port': main.port,
         'server.build.memory': server.memory,
         'server.build.disk': server.disk,
         'server.build.cpu': server.cpu,

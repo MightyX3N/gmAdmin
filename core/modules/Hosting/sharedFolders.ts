@@ -158,7 +158,7 @@ export const recipePlans = (recipe: Recipe): number[] | null => {
     if (set.plans !== undefined) return set.plans;
     if (!recipe.planOnly) return null;
     const names = recipe.planOnly.map((n) => n.toLowerCase());
-    return all<{ id: number, name: string }>('SELECT id, name FROM plans').filter((p) => names.includes(p.name.toLowerCase())).map((p) => p.id);
+    return all<{ id: number, name: string }>('SELECT id, name FROM products').filter((p) => names.includes(p.name.toLowerCase())).map((p) => p.id);
 };
 /** Refuses a recipe the account's plan may not use (the host can always use it) */
 export const checkRecipePlan = (recipe: Recipe, isHost: boolean, planId: number | null) => {
@@ -166,8 +166,8 @@ export const checkRecipePlan = (recipe: Recipe, isHost: boolean, planId: number 
     const plans = recipePlans(recipe);
     if (plans === null) return;
     if (planId === null || !plans.includes(planId)) {
-        const names = all<{ name: string }>(`SELECT name FROM plans WHERE id IN (${plans.map(Number).join(',') || '0'})`).map((p) => p.name);
-        throw new UserError(`${recipe.name} is only for ${names.length ? names.join(' or ') : 'some tiers'}.`);
+        const names = all<{ name: string }>(`SELECT name FROM products WHERE id IN (${plans.map(Number).join(',') || '0'})`).map((p) => p.name);
+        throw new UserError(`${recipe.name} is only for ${names.length ? names.join(' or ') : 'some plans'}.`);
     }
 };
 

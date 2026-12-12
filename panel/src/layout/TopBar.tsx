@@ -1,7 +1,8 @@
+import { getCurrentServerId } from '@/lib/currentServer';
 import { useState } from 'react';
 import { useLocation } from 'wouter';
 import { navigate } from 'wouter/use-browser-location';
-import { CircleDollarSignIcon, KeyRoundIcon, LifeBuoyIcon, LogOutIcon, MenuIcon, MoonIcon, PlusIcon, ServerIcon, ShieldIcon, SparklesIcon, SunIcon, UsersIcon } from 'lucide-react';
+import { CircleDollarSignIcon, KeyRoundIcon, LifeBuoyIcon, LogOutIcon, MenuIcon, MoonIcon, PlusIcon, ServerIcon, ShieldIcon, SparklesIcon, SunIcon, UsersIcon, LayersIcon, ShoppingCartIcon } from 'lucide-react';
 import { useSetAtom } from 'jotai';
 import { assistantOpenAtom, useAssistantInfo } from '@/pages/assistant/AssistantPanel';
 import { useApi } from '@/pages/hosting/api';
@@ -58,18 +59,18 @@ function TopLink({ item, active }: { item: TopItem, active: boolean }) {
 
 /** The account's own hosting info: its credits (only with hosting on) */
 export const useMyAccount = () => {
-    const swr = useApi<{ hosting: boolean, credits?: number, creditsName?: string, support?: SupportInfo }>('/gmadmin/account', { refreshInterval: 30_000 });
+    const swr = useApi<{ hosting: boolean, credits?: number | null, creditsName?: string, shop?: boolean, support?: SupportInfo }>('/gmadmin/account', { refreshInterval: 30_000 });
     setSupportInfo(swr.data?.support);
     return swr;
 };
 
-/** The account's credits, links to Credits & billing */
+/** The account's credits wallet (when the host uses credits), links to Plans & billing */
 function CreditsPill() {
     const acc = useMyAccount();
-    if (!acc.data?.hosting || acc.data.credits === undefined) return null;
+    if (!acc.data?.hosting || acc.data.credits === undefined || acc.data.credits === null) return null;
     return (
-        <a href="/account/billing" onClick={(e) => { e.preventDefault(); navigate('/account/billing'); }}
-            aria-label={`${acc.data.credits} ${acc.data.creditsName ?? 'credits'}, Credits & billing`}
+        <a href="/account/plans" onClick={(e) => { e.preventDefault(); navigate('/account/plans'); }}
+            aria-label={`${acc.data.credits} ${acc.data.creditsName ?? 'credits'}, Plans & billing`}
             className="hidden min-[400px]:inline-flex items-center gap-1.5 min-h-10 px-3 rounded-lg border text-sm font-semibold hover:bg-secondary/60">
             <CircleDollarSignIcon className="size-4 text-green-300" />{acc.data.credits.toLocaleString('en-US')}
         </a>
@@ -106,9 +107,17 @@ function AccountMenu() {
                     <KeyRoundIcon className="mr-2 size-4" />Your account
                 </DropdownMenuItem>
                 {acc.data?.hosting && <>
-                    <DropdownMenuItem className="cursor-pointer" onClick={() => navigate('/account/billing')}>
-                        <CircleDollarSignIcon className="mr-2 size-4" />Credits & billing
+                    <DropdownMenuItem className="cursor-pointer" onClick={() => navigate('/account/pools')}>
+                        <LayersIcon className="mr-2 size-4" />Your pools
                     </DropdownMenuItem>
+                    <DropdownMenuItem className="cursor-pointer" onClick={() => navigate('/account/plans')}>
+                        <CircleDollarSignIcon className="mr-2 size-4" />Plans & billing
+                    </DropdownMenuItem>
+                    {acc.data.shop && (
+                        <DropdownMenuItem className="cursor-pointer" onClick={() => navigate('/shop')}>
+                            <ShoppingCartIcon className="mr-2 size-4" />Shop
+                        </DropdownMenuItem>
+                    )}
                     <DropdownMenuItem className="cursor-pointer" onClick={() => navigate('/account/shared')}>
                         <UsersIcon className="mr-2 size-4" />Shared with others
                     </DropdownMenuItem>
@@ -150,7 +159,12 @@ export function TopBar() {
     //the first part of the host area its roles give (full hosts: the Overview)
     const hostHome = hostNavItems.find((i) => !i.perm || hasPerm(i.perm))?.href ?? '/host';
     if (isHost) items.push({ key: 'host', href: hostHome, label: 'Host area', icon: ShieldIcon, host: true });
-    const activeKey = area === 'host' ? 'host' : path.startsWith('/servers/new') ? 'add' : 'servers';
+    //a host server's own pages belong to Host area (it isn't one of the account's servers)
+    const appId = /^\/app\/([^/]+)/.exec(path)?.[1];
+    const onServerPage = path === '/server' || path.startsWith('/server/');
+    const shown = appId ? serversSwr.data?.apps?.find((a) => a.appId === appId) : onServerPage ? serversSwr.data?.servers.find((s) => s.id === getCurrentServerId()) : undefined;
+    const onHostServer = !!shown?.hostServer && shown.inLists === false;
+    const activeKey = area === 'host' || onHostServer ? 'host' : path.startsWith('/servers/new') ? 'add' : 'servers';
 
     return <>
         <header className="sticky top-0 z-30 bg-card border-b">

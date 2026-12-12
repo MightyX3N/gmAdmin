@@ -58,6 +58,7 @@
     "rotating-file-stream": "^3.2.5",
     "slash": "^5.1.0",
     "slug": "^8.2.3",
+    "smol-toml": "^1.9.1",
     "socket.io": "^4.8.4",
     "source-map-support": "^0.5.21",
     "stream-json": "^1.9.1",

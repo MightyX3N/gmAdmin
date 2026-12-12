@@ -5,8 +5,7 @@ import { serverContext } from '@lib/serverContext';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { GLOBAL_ONLY_PERMS } from '@modules/AdminStore';
 import { defaultLimits, findHostingUser, hostingEnabled, poolPublic } from '@modules/Hosting/accounts';
-import { knownCredits } from '@modules/Hosting/paymenter';
-import { classPublic, listClasses, listTiers, poolPublicOf, pricing } from '@modules/Hosting/pools';
+import { balanceOf } from '@modules/Hosting/shop';
 import { emailOf, emailReady } from '@modules/Hosting/email';
 const console = consoleFactory(modulename);
 
@@ -39,16 +38,13 @@ export const adminsList = async (ctx: AuthedCtx) => {
             const u = hosting ? findHostingUser(a.name) : undefined;
             return u ? poolPublic(u) : null;
         })(),
-        //credits, pool and node classes (hosting)
+        //credits and email (hosting)
         billing: (() => {
             const u = hosting ? findHostingUser(a.name) : undefined;
             if (!u) return null;
             //email: the host can type it and say it's checked (no link needed)
             return {
-                userId: u.id, credits: knownCredits(u.id) ?? null, email: emailOf(u), emailChecked: !!(u as any).email_checked,
-                //its pool (a tier, a size bought per unit, or its own size) and the node classes it has
-                pool: poolPublicOf(u),
-                classes: listClasses().map((c) => classPublic(c, u)),
+                userId: u.id, credits: balanceOf(u.id), email: emailOf(u), emailChecked: !!(u as any).email_checked,
                 roles: userRolesPublic(u.id),
             };
         })(),
@@ -68,6 +64,6 @@ export const adminsList = async (ctx: AuthedCtx) => {
         isFullAdmin: ctx.admin.isFullAdmin,
         myPermissions: ctx.admin.globalPermissions,
         myServers: ctx.admin.isFullAdmin ? null : ctx.admin.serverPermissions ?? null,
-        hosting: hosting ? { defaults: defaultLimits(), emailReady: emailReady(), mode: pricing().mode, tiers: listTiers().map((t) => ({ id: t.id, name: t.name })) } : null,
+        hosting: hosting ? { defaults: defaultLimits(), emailReady: emailReady() } : null,
     });
 };

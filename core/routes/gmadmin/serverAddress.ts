@@ -1,10 +1,10 @@
 const modulename = 'WebServer:ServerAddress';
-import { tierIdsOf } from '@modules/Hosting/pools';
+import { productIdsOf as tierIdsOf } from '@modules/Hosting/nodePools';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { serverContext } from '@lib/serverContext';
 import { all, one, run } from '@modules/Hosting/db';
 import { agentOf, agentRequest } from '@modules/Hosting/agent';
-import { getNode, getServer, getPoolUsage, setServerPorts, UserError } from '@modules/Hosting/servers';
+import { getNode, getServer, setServerAllocs, setServerPorts, UserError } from '@modules/Hosting/servers';
 import { wingsRequest, type NodeRow } from '@modules/Hosting/wings';
 import { portFree } from '@modules/Hosting/localNode';
 import { syncGmPort } from '@modules/Hosting/hostedServers';
@@ -17,11 +17,20 @@ const console = consoleFactory(modulename);
  * A game server's Address page: how players reach it (the local network, playit.gg or port forwarding, as its machine
  * offers), its ports (the game's, and extra ones for plugins), and a name (on one of the host's domains, or its own).
  */
-type Hosted = { id: number, uuid: string, name: string, node_id: number, owner_id: number, game_id: number, gm_server_id: string, net: string };
+type Hosted = { id: number, uuid: string, name: string, node_id: number, owner_id: number, game_id: number, gm_server_id: string, net: string, pool_id: number | null };
 const currentHosted = () => {
     const id = serverContext.current()?.id;
-    return id ? one<Hosted>('SELECT id, uuid, name, node_id, owner_id, game_id, gm_server_id, net FROM servers WHERE gm_server_id = ?', id) : undefined;
+    return id ? one<Hosted>('SELECT id, uuid, name, node_id, owner_id, game_id, gm_server_id, net, pool_id FROM servers WHERE gm_server_id = ?', id) : undefined;
 };
+/** Its allocations (the primary first), with the node IP's alias */
+const allocsOf = (h: Hosted) => all<{ id: number, ip: string, port: number, notes: string | null }>(`SELECT id, ip, port, notes FROM allocations WHERE server_id = ?
+    AND (notes IS NULL OR notes != 'private') ORDER BY id`, h.id).map((a, i) => ({
+    id: a.id, ip: a.ip, port: a.port, notes: a.notes ?? '', primary: i === 0,
+    alias: one<{ alias: string }>('SELECT alias FROM node_ips WHERE node_id = ? AND ip = ?', h.node_id, a.ip)?.alias ?? '',
+}));
+/** The free allocations it can take: its pool's (or the node's, for the host's own servers) */
+const freeOf = (h: Hosted) => all<{ id: number, ip: string, port: number }>(`SELECT id, ip, port FROM allocations WHERE node_id = ? AND server_id IS NULL AND app_id IS NULL
+    AND (notes IS NULL OR notes != 'private') AND ${h.pool_id ? 'pool_id = ?' : 'pool_id IS NULL'} ORDER BY port`, h.node_id, ...(h.pool_id ? [h.pool_id] : []));
 const portsOf = (h: Hosted) => all<{ port: number }>('SELECT port FROM allocations WHERE server_id = ? ORDER BY id', h.id).map((a) => a.port);
 /** Minecraft Java reads the port from an SRV record, so players only type the name */
 const srvOf = (h: Hosted) => {
@@ -31,6 +40,13 @@ const srvOf = (h: Hosted) => {
 const isManager = (ctx: AuthedCtx, h: Hosted) => ctx.admin.isFullAdmin
     || one<{ username: string }>('SELECT username FROM users WHERE id = ?', h.owner_id)?.username?.toLowerCase() === ctx.admin.name.toLowerCase();
 const planIdsOf = (userId: number) => tierIdsOf(userId);
+
+/** The node's public IP is on the machine itself (a VPS, a dedicated server): no router in between */
+const isDirect = async (node: NodeRow) => {
+    if (!node.public_ip || node.public_ip === '0.0.0.0') return false;
+    const { machineIpsOf } = await import('@modules/Hosting/nodePools');
+    return (await machineIpsOf(node)).some((m) => m.ip === node.public_ip);
+};
 
 /** What playit.gg and the router say for this server's ports */
 const sharingOf = async (node: NodeRow, ports: number[]) => {
@@ -49,9 +65,10 @@ const sharingOf = async (node: NodeRow, ports: number[]) => {
 };
 
 /** Where players connect: the name, playit's address, or the machine's address and port */
-const connectOf = (h: Hosted, node: NodeRow, ports: number[], s: Awaited<ReturnType<typeof sharingOf>>) => {
+const connectOf = (h: Hosted, node: NodeRow, ports: number[], s: Awaited<ReturnType<typeof sharingOf>>, extAddress?: string | null) => {
     const main = ports[0];
     const name = nameOf(`server:${h.uuid}`)?.fqdn;
+    if (h.net?.startsWith('ext:') && extAddress) return { main: extAddress, also: `${node.public_ip || node.fqdn}:${main}` };
     const tunnel = s.tunnels.find((t) => t.port === main)?.address;
     const direct = h.net === 'forward' && s.router?.external ? `${s.router.external}:${main}` : `${node.public_ip || node.fqdn}:${main}`;
     const way = h.net === 'playit' && tunnel ? tunnel : direct;
@@ -74,11 +91,18 @@ export const serverAddressGet = async (ctx: AuthedCtx) => {
         ways: nodeWays(node),
         agent: !!agentOf(node),
         ports: ports.map((port, i) => ({ port, main: i === 0 })),
+        allocations: allocsOf(h),
+        free: freeOf(h).map((a) => ({ id: a.id, ip: a.ip === '0.0.0.0' ? (node.public_ip || node.fqdn) : a.ip, port: a.port })),
+        pool: h.pool_id ? one<{ id: number, label: string }>('SELECT id, label FROM pools WHERE id = ?', h.pool_id) : null,
+        //ways extensions add (TCP and UDP tunnels), as this node offers them
+        extWays: (await import('@modules/Hosting/tunnels')).extWaysFor(node, 'game'),
+        tunnelAddress: (await import('@modules/Hosting/tunnels')).tunnelOf(`server:${h.uuid}`)?.address ?? null,
         playitLinked: s.playitLinked,
         tunnels: s.tunnels,
         forwards: s.forwards,
         router: s.router ? { way: s.router.way, external: s.router.external } : null,
-        connect: connectOf(h, node, ports, s),
+        direct: await isDirect(node),
+        connect: connectOf(h, node, ports, s, (await import('@modules/Hosting/tunnels')).tunnelOf(`server:${h.uuid}`)?.address),
         machineAddress: node.public_ip || node.fqdn,
         name: namePublic(nameOf(`server:${h.uuid}`)),
         domains: domainsFor({ isHost: ctx.admin.isFullAdmin, planIds: owner ? planIdsOf(owner.id) : [] }).map(domainPublic),
@@ -107,7 +131,8 @@ const applyWay = async (h: Hosted, node: NodeRow, way: string, ports: number[], 
             if (s.tunnels.some((t) => t.port === port)) continue;
             await agentRequest(node, 'POST', '/api/sharing/ports', { name: ports.length > 1 ? `${h.name} (${i + 1})` : h.name, port, proto: 'both' }, 60_000);
         }
-    } else if (way === 'forward') {
+    } else if (way === 'forward' && !await isDirect(node)) {
+        //behind a router: it forwards each port (a node with its public IP on the machine itself, like a VPS, has none)
         for (const port of ports) {
             if (s.forwards.some((f) => f.port === port && f.ok)) continue;
             await agentRequest(node, 'POST', '/api/router/forwards', { name: h.name, port, proto: 'both' }, 30_000);
@@ -143,6 +168,25 @@ export const serverAddressSave = async (ctx: AuthedCtx) => {
     try {
         const oldPorts = portsOf(h);
         let ports = oldPorts;
+        //allocations by id, the primary first (Make primary, Add a port from the pool, Remove)
+        if (Array.isArray(b.allocations)) {
+            const ids = b.allocations.map(Number);
+            const before = allocsOf(h).map((a) => a.id).join(',');
+            if (ids.join(',') !== before) {
+                setServerAllocs(getServer(h.id)!, ids);
+                ports = portsOf(h);
+                syncGmPort(h.gm_server_id, ports[0]);
+                await wingsRequest(node, 'POST', `/api/servers/${h.uuid}/sync`, {}).catch(() => { });
+                if (!txCore.fxRunner.isIdle) txCore.fxRunner.restartServer('its ports changed', ctx.admin.name).catch(() => { });
+                ctx.admin.logAction(`Changed the ports: ${ports.join(', ')}.`);
+            }
+        }
+        //notes on its allocations are only for the owner
+        if (b.notes && typeof b.notes === 'object') {
+            for (const [id, text] of Object.entries(b.notes)) {
+                run('UPDATE allocations SET notes = ? WHERE id = ? AND server_id = ? AND (notes IS NULL OR notes != \'private\')', String(text ?? '').slice(0, 60), Number(id), h.id);
+            }
+        }
         //ports: the game's first, then extra ones; each free on the machine
         if (Array.isArray(b.ports)) {
             ports = b.ports.map(Number);
@@ -150,11 +194,7 @@ export const serverAddressSave = async (ctx: AuthedCtx) => {
             if (new Set(ports).size !== ports.length) throw new UserError('A port is in the list twice.');
             for (const p of ports) if (!Number.isInteger(p) || p < 1024 || p > 65535) throw new UserError(`${p} isn't a port a server can have (1024 to 65535).`);
             if (ports.join(',') !== oldPorts.join(',')) {
-                const owner = one<any>('SELECT * FROM users WHERE id = ?', h.owner_id);
-                if (!ctx.admin.isFullAdmin && owner?.limit_ports !== null && owner?.limit_ports !== undefined) {
-                    const used = getPoolUsage(owner.id, h.id).ports;
-                    if (used + ports.length > owner.limit_ports) throw new UserError(`Not enough ports left: ${Math.max(0, owner.limit_ports - used)} free of ${owner.limit_ports}.`);
-                }
+                //(only ports of its pool, or of the node for the host's own servers: setServerPorts checks)
                 for (const p of ports) {
                     if (oldPorts.includes(p)) continue;
                     if (node.local && !await portFree(p)) throw new UserError(`Port ${p} is used by something else on this machine.`);
@@ -168,13 +208,20 @@ export const serverAddressSave = async (ctx: AuthedCtx) => {
             }
         }
         const before = h.net || 'local';
-        const way = ['local', 'playit', 'forward'].includes(b.way) ? b.way : before;
+        const way = ['local', 'playit', 'forward'].includes(b.way) || String(b.way ?? '').startsWith('ext:') ? b.way : before;
         if (way !== before || ports.join(',') !== oldPorts.join(',')) {
             if (way !== before) checkWay(node, way);
-            await applyWay(h, node, way, ports, oldPorts);
+            const { openTunnel, closeTunnel } = await import('@modules/Hosting/tunnels');
+            if (way.startsWith('ext:')) {
+                await applyWay(h, node, 'local', ports, oldPorts);
+                await openTunnel(way, { key: `server:${h.uuid}`, nodeId: node.id, port: ports[0], proto: 'both', name: h.name });
+            } else {
+                await closeTunnel(`server:${h.uuid}`);
+                await applyWay(h, node, way, ports, oldPorts);
+            }
             run('UPDATE servers SET net = ? WHERE id = ?', way, h.id);
             h.net = way;
-            if (way !== before) ctx.admin.logAction(`Changed how players reach it: ${way === 'local' ? 'the local network' : way === 'playit' ? 'playit.gg' : 'port forwarding'}.`);
+            if (way !== before) ctx.admin.logAction(`Changed how players reach it: ${way === 'local' ? 'the local network' : way === 'playit' ? 'playit.gg' : way === 'forward' ? 'the node\'s address' : way}.`);
         }
         //the name: made (or made again, since the address or port may have changed)
         const target = `server:${h.uuid}`;

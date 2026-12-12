@@ -52,17 +52,30 @@ import { SourcePickPage } from "@/pages/server/SourcePages";
 import HostAccountsPage from "@/pages/host/HostAccountsPage";
 import HostSettingsPage from "@/pages/host/HostSettingsPage";
 import ServerHistoryPage from "@/pages/server/ServerHistoryPage";
-import HostPricingPage from "@/pages/host/HostPricingPage";
 import HostServersPage from "@/pages/host/HostServersPage";
 import HostRolesPage from "@/pages/host/roles/HostRolesPage";
 import HostRoleEditPage from "@/pages/host/roles/HostRoleEditPage";
 import HostAccountEditPage from "@/pages/host/HostAccountEditPage";
-import HostPaymentsPage from "@/pages/host/HostPaymentsPage";
-import HostFreePage from "@/pages/host/HostFreePage";
-import BillingPage from "@/pages/billing/BillingPage";
+import HostShopPage from "@/pages/host/shop/HostShopPage";
+import HostShopProductPage from "@/pages/host/shop/HostShopProductPage";
+import HostPoolPortsPage from "@/pages/host/HostPoolPortsPage";
+import HostNodeAllocationsPage from "@/pages/host/HostNodeAllocationsPage";
+import ShopPage from "@/pages/shop/ShopPage";
+import ShopCheckoutPage from "@/pages/shop/ShopCheckoutPage";
+import ShopCreditsPage from "@/pages/shop/ShopCreditsPage";
+import ShopChangePage from "@/pages/shop/ShopChangePage";
+import AccPlansPage from "@/pages/shop/AccPlansPage";
+import PoolsPage from "@/pages/pools/PoolsPage";
+import PoolPortsPage from "@/pages/pools/PoolPortsPage";
+import PoolLocationPage from "@/pages/pools/PoolLocationPage";
+import PoolRecipeSetupPage from "@/pages/pools/PoolRecipeSetupPage";
+import DatabasesPage from "@/pages/pools/DatabasesPage";
 import SharedPage from "@/pages/billing/SharedPage";
 import AppDashboardPage from "@/pages/apps/AppDashboardPage";
-import AppLogsPage from "@/pages/apps/AppLogsPage";
+import AppConsolePage from "@/pages/apps/AppConsolePage";
+import AppPlayersPage from "@/pages/apps/AppPlayersPage";
+import AppHistoryPage from "@/pages/apps/AppHistoryPage";
+import AppDiscordPage from "@/pages/apps/AppDiscordPage";
 import AppFilesPage from "@/pages/apps/AppFilesPage";
 import AppAddressPage from "@/pages/apps/AppAddressPage";
 import AppBackupsPage from "@/pages/apps/AppBackupsPage";
@@ -123,7 +136,11 @@ const allRoutes: RouteType[] = [
     },
     //an app's pages
     { path: '/app/:id', title: 'App', Page: <AppDashboardPage /> },
-    { path: '/app/:id/logs', title: 'Logs', Page: <AppLogsPage /> },
+    { path: '/app/:id/console', title: 'Console', Page: <AppConsolePage /> },
+    { path: '/app/:id/logs', title: 'Console', Page: <AppConsolePage /> },
+    { path: '/app/:id/players', title: 'Players', Page: <AppPlayersPage /> },
+    { path: '/app/:id/history', title: 'History', Page: <AppHistoryPage /> },
+    { path: '/app/:id/discord', title: 'Discord', Page: <AppDiscordPage /> },
     { path: '/app/:id/files', title: 'Files', Page: <AppFilesPage /> },
     { path: '/app/:id/address', title: 'Address', Page: <AppAddressPage /> },
     { path: '/app/:id/backups', title: 'Backups & updates', Page: <AppBackupsPage /> },
@@ -161,34 +178,34 @@ const allRoutes: RouteType[] = [
         title: 'Link Steam',
         Page: <SteamLinkPage />
     },
-    {
-        path: '/account/billing',
-        title: 'Credits & billing',
-        Page: <BillingPage />
-    },
+    { path: '/account/billing', title: 'Plans & billing', Page: <AccPlansPage /> },
+    { path: '/account/plans', title: 'Plans & billing', Page: <AccPlansPage /> },
+    { path: '/account/plans/:id/change', title: 'Change plan', Page: <ShopChangePage /> },
+    { path: '/account/pools', title: 'Your pools', Page: <PoolsPage /> },
+    { path: '/account/pools/:id/ports', title: 'Ports', Page: <PoolPortsPage /> },
+    { path: '/account/pools/:id/location', title: 'Location', Page: <PoolLocationPage /> },
+    { path: '/shop', title: 'Shop', Page: <ShopPage /> },
+    { path: '/shop/pay', title: 'Pay', Page: <ShopCheckoutPage /> },
+    { path: '/shop/credits', title: 'Buy credits', Page: <ShopCreditsPage /> },
+    { path: '/servers/new/recipe/:id', title: 'Setting up', Page: <PoolRecipeSetupPage /> },
+    { path: '/server/databases', title: 'Databases', Page: <DatabasesPage /> },
+    { path: '/app/:id/databases', title: 'Databases', Page: <DatabasesPage app /> },
     {
         path: '/account/shared',
         title: 'Shared with others',
         Page: <SharedPage />
     },
-    {
-        path: '/host/pricing',
-        title: 'Pricing',
-        permission: 'host.pricing',
-        Page: <HostPricingPage />
-    },
-    {
-        path: '/host/credits',
-        title: 'Payments',
-        permission: 'host.credits',
-        Page: <HostPaymentsPage />
-    },
-    {
-        path: '/host/free',
-        title: 'Free servers',
-        permission: 'host.pricing',
-        Page: <HostFreePage />
-    },
+    { path: '/host/shop', title: 'Shop', permission: 'host.shop', Page: <HostShopPage /> },
+    { path: '/host/shop/orders', title: 'Shop · Orders', permission: 'host.shop', Page: <HostShopPage /> },
+    { path: '/host/shop/coupons', title: 'Shop · Coupons', permission: 'host.shop', Page: <HostShopPage /> },
+    { path: '/host/shop/pay', title: 'Shop · Ways to pay', permission: 'host.shop', Page: <HostShopPage /> },
+    { path: '/host/pools/:id/ports', title: 'Pool · Ports', permission: 'host.accounts', Page: <HostPoolPortsPage /> },
+    { path: '/host/pools/:id/location', title: 'Pool · Location', permission: 'host.accounts', Page: <PoolLocationPage host /> },
+    { path: '/host/shop/products/:id', title: 'Shop · Product', permission: 'host.shop', Page: <HostShopProductPage /> },
+    //old addresses: where they are now
+    { path: '/host/pricing', title: 'Shop', permission: 'host.shop', Page: <Redirect to="/host/shop" /> },
+    { path: '/host/credits', title: 'Shop', permission: 'host.shop', Page: <Redirect to="/host/shop/pay" /> },
+    { path: '/host/free', title: 'Shop', permission: 'host.shop', Page: <Redirect to="/host/shop" /> },
     {
         path: '/host/library',
         title: 'Game library',
@@ -399,6 +416,7 @@ export function MainRouterInner() {
             <WouterRoute path="/host/pages/:id">{(params) => <HostPageEditPage key={params.id} id={Number(params.id)} />}</WouterRoute>
             <WouterRoute path="/host/library/:id">{(params) => <HostGamePage id={Number(params.id)} />}</WouterRoute>
             <WouterRoute path="/host/nodes/add"><HostAddNodePage /></WouterRoute>
+            <WouterRoute path="/host/nodes/:id/allocations">{(params) => <HostNodeAllocationsPage key={params.id} id={Number(params.id)} />}</WouterRoute>
             <WouterRoute path="/host/nodes/:id">{(params) => <HostNodeEditPage key={params.id} id={Number(params.id)} />}</WouterRoute>
             {/* where pages used to be */}
             {OLD_PATHS.map(([from, to]) => (

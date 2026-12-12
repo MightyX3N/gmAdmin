@@ -10,6 +10,8 @@ const console = consoleFactory('Hosting:Usage');
  */
 const SAMPLE_EVERY_MS = 60_000;
 const MB = 1024 * 1024;
+/** What each server used at the last look (memory in MB), for Home's meters */
+export const lastUsage = new Map<string, { memory: number, at: number }>();
 
 export const sampleUsageOnce = async () => {
     const servers = all<ServerRow & { node_local: number }>(`SELECT s.*, n.local AS node_local FROM servers s
@@ -22,6 +24,7 @@ export const sampleUsageOnce = async () => {
             const u = data?.utilization ?? {};
             const running = data?.state === 'running';
             const memMb = running ? Math.ceil((Number(u.memory_bytes) || 0) / MB) : 0;
+            lastUsage.set(s.uuid, { memory: memMb, at: Date.now() });
             const diskMb = Math.ceil((Number(u.disk_bytes) || 0) / MB);
             if (!memMb && !diskMb) continue;
             run(`INSERT INTO server_usage (server_uuid, game_id, peak_memory, peak_disk, updated_at) VALUES (?, ?, ?, ?, ?)

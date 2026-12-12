@@ -86,6 +86,20 @@ func (m *Manager) SyncProxy() error {
 		blocks = append(blocks, fmt.Sprintf("%s {\n\t%s\n}\n", a.Settings.Domain, up))
 	}
 	sort.Strings(blocks)
+	// the main website: the machine's own address (its IP, on port 80) goes to it, with no port to type
+	for _, a := range list {
+		if !a.Settings.Main {
+			continue
+		}
+		if target, ok := m.proxyTarget(a); ok {
+			up := "reverse_proxy " + target
+			if a.Scheme() == "https" {
+				up = "reverse_proxy https://" + target + " {\n\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}\n\t}"
+			}
+			blocks = append(blocks, fmt.Sprintf("# the main website (%s)\nhttp:// {\n\t%s\n}\n", a.Name, up))
+		}
+		break
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	if len(blocks) == 0 {
@@ -172,4 +186,39 @@ func (m *Manager) SetDomain(id, domain string) error {
 		return m.SyncProxy()
 	}
 	return m.SetNet(id, NetDomain)
+}
+
+// SetMain makes the app the main website (the machine's address on port 80 goes to it), or stops it being that.
+// Only one app is the main website.
+func (m *Manager) SetMain(id string, on bool) error {
+	list, err := m.List()
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, a := range list {
+		want := on && a.ID == id
+		if a.ID == id {
+			found = true
+		}
+		if a.Settings.Main != want {
+			a.Settings.Main = want
+			m.saveSettings(a)
+		}
+	}
+	if !found {
+		return errors.New("That app isn't there.")
+	}
+	return m.SyncProxy()
+}
+
+// MainWebsite is the app that is the main website ("" when none).
+func (m *Manager) MainWebsite() string {
+	list, _ := m.List()
+	for _, a := range list {
+		if a.Settings.Main {
+			return a.ID
+		}
+	}
+	return ""
 }

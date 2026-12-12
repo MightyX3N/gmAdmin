@@ -23,6 +23,7 @@ const sourceTag = (p: InstalledPlugin) => p.source?.startsWith('verified:') ? 'V
 export default function HostExtensionsPage() {
     const swr = useApi<PluginsResp>('/gmadmin/plugins');
     const builtinSwr = useApi<BuiltinResp>('/hosting/extensions/builtin');
+    const adds = useApi<{ adds: Record<string, string[]>, pages: { where: string, id: string, label: string, from: string }[] }>('/hosting/extensions/adds');
     const [discordOpen, setDiscordOpen] = useState(false);
     const builtin = builtinSwr.data;
     const toggleDiscord = async () => {
@@ -92,9 +93,8 @@ export default function HostExtensionsPage() {
         />
         {!swr.data ? <div className="flex justify-center py-16"><Loader2Icon className="size-6 animate-spin text-muted-foreground" /></div> : (
             <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))]">
-                {builtinCard('credits', 'Payments', 'Billing through Paymenter, and an API other extensions use to add credits', true, () => navigate('/host/credits'), <>
-                    <Button size="sm" variant="outline" disabled>Turn off</Button>
-                    <div className="text-xs text-muted-foreground basis-full">Plans are paid with credits, so it stays on.</div>
+                {builtinCard('shop', 'Shop', 'Plans people buy, with Stripe, PayPal and the credits wallet; extensions add more ways to pay', true, () => navigate('/host/shop'), <>
+                    <div className="text-xs text-muted-foreground basis-full">Part of gmAdmin: open or close the shop in Shop → Ways to pay.</div>
                 </>)}
                 {installed.map((p) => (
                     <article key={p.id} className="rounded-xl border bg-card p-4 flex flex-col gap-2 min-w-0" data-ext={p.id}>
@@ -103,6 +103,10 @@ export default function HostExtensionsPage() {
                         {!!p.games?.length && <div className="text-xs text-muted-foreground">For {p.games.join(', ')} servers{p.forThisServer === false ? ' (its pages show on those servers)' : ''}</div>}
                         {p.error && <div className="text-sm text-destructive-inline">{p.error}</div>}
                         {!p.enabled && <div className="text-xs text-muted-foreground">Turned off</div>}
+                        {!!adds.data?.adds[p.id]?.length && <ul className="text-xs text-muted-foreground m-0 pl-4" data-adds>{adds.data.adds[p.id].map((a) => <li key={a}>{a}</li>)}</ul>}
+                        {(adds.data?.pages ?? []).filter((x) => x.from === p.id && x.where === 'host').map((x) => (
+                            <Link key={x.id} href={`/plugin/${p.id}/${x.id}`} className="text-xs text-blue-300">{x.label}</Link>
+                        ))}
                         <div className="flex gap-2 flex-wrap mt-auto pt-1">
                             {p.pages[0] && p.enabled && p.loaded && <Link href={`/plugin/${p.id}/${p.pages[0].id}`} className="inline-flex items-center h-9 px-3 rounded-md border text-sm font-medium hover:bg-secondary">Settings</Link>}
                             <Button size="sm" variant="outline" disabled={busy === p.id} onClick={() => run(p.id, `/gmadmin/plugins/${p.enabled ? 'disable' : 'enable'}`, { id: p.id }, p.enabled ? `${p.name} is off.` : `${p.name} is on.`)}>
@@ -116,6 +120,15 @@ export default function HostExtensionsPage() {
                     <Button size="sm" variant="outline" disabled={busy === '__discord'} onClick={toggleDiscord}>{busy === '__discord' && <Loader2Icon className="size-4 mr-2 animate-spin" />}{builtin.discord.on ? 'Turn off' : 'Turn on'}</Button>)}
             </div>
         )}
+        <section className="rounded-xl border bg-card p-4 flex flex-col gap-3">
+            <h2 className="m-0 text-base font-semibold">What an extension can add</h2>
+            <ul className="text-sm m-0 pl-[18px] flex flex-col gap-1.5">
+                {[['Ways to pay in the shop', 'api.shop.payments.register'], ['Shop events (paid, renewed, changed, failed, cancelled, refunded)', 'api.shop.on'], ['Ways to reach servers, apps and gmAdmin', 'api.tunnels.register'],
+                    ['Things the Discord bot can send for apps', 'api.discord.register'], ['Pages in Host area', 'api.ui.register'], ['Players of apps (allowed or not, seen)', 'api.players.check'],
+                    ['Steps in recipes', 'api.registerRecipeTask'], ['Games', 'api.registerGameAdapter']].map(([a, b]) => <li key={b}><b>{a}</b> · <code>{b}</code></li>)}
+            </ul>
+            <p className="text-xs text-muted-foreground m-0">One set of rules for every part, in docs/plugins.md. The gmAdmin-wide ones are for global extensions ("global": true in plugin.json).</p>
+        </section>
         <Dialog open={discordOpen} onOpenChange={setDiscordOpen}>
             <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
                 <DialogHeader>

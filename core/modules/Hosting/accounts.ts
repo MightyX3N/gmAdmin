@@ -1,7 +1,8 @@
 import { startRoles } from './roles';
 import crypto from 'node:crypto';
 import { getSetting, one, run } from './db';
-import { getPool, type UserRow } from './servers';
+import type { UserRow } from './servers';
+import { poolPublic as onePool, poolsOfUser } from './nodePools';
 import { GLOBAL_ONLY_PERMS } from '@modules/AdminStore';
 
 /**
@@ -50,7 +51,22 @@ export const ownerPermissions = () => Object.keys(txCore.adminStore.getPermissio
     .filter((p) => !GLOBAL_ONLY_PERMS.includes(p));
 
 /** The pool of an account, for the panel */
-export const poolPublic = (user: UserRow, poolId: number | null = null) => ({
+/** An account's pools (one per node it has room on), and whether it may make servers and apps */
+export const poolPublic = (user: UserRow) => ({
     canCreate: !!user.can_create,
-    ...getPool(user, poolId),
+    pools: poolsOfUser(user.id).map(onePool),
 });
+
+/** An account's code for payments (written in a payment message when it was paid with another email), like GM-7K2Q */
+export const accountCode = (user: UserRow & { code?: string | null }) => {
+    if (user.code) return user.code;
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    for (let i = 0; i < 20; i++) {
+        const code = 'GM-' + Array.from(crypto.randomBytes(4), (b) => alphabet[b % alphabet.length]).join('');
+        if (!one('SELECT id FROM users WHERE code = ?', code)) {
+            run('UPDATE users SET code = ? WHERE id = ?', code, user.id);
+            return code;
+        }
+    }
+    throw new Error('Could not make an account code.');
+};

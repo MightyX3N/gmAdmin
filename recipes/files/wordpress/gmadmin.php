@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: gmAdmin
- * Description: Sign in with gmAdmin, and roles and accounts in step with gmAdmin. Installed and set up by gmAdmin's WordPress recipe.
- * Version: 1.0.0
+ * Description: Sign in with gmAdmin, and roles and accounts in step with gmAdmin. A must-use plugin: installed, kept up to date and set up by gmAdmin's WordPress recipe.
+ * Version: 1.1.0
  * Author: gmAdmin
  * License: MIT
  */
@@ -19,6 +19,27 @@ function gmadmin_settings() {
     $s = get_option('gmadmin_settings', array());
     if (is_string($s)) $s = json_decode($s, true);
     return is_array($s) ? $s : array();
+}
+
+/**
+ * gmAdmin's address as people's browsers reach it (its OpenID issuer). Asked of gmAdmin itself (at the address this
+ * site reaches it at) and kept for 5 minutes, so it stays right when gmAdmin's address changes; the address gmAdmin
+ * gave at setup otherwise.
+ */
+function gmadmin_issuer() {
+    $s = gmadmin_settings();
+    $cached = get_transient('gmadmin_issuer');
+    if (is_string($cached) && $cached !== '') return $cached;
+    $issuer = $s['issuer'] ?? '';
+    if (!empty($s['issuer_internal'])) {
+        $res = wp_remote_get(rtrim($s['issuer_internal'], '/') . '/.well-known/openid-configuration', array('timeout' => 5));
+        if (!is_wp_error($res) && wp_remote_retrieve_response_code($res) === 200) {
+            $d = json_decode(wp_remote_retrieve_body($res), true);
+            if (!empty($d['issuer']) && is_string($d['issuer'])) $issuer = rtrim($d['issuer'], '/');
+        }
+    }
+    set_transient('gmadmin_issuer', $issuer, 5 * MINUTE_IN_SECONDS);
+    return $issuer;
 }
 
 /** Checks a request signed by gmAdmin (X-GmAdmin-Signature: sha256=<HMAC of the body>) */
@@ -109,12 +130,13 @@ if (!empty(gmadmin_settings()['signin'])) {
         $settings->client_id = $s['client_id'] ?? '';
         $settings->client_secret = $s['client_secret'] ?? '';
         $settings->scope = 'openid profile email roles offline_access';
-        $settings->endpoint_login = ($s['issuer'] ?? '') . '/auth';
+        $issuer = gmadmin_issuer();
+        $settings->endpoint_login = $issuer . '/auth';
         $settings->endpoint_token = ($s['issuer_internal'] ?? $s['issuer'] ?? '') . '/token';
         $settings->endpoint_userinfo = ($s['issuer_internal'] ?? $s['issuer'] ?? '') . '/me';
         $settings->endpoint_jwks = ($s['issuer_internal'] ?? $s['issuer'] ?? '') . '/jwks';
-        $settings->endpoint_end_session = ($s['issuer'] ?? '') . '/session/end';
-        $settings->issuer = $s['issuer'] ?? '';
+        $settings->endpoint_end_session = $issuer . '/session/end';
+        $settings->issuer = $issuer;
         $settings->identity_key = 'preferred_username';
         $settings->nickname_key = 'preferred_username';
         $settings->email_format = '{email}';
@@ -130,6 +152,27 @@ if (!empty(gmadmin_settings()['signin'])) {
     });
     add_filter('openid-connect-generic-login-button-text', function () {
         return 'Sign in with gmAdmin';
+    });
+    // the sign-in plugin can't be turned off or deleted (WordPress still keeps it up to date)
+    $gmadmin_oidc = 'daggerhart-openid-connect-generic/openid-connect-generic.php';
+    $gmadmin_keep_on = function ($plugins) use ($gmadmin_oidc) {
+        $plugins = is_array($plugins) ? $plugins : array();
+        if (file_exists(WP_PLUGIN_DIR . '/' . $gmadmin_oidc) && !in_array($gmadmin_oidc, $plugins, true)) $plugins[] = $gmadmin_oidc;
+        return $plugins;
+    };
+    add_filter('option_active_plugins', $gmadmin_keep_on);
+    add_filter('pre_update_option_active_plugins', $gmadmin_keep_on);
+    $gmadmin_no_links = function ($actions, $file) use ($gmadmin_oidc) {
+        if ($file === $gmadmin_oidc) {
+            unset($actions['deactivate'], $actions['delete']);
+            $actions['gmadmin'] = '<span>Needed by Sign in with gmAdmin</span>';
+        }
+        return $actions;
+    };
+    add_filter('plugin_action_links', $gmadmin_no_links, 99, 2);
+    add_filter('network_admin_plugin_action_links', $gmadmin_no_links, 99, 2);
+    add_action('delete_plugin', function ($file) use ($gmadmin_oidc) {
+        if ($file === $gmadmin_oidc) wp_die('gmAdmin needs this plugin for Sign in with gmAdmin, so it can\'t be deleted.', 403);
     });
     // its gmAdmin id and roles, every time it signs in
     $gmadmin_claim = function ($user, $claim) {

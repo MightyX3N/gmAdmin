@@ -15,6 +15,9 @@ import { SYM_SYSTEM_AUTHOR } from '@lib/symbols';
 import type { GameAdapter } from '@modules/GameAdapters/types';
 import type { InitializedCtx, AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { clearPayInfo, paymentsApi } from '@modules/Hosting/payments';
+import { registerTunnel } from '@modules/Hosting/tunnels';
+import { discordSendExtra, registerDiscordExtra } from '@modules/Hosting/appExtras';
+import { registerUi } from '@modules/Hosting/extensionUi';
 import { hostingConfig } from '@modules/Hosting/config';
 
 export type PluginHookRequest = { body: any, rawBody: string, query: Record<string, any>, headers: Record<string, any>, ip: string };
@@ -313,6 +316,79 @@ export default class PluginManager {
             hookUrl: (subpath: string) => `${hostingPublicUrl()}/plugins/${id}/hook/${subpath.replace(/^\/+/, '')}`,
             /** Credits, accounts and plans (global extensions only): see docs/plugins.md */
             payments: plugin.manifest.global ? paymentsApi(id) : undefined,
+            /** The shop (global extensions): ways to pay and its events. The same as api.payments, by part. */
+            shop: plugin.manifest.global ? (() => {
+                const pay = paymentsApi(id);
+                return Object.freeze({
+                    payments: Object.freeze({ register: pay.addGateway, orderPaid: pay.orderPaid, orderFailed: pay.orderFailed, renewed: pay.renewed, renewFailed: pay.renewFailed }),
+                    on: pay.on, settings: pay.settings, money: pay.money,
+                });
+            })() : undefined,
+            /**
+             * Ways to reach servers, apps and gmAdmin (global extensions): register({ id, name, carries: ['tcp','udp','http'],
+             * make(target) → { address }, remove(target) }). The host turns it on per node.
+             */
+            tunnels: plugin.manifest.global ? Object.freeze({
+                register: (t: any) => {
+                    if (typeof t?.make !== 'function' || typeof t?.remove !== 'function') throw new Error('a tunnel needs make(target) and remove(target)');
+                    const carries = (Array.isArray(t.carries) ? t.carries : []).filter((c: string) => ['tcp', 'udp', 'http'].includes(c));
+                    if (!carries.length) throw new Error('say what the tunnel carries: tcp, udp and/or http');
+                    const off = registerTunnel({ id: `${id}-${String(t.id ?? 'tunnel').replace(/[^\w-]/g, '')}`.slice(0, 64), name: String(t.name ?? plugin.manifest.name).slice(0, 60), from: plugin.manifest.name, owner: id, carries, hint: t.hint, make: t.make, remove: t.remove });
+                    plugin.shutdownHandlers.push(() => { off(); });
+                },
+            }) : undefined,
+            /**
+             * More for the Discord bot to send for apps (global extensions): register({ key, label, hint?, forApps?(app) }),
+             * then send(appId, key, text): only sent when the app's owner turned it on (its Discord page → More).
+             */
+            discord: plugin.manifest.global ? Object.freeze({
+                register: (x: any) => {
+                    const key = String(x?.key ?? '').replace(/[^\w-]/g, '');
+                    if (!key) throw new Error('a Discord thing needs a key');
+                    const off = registerDiscordExtra({ key, label: String(x.label ?? key).slice(0, 80), hint: x.hint ? String(x.hint).slice(0, 200) : undefined, from: id, forApps: typeof x.forApps === 'function' ? (a) => { try { return !!x.forApps({ id: a.uuid, name: a.name, storeId: a.store_id }); } catch { return false; } } : undefined });
+                    plugin.shutdownHandlers.push(() => { off(); });
+                },
+                send: async (appId: string, key: string, text: string) => {
+                    const { getApp } = await import('@modules/Hosting/apps');
+                    const app = getApp(String(appId));
+                    return app ? discordSendExtra(app, `${id}:${key}`, String(text ?? '')) : false;
+                },
+            }) : undefined,
+            /**
+             * Players of apps (global extensions): check(appId, who) says if an account may use the app (banned, allow
+             * list), the same as the players API; saw(appId, who) adds someone to its Players.
+             */
+            players: plugin.manifest.global ? Object.freeze({
+                check: async (appId: string, who: string) => {
+                    const { getApp } = await import('@modules/Hosting/apps');
+                    const { playerCheck, playerSettings } = await import('@modules/Hosting/appExtras');
+                    const app = getApp(String(appId));
+                    if (!app) throw new Error('No such app.');
+                    const u = (await import('@modules/Hosting/db')).one<any>('SELECT * FROM users WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE', String(who), String(who));
+                    if (!u) return { allowed: !playerSettings(app).on || !playerSettings(app).allowlist, known: false };
+                    const c = playerCheck(app, u);
+                    return { allowed: c.ok, known: true, why: c.why };
+                },
+                saw: async (appId: string, who: string) => {
+                    const { getApp } = await import('@modules/Hosting/apps');
+                    const { sawPlayer } = await import('@modules/Hosting/appExtras');
+                    const app = getApp(String(appId));
+                    const u = (await import('@modules/Hosting/db')).one<any>('SELECT * FROM users WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE', String(who), String(who));
+                    if (app && u) sawPlayer(app, u, 'from an extension');
+                },
+            }) : undefined,
+            /**
+             * A page in Host area: register({ where: 'host', id, label }) links one of the extension's pages (its page
+             * files, like its server pages) on its card in Host area → Extensions.
+             */
+            ui: Object.freeze({
+                register: (x: any) => {
+                    const where = x?.where === 'host' ? 'host' : null;
+                    if (!where) throw new Error('where: host');
+                    const off = registerUi({ where, id: String(x.id ?? 'page').replace(/[^\w-]/g, ''), label: String(x.label ?? plugin.manifest.name).slice(0, 40), from: id });
+                    plugin.shutdownHandlers.push(() => { off(); });
+                },
+            }),
             /** Extra recipe step, used as `action: <id>_<name>` */
             registerRecipeTask: (name: string, task: { validate: (o: any) => boolean, script: (o: any, vars: Record<string, string>) => string }) => {
                 if (typeof task?.script !== 'function') throw new Error('a recipe task needs script(options, vars), returning the shell to run');

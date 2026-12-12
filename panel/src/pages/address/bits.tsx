@@ -7,7 +7,7 @@ import { StackTable } from '@/components/gm/bits';
 import { api } from '@/pages/hosting/api';
 
 /** How servers and apps on a machine can be reached (the host sets it per node) */
-export type Ways = { local: boolean, playit: boolean, forward: boolean, https: boolean, hostDomains: boolean, ownDomains: boolean };
+export type Ways = { local: boolean, playit: boolean, forward: boolean, https: boolean, cloudflare?: boolean, hostDomains: boolean, ownDomains: boolean } & Record<string, boolean | undefined>;
 export type DomainOption = { id: number, domain: string, base: string };
 export type DnsName = { fqdn: string, kind: 'host' | 'own', domainId: number | null } | null;
 export type NameChoice = { kind: 'none' | 'host' | 'own', domainId?: number, label?: string, fqdn?: string };
@@ -23,9 +23,11 @@ export const checkPort = (q: { port?: number, near?: number, proto: string, app?
  * The ports list of an Address page: each port's number can be changed, extra ones added and removed
  * (a free port is filled in; a taken one says what uses it)
  */
-export function PortsTable({ rows, onChange, insideLabel, taken, addForm }: {
+export function PortsTable({ rows, onChange, insideLabel, taken, addForm, choices }: {
     rows: PortRow[], onChange: (rows: PortRow[]) => void, insideLabel: string,
     taken: Record<string, string>, addForm: React.ReactNode,
+    /** in a pool: the port is picked from its free ports (a number is never typed in) */
+    choices?: number[],
 }) {
     return <>
         {/* on a phone each port is a block of its own */}
@@ -37,7 +39,12 @@ export function PortsTable({ rows, onChange, insideLabel, taken, addForm }: {
                         <tr key={r.key} data-port-row={r.what}>
                             <td data-label="What">{r.what}</td>
                             <td data-label="Port on this machine">
-                                {r.fixed ? <span className="font-mono">{r.port}</span> : (
+                                {r.fixed ? <span className="font-mono">{r.port}</span> : choices ? (
+                                    <select aria-label={`Port for ${r.what}`} className="h-10 rounded-md border bg-background px-3 text-sm" value={r.port}
+                                        onChange={(e) => onChange(rows.map((x) => x.key === r.key ? { ...x, port: e.target.value } : x))}>
+                                        {[...new Set([Number(r.port), ...choices.filter((c) => !rows.some((x) => x.key !== r.key && Number(x.port) === c))])].filter(Boolean).sort((a, b) => a - b).map((c) => <option key={c} value={c}>{c}</option>)}
+                                    </select>
+                                ) : (
                                     <Input aria-label={`Port for ${r.what}`} inputMode="numeric" className="w-[110px]" value={r.port}
                                         onChange={(e) => onChange(rows.map((x) => x.key === r.key ? { ...x, port: e.target.value.replace(/\D/g, '') } : x))} />
                                 )}

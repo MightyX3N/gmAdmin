@@ -14,15 +14,19 @@ import consoleFactory from '@lib/console';
 const console = consoleFactory('Hosting:Domains');
 
 //MARK: Ways per node
-export const WAYS = ['local', 'playit', 'forward', 'https', 'hostDomains', 'ownDomains'] as const;
+export const WAYS = ['local', 'playit', 'forward', 'https', 'cloudflare', 'hostDomains', 'ownDomains'] as const;
 export type Way = typeof WAYS[number];
 export type Ways = Record<Way, boolean>;
-const ALL_ON: Ways = { local: true, playit: true, forward: true, https: true, hostDomains: true, ownDomains: true };
+const ALL_ON: Ways = { local: true, playit: true, forward: true, https: true, cloudflare: true, hostDomains: true, ownDomains: true };
 
 const parseWays = (raw: string | null | undefined, fallback: Ways): Ways => {
     try {
         const v = raw ? JSON.parse(raw) : null;
-        if (v && typeof v === 'object') return Object.fromEntries(WAYS.map((w) => [w, v[w] === undefined ? fallback[w] : !!v[w]])) as Ways;
+        //extensions' ways are kept as ext:<id>
+        if (v && typeof v === 'object') {
+            return Object.fromEntries([...WAYS.map((w) => [w, v[w] === undefined ? fallback[w] : !!v[w]]),
+                ...Object.entries(v).filter(([k]) => k.startsWith('ext:')).map(([k, on]) => [k, !!on])]) as Ways;
+        }
     } catch { }
     return fallback;
 };
@@ -34,7 +38,8 @@ export const nodeWays = (node: Pick<NodeRow, 'id'> & { ways?: string | null }) =
     const raw = node.ways !== undefined ? node.ways : one<{ ways: string | null }>('SELECT ways FROM nodes WHERE id = ?', node.id)?.ways;
     return parseWays(raw, defaultWays());
 };
-const cleanWays = (input: Partial<Ways>) => Object.fromEntries(WAYS.filter((w) => input?.[w] !== undefined).map((w) => [w, !!input[w]]));
+const cleanWays = (input: Partial<Ways>) => Object.fromEntries([...WAYS.filter((w) => input?.[w] !== undefined).map((w) => [w, !!input[w]]),
+    ...Object.entries(input ?? {}).filter(([k]) => /^ext:[\w-]{1,64}$/.test(k)).map(([k, on]) => [k, !!on])]);
 export const setNodeWays = (nodeId: number, input: Partial<Ways>) => {
     const now = nodeWays({ id: nodeId });
     const next = { ...now, ...cleanWays(input) };
@@ -45,10 +50,11 @@ export const setNodeWays = (nodeId: number, input: Partial<Ways>) => {
 /** An app's or server's way, in the words the agent and servers use ('home' is the local network) */
 export const wayAllowed = (node: Pick<NodeRow, 'id'>, way: string) => {
     const w = nodeWays(node);
-    const key: Way | undefined = ({ home: 'local', local: 'local', playit: 'playit', forward: 'forward', domain: 'https' } as Record<string, Way>)[way];
+    if (way.startsWith('ext:')) return !!(w as any)[way];
+    const key: Way | undefined = ({ home: 'local', local: 'local', playit: 'playit', forward: 'forward', domain: 'https', cloudflare: 'cloudflare' } as Record<string, Way>)[way];
     return !key || w[key];
 };
-const WAY_NAMES: Record<string, string> = { home: 'Local network', local: 'Local network', playit: 'playit.gg', forward: 'Port forwarding', domain: 'A web address with HTTPS' };
+const WAY_NAMES: Record<string, string> = { home: 'Local network', local: 'Local network', playit: 'playit.gg', forward: 'Port forwarding', domain: 'A web address with HTTPS', cloudflare: 'Cloudflare Tunnel' };
 export const checkWay = (node: Pick<NodeRow, 'id'>, way: string) => {
     if (!wayAllowed(node, way)) throw new UserError(`${WAY_NAMES[way] ?? way} isn't offered on this machine (the host decides that).`);
 };
@@ -70,7 +76,7 @@ const cleanLabel = (raw: unknown, what = 'The name') => {
 export const domainBase = (d: Pick<DomainRow, 'domain' | 'prefix'>) => d.prefix ? `${d.prefix}.${d.domain}` : d.domain;
 
 //Cloudflare's API: https://developers.cloudflare.com/api/
-const cf = async <T = any>(token: string, method: string, path: string, body?: unknown): Promise<T> => {
+export const cf = async <T = any>(token: string, method: string, path: string, body?: unknown): Promise<T> => {
     const resp = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
         method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000),
@@ -140,11 +146,11 @@ export const nameOf = (target: string) => one<NameRow>('SELECT * FROM domain_nam
 export const namePublic = (n: NameRow | undefined) => n ? { fqdn: n.fqdn, kind: n.domain_id ? 'host' as const : 'own' as const, domainId: n.domain_id } : null;
 
 /** What the DNS should hold for a name: an A record to the machine (or a CNAME to playit's address), and the port in an SRV record when the game reads one */
-export type NameTarget = { ip?: string, cname?: string, port: number, srv?: string };
+export type NameTarget = { ip?: string, cname?: string, port: number, srv?: string, proxied?: boolean };
 
 const recordsFor = (fqdn: string, t: NameTarget) => {
     const out: any[] = [];
-    if (t.cname) out.push({ type: 'CNAME', name: fqdn, content: t.cname, ttl: 1, proxied: false });
+    if (t.cname) out.push({ type: 'CNAME', name: fqdn, content: t.cname, ttl: 1, proxied: !!t.proxied });
     else if (t.ip) out.push({ type: /:/.test(t.ip) ? 'AAAA' : 'A', name: fqdn, content: t.ip, ttl: 1, proxied: false });
     if (t.srv) {
         //the SRV record points at a name with an address record: the name itself, or playit's

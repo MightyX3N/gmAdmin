@@ -110,6 +110,12 @@ func remapPorts(compose string, changes map[string]int, strict bool) (string, er
 	return buf.String(), nil
 }
 
+// publishesAppPort: the app's compose file publishes its page on ${APP_PORT} (the number gmAdmin gives it)
+func (m *Manager) publishesAppPort(id string) bool {
+	b, err := os.ReadFile(filepath.Join(m.recipeDir(id), "docker-compose.yml"))
+	return err == nil && appPortVar.Match(b)
+}
+
 func mapValue(n *yaml.Node, key string) *yaml.Node {
 	if n == nil || n.Kind != yaml.MappingNode {
 		return nil
@@ -366,6 +372,7 @@ func (m *Manager) SetPorts(id string, changes map[string]int, add []AddPort, rem
 	if a.Settings.Ports == nil {
 		a.Settings.Ports = map[string]int{}
 	}
+	oldPort := a.Port
 	for key, n := range changes {
 		pub, proto, _ := strings.Cut(key, "/")
 		cur, _ := strconv.Atoi(pub)
@@ -385,8 +392,8 @@ func (m *Manager) SetPorts(id string, changes map[string]int, add []AddPort, rem
 		switch {
 		case addedAt >= 0:
 			a.Settings.AddPorts[addedAt].Host = n
-		case a.Port == cur && proto == "tcp" && !fileExists(filepath.Join(m.recipeDir(id), "docker-compose.yml")):
-			// a Runtipi app's page: the number gmAdmin gave it
+		case a.Port == cur && proto == "tcp" && (!fileExists(filepath.Join(m.recipeDir(id), "docker-compose.yml")) || m.publishesAppPort(id)):
+			// a Runtipi app's page, or one published on ${APP_PORT}: the number gmAdmin gave it
 			a.Port = n
 		default:
 			orig := original(key)
@@ -430,13 +437,21 @@ func (m *Manager) SetPorts(id string, changes map[string]int, add []AddPort, rem
 		a.Settings.Ports = nil
 	}
 	if a.Catalog == "custom" {
-		// your own compose file: the numbers change in it (what Compose file shows), nothing is kept apart
+		// your own compose file: the numbers change in it (what Compose file shows), nothing is kept apart; its page
+		// on ${APP_PORT} only changed the number gmAdmin gives it
 		f := filepath.Join(m.recipeDir(id), "docker-compose.yml")
 		b, err := os.ReadFile(f)
 		if err != nil {
 			return err
 		}
-		out, err := RemapPorts(string(b), changes)
+		inFile := map[string]int{}
+		for k, n := range changes {
+			if pub, proto, _ := strings.Cut(k, "/"); proto == "tcp" && pub == strconv.Itoa(oldPort) && oldPort != a.Port && m.publishesAppPort(id) {
+				continue
+			}
+			inFile[k] = n
+		}
+		out, err := RemapPorts(string(b), inFile)
 		if err != nil {
 			return err
 		}
@@ -449,6 +464,9 @@ func (m *Manager) SetPorts(id string, changes map[string]int, add []AddPort, rem
 		a.Settings.Ports, a.Settings.AddPorts, a.Settings.DropPorts = nil, nil, nil
 	}
 	m.saveSettings(a)
+	if a.Port != oldPort {
+		_, _ = m.c.DB.Exec(`UPDATE apps SET port=? WHERE id=?`, a.Port, a.ID)
+	}
 	if err := m.writeCompose(id, false); err != nil {
 		return err
 	}

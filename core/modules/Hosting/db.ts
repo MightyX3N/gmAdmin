@@ -535,6 +535,162 @@ const migrations: string[] = [
         created_at INTEGER NOT NULL,
         PRIMARY KEY (user_id, role_id)
     );`,
+    //25: one pool per node (its servers and apps share its size, its ports and its SQL server), and the shop in
+    //gmAdmin: products (pool plans) with a price per location and options, plans that renew, orders, coupons.
+    //Existing accounts' servers are put into pools per node by migrateToNodePools() when gmAdmin starts.
+    `ALTER TABLE pools ADD COLUMN node_id INTEGER REFERENCES nodes(id) ON DELETE SET NULL;
+    ALTER TABLE pools ADD COLUMN product_id INTEGER;
+    ALTER TABLE pools ADD COLUMN own_ip TEXT;
+    ALTER TABLE pools ADD COLUMN sql INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE pools ADD COLUMN runs TEXT;
+    ALTER TABLE pools ADD COLUMN questions INTEGER;
+    ALTER TABLE pools ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+    ALTER TABLE allocations ADD COLUMN pool_id INTEGER REFERENCES pools(id) ON DELETE SET NULL;
+    ALTER TABLE allocations ADD COLUMN app_id INTEGER REFERENCES apps(id) ON DELETE SET NULL;
+    ALTER TABLE allocations ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+    ALTER TABLE games ADD COLUMN fixed_ports TEXT;
+    ALTER TABLE servers ADD COLUMN port_taken TEXT;
+    ALTER TABLE servers ADD COLUMN recipe_group TEXT;
+    ALTER TABLE apps ADD COLUMN recipe_group TEXT;
+    ALTER TABLE games ADD COLUMN icon TEXT;
+    ALTER TABLE servers ADD COLUMN icon TEXT;
+    ALTER TABLE apps ADD COLUMN icon TEXT;
+    CREATE TABLE node_ips (
+        node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+        ip TEXT NOT NULL,
+        alias TEXT NOT NULL DEFAULT '',
+        whole INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (node_id, ip)
+    );
+    CREATE TABLE products (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'pool',
+        memory INTEGER,
+        disk INTEGER,
+        cpu INTEGER,
+        servers INTEGER,
+        ports INTEGER,
+        sql INTEGER NOT NULL DEFAULT 1,
+        questions INTEGER,
+        runs TEXT,
+        recipe TEXT,
+        period TEXT NOT NULL DEFAULT 'month',
+        yearly_off INTEGER NOT NULL DEFAULT 0,
+        trial_days INTEGER NOT NULL DEFAULT 0,
+        public INTEGER NOT NULL DEFAULT 1,
+        sort INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE product_locations (
+        product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+        node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+        price INTEGER,
+        credits INTEGER,
+        moving TEXT NOT NULL DEFAULT 'plan',
+        sold INTEGER NOT NULL DEFAULT 1,
+        PRIMARY KEY (product_id, node_id)
+    );
+    CREATE TABLE product_options (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        amount INTEGER NOT NULL DEFAULT 1,
+        price INTEGER,
+        credits INTEGER,
+        most INTEGER NOT NULL DEFAULT 1,
+        sold INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE shop_subs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        pool_id INTEGER REFERENCES pools(id) ON DELETE SET NULL,
+        product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+        node_id INTEGER REFERENCES nodes(id) ON DELETE SET NULL,
+        options TEXT NOT NULL DEFAULT '{}',
+        price INTEGER,
+        credits INTEGER,
+        pay TEXT NOT NULL,
+        ref TEXT,
+        period TEXT NOT NULL DEFAULT 'month',
+        status TEXT NOT NULL DEFAULT 'active',
+        coupon TEXT,
+        coupon_left INTEGER,
+        paid_until INTEGER,
+        failed_at INTEGER,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        sub_id INTEGER REFERENCES shop_subs(id) ON DELETE SET NULL,
+        what TEXT NOT NULL,
+        amount INTEGER NOT NULL DEFAULT 0,
+        credits INTEGER NOT NULL DEFAULT 0,
+        pay TEXT NOT NULL,
+        ref TEXT,
+        status TEXT NOT NULL DEFAULT 'waiting',
+        data TEXT NOT NULL DEFAULT '{}',
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE coupons (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        percent INTEGER,
+        amount INTEGER,
+        lasts TEXT NOT NULL DEFAULT 'once',
+        most INTEGER,
+        used INTEGER NOT NULL DEFAULT 0,
+        ends_at INTEGER,
+        product_id INTEGER REFERENCES products(id) ON DELETE CASCADE,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE pool_databases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        pool_id INTEGER NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
+        item_kind TEXT NOT NULL,
+        item_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        user TEXT NOT NULL,
+        password TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (pool_id, name)
+    );`,
+    //26: apps like games: their history, who uses them (players), an allow list and bans
+    `CREATE TABLE app_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        app_id INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+        at INTEGER NOT NULL,
+        who TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        what TEXT NOT NULL
+    );
+    CREATE INDEX app_history_app ON app_history (app_id, at);
+    CREATE TABLE app_players (
+        app_id INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        PRIMARY KEY (app_id, user_id)
+    );
+    CREATE TABLE app_allow (
+        app_id INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        by TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (app_id, user_id)
+    );
+    CREATE TABLE app_bans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        app_id INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        reason TEXT NOT NULL DEFAULT '',
+        until INTEGER,
+        by TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        revoked INTEGER NOT NULL DEFAULT 0
+    );`,
 ];
 
 export const openDb = (dataDir: string) => {

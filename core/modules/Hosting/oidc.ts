@@ -1,6 +1,6 @@
 /**
  * "Sign in with gmAdmin": gmAdmin as an OpenID Connect provider (the proven oidc-provider library, MIT), so other
- * sites the host runs (WordPress, Paymenter…) sign people in with their gmAdmin account. The first time someone
+ * sites the host runs (WordPress and others) sign people in with their gmAdmin account. The first time someone
  * uses it on a site, they see "Sign in to <site>" and continue; after that it goes through by itself.
  * Sites (clients) are added by gmAdmin when it sets a site up; their secrets and gmAdmin's signing key stay here.
  * Claims: name, email, roles (gmAdmin role names) and wp_roles (the WordPress roles those roles give).
@@ -96,7 +96,7 @@ const claimsOf = async (u: UserRow) => {
     return {
         sub: u.uuid, name: u.username, preferred_username: u.username, nickname: u.username,
         //for payments that find the account by its code (Ko-fi)
-        account_code: (await import('./billing')).accountCode(u as any),
+        account_code: (await import('./accounts')).accountCode(u as any),
         email: mail.email, email_verified: mail.real && !!(u as any).email_checked,
         roles, wp_roles: wpRolesOf(u.id),
     };
@@ -106,7 +106,7 @@ let provider: any = null;
 let providerFor = '';
 /** The provider for the current public address and sites (made again when they change) */
 export const oidcProvider = async () => {
-    const issuer = `${hostingConfig.publicUrl()}${OIDC_PREFIX}`;
+    const issuer = `${hostingConfig.peopleUrl()}${OIDC_PREFIX}`;
     const clients = oidcClients();
     const key = issuer + JSON.stringify(clients);
     if (provider && providerFor === key) return provider;
@@ -210,6 +210,25 @@ export const oidcInteractionMw: Koa.Middleware = async (ctx, next) => {
         //gmAdmin's login first, then back here
         ctx.redirect(`/login?r=${encodeURIComponent(ctx.path)}`);
         return;
+    }
+    //an app with players on: someone banned, or not on its allow list, can't sign in to it
+    const appRow = site?.appId ? one<any>('SELECT * FROM apps WHERE uuid = ?', site.appId) : undefined;
+    if (appRow) {
+        const { playerCheck, sawPlayer, addAppHistory } = await import('./appExtras');
+        const c = playerCheck(appRow, user);
+        if (!c.ok) {
+            addAppHistory(appRow, user.username, 'players', `Couldn't sign in (${c.why})`);
+            if (m[3] === 'cancel' || ctx.method === 'POST') {
+                ctx.respond = false;
+                await p.interactionFinished(ctx.req, ctx.res, { error: 'access_denied', error_description: `You can't use ${siteName}: ${c.why}.` }, { mergeWithLastSubmission: false });
+                return;
+            }
+            ctx.type = 'html';
+            ctx.body = page(`Can't sign in to ${siteName}`, `<h1>You can't sign in to ${esc(siteName)}</h1><p>${esc(user.username)}: ${esc(c.why)}. Ask its owner.</p>
+<form method="post" action="${OIDC_PREFIX}/interaction/${esc(m[1])}/cancel" class="row" style="margin:0"><button type="submit">Back to ${esc(host)}</button></form>`);
+            return;
+        }
+        if (c.why !== 'players are off for this app') sawPlayer(appRow, user, c.why);
     }
     const finish = async () => {
         const grant = details.grantId ? await p.Grant.find(details.grantId) : new p.Grant({ accountId: user.uuid, clientId: details.params.client_id });

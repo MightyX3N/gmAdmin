@@ -5,7 +5,6 @@ import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { GLOBAL_ONLY_PERMS } from '@modules/AdminStore';
 import { one } from '@modules/Hosting/db';
 import { hostedOf } from '@modules/Hosting/hostedServers';
-import { isLockedServer, LOCKED_PERMISSIONS } from '@modules/Hosting/billing';
 
 /** The account that owns the current server (on a node), by name */
 const ownerName = () => {
@@ -35,9 +34,8 @@ export const serverAdminsGet = async (ctx: AuthedCtx) => {
         return [];
     });
     const hosted = hostedOf(serverId);
-    const locked = !!hosted && isLockedServer(hosted) && !ctx.admin.isFullAdmin;
     const permissions = Object.entries(txCore.adminStore.getPermissionsList() as Record<string, string>)
-        .filter(([id]) => !GLOBAL_ONLY_PERMS.includes(id) && (!locked || LOCKED_PERMISSIONS.includes(id)))
+        .filter(([id]) => !GLOBAL_ONLY_PERMS.includes(id))
         .map(([id, label]) => ({ id, label }));
     return ctx.send({ admins: list, permissions, canManage: canManage(ctx), me: ctx.admin.name });
 };
@@ -53,10 +51,7 @@ export const serverAdminsSave = async (ctx: AuthedCtx) => {
     const body = ctx.request.body as any;
     const name = String(body?.name ?? '').trim();
     if (!/^[\w.-]{3,20}$/.test(name)) return ctx.send({ error: 'Use 3 to 20 letters, numbers, dots, dashes or underscores for the name.' });
-    let known = Object.keys(txCore.adminStore.getPermissionsList() as Record<string, string>).filter((p) => !GLOBAL_ONLY_PERMS.includes(p));
-    //a locked plan: owners give only what the plan allows
-    const hosted = hostedOf(serverId);
-    if (hosted && isLockedServer(hosted) && !ctx.admin.isFullAdmin) known = known.filter((p) => LOCKED_PERMISSIONS.includes(p));
+    const known = Object.keys(txCore.adminStore.getPermissionsList() as Record<string, string>).filter((p) => !GLOBAL_ONLY_PERMS.includes(p));
     try {
         const existing = txCore.adminStore.getAdminByName(name) as any;
         if (body?.remove) {

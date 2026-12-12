@@ -29,8 +29,7 @@ export const ROLE_PERMS = [
     { id: 'host.library', group: 'Host area', label: 'Library and recipes', grants: ['host.library'] },
     { id: 'host.accounts', group: 'Host area', label: 'Accounts', grants: ['host.accounts', 'manage.admins'] },
     { id: 'host.roles', group: 'Host area', label: 'Roles', grants: ['host.roles'] },
-    { id: 'host.pricing', group: 'Host area', label: 'Pricing', grants: ['host.pricing'] },
-    { id: 'host.credits', group: 'Host area', label: 'Payments', grants: ['host.credits'] },
+    { id: 'host.shop', group: 'Host area', label: 'Shop', grants: ['host.shop'] },
     { id: 'host.pages', group: 'Host area', label: 'Website pages', grants: ['host.pages'] },
     { id: 'host.settings', group: 'Host area', label: 'Settings', grants: ['host.settings', 'txadmin.log.view'] },
     { id: 'srv.console', group: 'Every server', label: 'Console', grants: ['console.view', 'console.write', 'server.log.view'] },
@@ -86,6 +85,11 @@ export const effectiveOfName = (name: string) => {
 
 /** Makes the first roles: Owner (the main admin), Admin (other hosts), User (everyone else, and new accounts) */
 export const initRoles = () => {
+    //Pricing and Payments became the Shop: roles that had either get the Shop
+    for (const r of all<{ id: number, perms: string }>('SELECT id, perms FROM roles WHERE perms LIKE \'%host.pricing%\' OR perms LIKE \'%host.credits%\'')) {
+        const perms: string[] = JSON.parse(r.perms || '[]');
+        run('UPDATE roles SET perms = ? WHERE id = ?', JSON.stringify([...new Set(perms.map((p) => (p === 'host.pricing' || p === 'host.credits' ? 'host.shop' : p)))]), r.id);
+    }
     if (one('SELECT 1 FROM roles LIMIT 1')) return;
     const now = Date.now();
     tx(() => {
@@ -275,8 +279,7 @@ const HOST_PATHS: [RegExp, string[]][] = [
     [/^\/hosting\/(games|recipes|shared-folders|storage)(\/|$)/, ['host.library']],
     [/^\/hosting\/(accounts|users|api-keys|test-requests|pools)(\/|$)/, ['host.accounts']],
     [/^\/hosting\/roles(\/|$)/, ['host.roles']],
-    [/^\/hosting\/(pricing|tiers|classes|free)(\/|$)/, ['host.pricing']],
-    [/^\/hosting\/(credits|billing)(\/|$)/, ['host.credits']],
+    [/^\/hosting\/shop(\/|$)/, ['host.shop']],
     [/^\/hosting\/(pages|site)(\/|$)/, ['host.pages']],
     [/^\/hosting\/(settings|domains|default-ways|updates|extensions)(\/|$)/, ['host.settings']],
 ];

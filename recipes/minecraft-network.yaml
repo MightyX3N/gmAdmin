@@ -1,0 +1,61 @@
+$engine: 4
+kind: pool
+name: Minecraft network
+author: gmAdmin
+description: A Velocity proxy with two Paper servers (Lobby and Survival). Only the proxy gets a public port; players join it and land in Lobby.
+
+parts:
+  proxy:    { game: minecraft/proxy/java/velocity/egg-velocity.json, name: Velocity, memory: 1GB, disk: 4GB, port: public, image: Java 25 }
+  lobby:    { game: minecraft/java/paper/egg-paper.yaml, name: Lobby, memory: 2.5GB, disk: 10GB, image: Java 25 }
+  survival: { game: minecraft/java/paper/egg-paper.yaml, name: Survival, memory: 2.5GB, disk: 10GB, image: Java 25 }
+
+ask:
+  - key: forwarding
+    ask: Forwarding
+    options:
+      - { value: modern, label: "Velocity modern forwarding (recommended)", hint: "Paper's recommended way: the proxy signs who each player is with a shared secret." }
+      - { value: legacy, label: "BungeeCord forwarding", hint: "For old plugins that need it. The backends stay private, so nobody can join them past the proxy." }
+    default: modern
+  - key: eula
+    kind: check
+    ask: I agree to the Minecraft EULA (aka.ms/MinecraftEULA)
+    hint: Paper doesn't start without it.
+    required: true
+    default: false
+
+steps:
+  - secret: forwarding_secret
+  - write: { to: [lobby, survival], file: eula.txt, text: "eula=true\n" }
+  # each one makes its config files when it first starts
+  - start: [lobby, survival, proxy]
+  - stop: [proxy, lobby, survival]
+  - write: { to: proxy, file: forwarding.secret, text: "${forwarding_secret}" }
+  - set:
+      in: proxy
+      file: velocity.toml
+      values:
+        bind: "0.0.0.0:${parts.proxy.port}"
+        player-info-forwarding-mode: modern
+        forwarding-secret-file: forwarding.secret
+        servers: { lobby: "${parts.lobby.address}", survival: "${parts.survival.address}", try: [lobby] }
+        forced-hosts: {}
+    if: forwarding=modern
+  - set:
+      in: proxy
+      file: velocity.toml
+      values:
+        bind: "0.0.0.0:${parts.proxy.port}"
+        player-info-forwarding-mode: legacy
+        servers: { lobby: "${parts.lobby.address}", survival: "${parts.survival.address}", try: [lobby] }
+        forced-hosts: {}
+    if: forwarding=legacy
+  - set:
+      in: [lobby, survival]
+      file: config/paper-global.yml
+      values: { proxies.velocity.enabled: true, proxies.velocity.online-mode: true, proxies.velocity.secret: "${forwarding_secret}" }
+    if: forwarding=modern
+  - set: { in: [lobby, survival], file: spigot.yml, values: { settings.bungeecord: true } }
+    if: forwarding=legacy
+  - set: { in: [lobby, survival], file: server.properties, values: { online-mode: false } }
+  - start: [lobby, survival]
+  - start: proxy

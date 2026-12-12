@@ -9,18 +9,21 @@ import consoleFactory from '@lib/console';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { all, one, run } from '@modules/Hosting/db';
 import { emitEvent } from '@modules/Hosting/webhooks';
-import { itemPoolInfo } from '@modules/Hosting/extraPools';
 import { usedBy } from '@modules/Hosting/hostServers';
-import { getPoolUsage, UserError, type UserRow } from '@modules/Hosting/servers';
+import { poolFor, UserError, type UserRow } from '@modules/Hosting/servers';
 import { agentNode, agentOf, agentRaw, agentRequest } from '@modules/Hosting/agent';
 import {
     APP_PERMS, appNode, appPermsFor, fetchKindName, getApp, newAppUuid, pickAppNode, removeApp, saveApp, type AppPerm, type AppRow,
 } from '@modules/Hosting/apps';
 import { hostingEnabled, hostingUserFor } from '@modules/Hosting/accounts';
-import { firstTierBlocked } from '@modules/Hosting/billing';
-import { appMoveState, clearMoveError, moveApp, moveChoices } from '@modules/Hosting/moving';
-import { appStartSize, checkRoomForOne, classesOf, fmtMb, hasClass, listTiers, poolOf, tierIdsOf, withPool } from '@modules/Hosting/pools';
+import { appMoveState, clearMoveError } from '@modules/Hosting/moving';
+import { appStartSize, checkRoom, getPool, pickNodePorts, pickPoolPorts, poolPublic, poolRuns, productIdsOf as tierIdsOf } from '@modules/Hosting/nodePools';
 import { shareAllows } from '@modules/Hosting/shares';
+import { tunnelOf as tunnelOfSync } from '@modules/Hosting/tunnels';
+import {
+    addAppHistory, allowAdd, allowRemove, appHistoryOf, appKeySet, banAdd, banRevoke, discordOf, hostBotReady, newAppKey, playerSettings,
+    playersEnforced, playersOf, saveDiscord, savePlayerSettings,
+} from '@modules/Hosting/appExtras';
 import type { NodeRow } from '@modules/Hosting/wings';
 const console = consoleFactory(modulename);
 
@@ -131,7 +134,7 @@ export const installApp = async (b: any, opts: { me: UserRow, isHost: boolean, l
     let owner = me;
     if (b.ownerId && Number(b.ownerId) !== me.id) {
         const other = one<UserRow>('SELECT * FROM users WHERE id = ?', Number(b.ownerId));
-        if (!other || !shareAllows(other.id, me.id, 'create')) throw new UserError('You can\'t make apps for that account.');
+        if (!other || !(isHost || shareAllows(other.id, me.id, 'create'))) throw new UserError('You can\'t make apps for that account.');
         owner = other;
     }
     //one of the host's own apps (a kept compose file): accounts may add it when the host lets them
@@ -157,18 +160,16 @@ export const installApp = async (b: any, opts: { me: UserRow, isHost: boolean, l
     }
     //the recipe's folders (shared folders go with their machine)
     const fill = recipe?.slots.length ? fillSlots(recipe, b.slotFolders, { isHost, forApp: true }) : null;
-    const pool = poolOf(owner);
-    if (recipe) checkRecipePlan(recipe, isHost, pool.tier?.id ?? null);
+    //an account's app goes in one of its pools (one per node), like its servers; the host's own apps in none
+    const hostOwned = isHost && !!b.hostOwned;
+    const pool = hostOwned ? null : poolFor(owner, b.poolId, isHost);
+    if (recipe) checkRecipePlan(recipe, isHost, pool?.product_id ?? null);
     if (!custom && !isHost && !one('SELECT 1 FROM app_store WHERE store_id = ? AND for_accounts = 1', String(b.storeId ?? ''))) {
         throw new UserError('That app isn\'t offered here.');
     }
     //accounts don't pick folders on the host's NAS: an app's files stay in its own folder
     const folders: Record<string, any> = isHost ? b.folders ?? {} : {};
     if (!isHost && b.gpu) b.gpu = false;
-    //an account's app comes out of one of its pools, like its servers (apps always run); the host's own apps out of none
-    const hostOwned = isHost && !!b.hostOwned;
-    const poolId: number | null = hostOwned || b.poolId === undefined || b.poolId === null || b.poolId === '' ? null : Number(b.poolId);
-    if (poolId !== null && !one('SELECT 1 FROM pools WHERE id = ? AND user_id = ?', poolId, owner.id)) throw new UserError('That pool isn\'t yours.');
     //its size: what was asked for, else what apps of its kind used here (with some extra), else what the host set
     const size = { memory: Number(b.memory ?? 0), disk: Number(b.disk ?? 0), cpu: Number(b.cpu ?? 0) };
     if (!size.memory || !size.disk) {
@@ -177,38 +178,23 @@ export const installApp = async (b: any, opts: { me: UserRow, isHost: boolean, l
         if (!size.disk) size.disk = start.disk;
     }
     if (size.memory < 64 || size.disk < 64) throw new UserError('An app needs at least 64 MB of RAM and of storage.');
-    if (!isHost) {
-        if (!owner.can_create) throw new UserError('Your account can\'t add apps. Ask the host.');
-        if (poolId === null && pool.kind === 'tier' && pool.tier?.id === listTiers()[0]?.id) {
-            const blocked = firstTierBlocked(owner as any);
-            if (blocked) throw new UserError(blocked);
-        }
-        checkRoomForOne(owner, poolId);
-        const lim = withPool(owner, poolId);
-        const used = getPoolUsage(owner.id, 0, 0, poolId);
-        const left = (limit: number | null, use: number) => limit === null ? null : Math.max(0, limit - use);
-        //an app never takes the whole pool by itself: what it gets is what was asked or its starting size
-        const over = (limit: number | null, use: number, want: number) => limit !== null && use + want > limit;
-        if (over(lim.limit_memory, used.memory, size.memory)) throw new UserError(`That's more RAM than ${poolId === null ? 'your pool' : 'that pool'} has left (${fmtMb(left(lim.limit_memory, used.memory)!)}). Give it less, or make room.`);
-        if (over(lim.limit_disk, used.disk, size.disk)) throw new UserError(`That's more storage than ${poolId === null ? 'your pool' : 'that pool'} has left (${fmtMb(left(lim.limit_disk, used.disk)!)}).`);
-        if (over(lim.limit_cpu, used.cpu, size.cpu)) throw new UserError('That\'s more CPU than your pool has left.');
+    if (!isHost && !owner.can_create) throw new UserError('Your account can\'t add apps. Ask the host.');
+    if (pool) {
+        if (!poolRuns(pool, { kind: 'app', storeId: custom ? '' : String(b.storeId ?? '') })) throw new UserError(`That app isn't part of ${pool.label}'s plan.`);
+        checkRoom(pool, { memory: size.memory, disk: size.disk, cpu: size.cpu, items: 1 });
     }
     {
-        //its node class: the one picked (the account must have it), else the first one the account has
-        const poolClass = poolId !== null ? one<{ group_id: number | null }>('SELECT group_id FROM pools WHERE id = ?', poolId)?.group_id ?? null : null;
-        let classId: number | null = b.classId ? Number(b.classId) : poolClass;
-        if (classId !== null && classId !== poolClass && !hostOwned && !hasClass(owner, classId)) throw new UserError('You don\'t have those nodes. Get them in Credits & billing first.');
-        if (classId === null && !isHost && !fill?.nodeId) classId = classesOf(owner).find((c) => one('SELECT id FROM nodes WHERE group_id = ? AND accepts_new = 1 LIMIT 1', c.id))?.id ?? null;
+        //its machine: its pool's node (a shared folder from its recipe must be there); the host's own apps: picked
         let node: NodeRow;
-        try {
-            node = pickAppNode(fill?.nodeId ?? (isHost && b.nodeId ? Number(b.nodeId) : undefined), { groupId: fill?.nodeId ? null : classId, ownerId: owner.id });
-            if (fill?.nodeId && node.id !== fill.nodeId) throw new UserError('');
-        } catch (error) {
-            if (!fill?.nodeId) throw error;
-            const n = one<NodeRow>('SELECT * FROM nodes WHERE id = ?', fill.nodeId);
-            throw new UserError(`Its shared folder is on ${n?.local ? 'this machine' : n?.name ?? 'another machine'}, which can't take this app.`);
+        if (pool) {
+            node = one<NodeRow>('SELECT * FROM nodes WHERE id = ?', pool.node_id)!;
+            if (!node) throw new UserError('The node of that pool isn\'t there any more.');
+            if (fill?.nodeId && fill.nodeId !== node.id) throw new UserError(`Its shared folder is on another node than ${pool.label}.`);
+        } else {
+            node = pickAppNode(fill?.nodeId ?? (isHost && b.nodeId ? Number(b.nodeId) : undefined), { groupId: null, ownerId: owner.id });
         }
-        if (!isHost && node.group_id !== poolClass && !hasClass(owner, node.group_id ?? null)) throw new UserError('Its shared folder is on nodes you don\'t have.');
+        //its page's port: one of its pool's allocations (the node's free ones for the host's own apps)
+        const pagePort = pool ? pickPoolPorts(pool, 1)[0] : pickNodePorts(node.id, 1)[0];
         const mounts = fill ? appMounts(fill.folders) : [];
         const appUuid = newAppUuid();
         //an account's store app gets folders of its own on the machine (not the folder every app of that kind shares)
@@ -246,10 +232,10 @@ export const installApp = async (b: any, opts: { me: UserRow, isHost: boolean, l
         const out = await (custom
             ? agentRequest<{ job: string, appId: string }>(node, 'POST', '/api/custom', {
                 name, compose: b.compose, page: b.page ?? {}, folders, env: b.env ?? {}, files: b.files ?? {}, net: b.net ?? 'home',
-                tell: b.tell ?? [], outside: b.outside ?? [], limits, domain: b.domain, ports, mounts, account: owner.is_admin ? '' : owner.uuid,
+                tell: b.tell ?? [], outside: b.outside ?? [], limits, domain: b.domain, ports, mounts, account: owner.is_admin ? '' : owner.uuid, port: pagePort.port,
             }, 120_000)
             : agentRequest<{ job: string, appId: string }>(node, 'POST', '/api/apps', {
-                storeId: b.storeId, env: b.env ?? {}, folders, gpu: !!b.gpu, net: b.net ?? 'home', outside: b.outside ?? [], name, limits, domain: b.domain, ports, mounts, account: owner.is_admin ? '' : owner.uuid,
+                storeId: b.storeId, env: b.env ?? {}, folders, gpu: !!b.gpu, net: b.net ?? 'home', outside: b.outside ?? [], name, limits, domain: b.domain, ports, mounts, account: owner.is_admin ? '' : owner.uuid, port: pagePort.port,
             }, 120_000)).catch(async (error) => {
             //the name made for it goes again
             if (pickedName) await removeName(`app:${appUuid}`).catch(() => { });
@@ -259,8 +245,9 @@ export const installApp = async (b: any, opts: { me: UserRow, isHost: boolean, l
         const app = saveApp({
             uuid: appUuid, name: name || kindName || String(b.storeId ?? 'App'), kind_name: kindName, owner_id: owner.id, node_id: node.id, agent_id: out.appId,
             store_id: custom ? '' : String(b.storeId), subscription_id: null, memory: size.memory, disk: size.disk, cpu: size.cpu,
-            pool_id: poolId, host_owned: hostOwned ? 1 : 0,
+            pool_id: pool?.id ?? null, host_owned: hostOwned ? 1 : 0,
         });
+        run('UPDATE allocations SET app_id = ? WHERE id = ?', app.id, pagePort.id);
         if (fill) run('UPDATE apps SET folders = ? WHERE id = ?', JSON.stringify(fill.folders), app.id);
         if (owner.id !== me.id) {
             const { addServerToShare } = await import('@modules/Hosting/shares');
@@ -275,11 +262,29 @@ export const installApp = async (b: any, opts: { me: UserRow, isHost: boolean, l
         }
         opts.log(`Added the app ${app.name}${recipe ? ` (recipe: ${recipe.name})` : ''}.`);
         watchAppInstall(node, out.job, app);
+        //its other published ports get its pool's allocations once it is installed
+        followJob(node, out.job).then(async () => {
+            const { claimAppPorts } = await import('@modules/Hosting/portSync');
+            await claimAppPorts(app.id);
+        }).catch(() => { });
         return { success: true, id: app.uuid, job: out.job };
     }
 };
 
 /** Tells webhooks when an app's install is done (app.installed / app.install_failed) */
+/** Waits for an agent job to finish; rejects when it failed */
+const followJob = async (node: NodeRow, job: string) => {
+    const started = Date.now();
+    while (Date.now() - started < 30 * 60_000) {
+        const j = await agentRequest<any>(node, 'GET', `/api/jobs/${encodeURIComponent(job)}`, undefined, 10_000).catch(() => null);
+        if (j?.done) {
+            if (j.error) throw new Error(j.error);
+            return;
+        }
+        await new Promise((r) => setTimeout(r, 4000));
+    }
+    throw new Error('It took too long.');
+};
 const watchAppInstall = (node: NodeRow, job: string, app: AppRow) => {
     const started = Date.now();
     const look = async () => {
@@ -298,18 +303,23 @@ export const appGet = wrap(async (ctx) => {
     const { app, node, perms } = await appFor(ctx, 'any');
     const d = await agentRequest<any>(node, 'GET', agentPath(app));
     const ownerRow = one<UserRow>('SELECT * FROM users WHERE id = ?', app.owner_id);
-    const pool = ownerRow && !ownerRow.is_admin ? poolOf(ownerRow) : null;
+    const pool = app.pool_id ? getPool(app.pool_id) : null;
     const owner = one<{ username: string }>('SELECT username FROM users WHERE id = ?', app.owner_id)?.username ?? null;
     return {
         ...d,
         gm: {
             id: app.uuid, name: app.name, owner, node: { id: node.id, name: node.local ? 'This machine' : node.name, ip: node.public_ip !== '0.0.0.0' ? node.public_ip : node.fqdn },
-            plan: pool ? { name: pool.name, locked: pool.locked, free: pool.kind === 'tier' && pool.tier?.id === listTiers()[0]?.id } : null,
+            plan: pool ? { name: pool.label, locked: false, free: false } : null,
+            pool: pool ? poolPublic(pool) : null,
+            //Players in its menu (its Settings → Players)
+            playersOn: playerSettings(app).on,
+            //ways extensions add (as its node offers them), and its tunnel's address (Cloudflare Tunnel, an extension's)
+            extWays: (await import('@modules/Hosting/tunnels')).extWaysFor(node, 'page'),
+            tunnel: (() => { const t = tunnelOfSync(`app:${app.uuid}`); return t ? { way: t.way, address: t.address, hostname: t.target.hostname ?? null } : null; })(),
             //its node class, where it can move to, and how far a move is
-            move: ownerRow ? { ...moveChoices(ownerRow, app.node_id), state: appMoveState(app) } : null,
+            move: { state: appMoveState(app) },
             perms, isHost: ctx.admin.isFullAdmin, isOwner: ctx.admin.isFullAdmin || one<{ id: number }>('SELECT id FROM users WHERE username = ? COLLATE NOCASE', ctx.admin.name)?.id === app.owner_id,
             limits: { memory: app.memory, disk: app.disk, cpu: app.cpu },
-            poolInfo: itemPoolInfo('app', app),
             mine: one<{ id: number }>('SELECT id FROM users WHERE username = ? COLLATE NOCASE', ctx.admin.name)?.id === app.owner_id,
             hostOwned: !!app.host_owned,
             usedBy: usedBy('app', app),
@@ -328,6 +338,7 @@ export const appSetupRetry = wrap(async (ctx) => {
     const { app, node } = await appFor(ctx, 'app.settings');
     await retryAppRecipe(node, app.agent_id, { userId: app.owner_id, appId: app.id, appUuid: app.uuid });
     ctx.admin.logAction(`Set up ${app.name} again.`);
+    addAppHistory(app, ctx.admin.name, 'change', 'Set it up again');
     return { success: true };
 });
 
@@ -413,7 +424,10 @@ const action = (perm: AppPerm, method: string, rest: string | ((ctx: AuthedCtx) 
     const { app, node } = await appFor(ctx, perm);
     const path = agentPath(app, typeof rest === 'function' ? rest(ctx) : rest);
     const out = await agentRequest(node, method, path, method === 'GET' || method === 'DELETE' ? undefined : (opts.pass ? opts.pass(body(ctx)) : body(ctx)), opts.timeout ?? 60_000);
-    if (opts.log) ctx.admin.logAction(`${opts.log} ${app.name}.`);
+    if (opts.log) {
+        ctx.admin.logAction(`${opts.log} ${app.name}.`);
+        addAppHistory(app, ctx.admin.name, /^(Started|Stopped|Restarted)$/.test(opts.log) ? 'power' : 'change', / (of|into)$/.test(opts.log) ? `${opts.log} the app` : opts.log);
+    }
     return out ?? { success: true };
 });
 
@@ -469,6 +483,31 @@ export const appNet = wrap(async (ctx) => {
     const way = String(b.way ?? '');
     checkWay(node, way);
     const target = `app:${app.uuid}`;
+    const { openTunnel, closeTunnel } = await import('@modules/Hosting/tunnels');
+    //through a tunnel gmAdmin makes (Cloudflare Tunnel with a name on one of the host's Cloudflare domains, or an
+    //extension's way): the agent is told the tunnel's address
+    if (way === 'cloudflare' || way.startsWith('ext:')) {
+        const d = await agentRequest<any>(node, 'GET', agentPath(app, ''), undefined, 15_000);
+        const port = Number(d?.port) || 0;
+        if (!port) throw new UserError(`${app.name} has no page port on its machine to reach.`);
+        let hostname: string | undefined;
+        if (way === 'cloudflare') {
+            if (b.name?.kind !== 'host') throw new UserError('Cloudflare Tunnel needs a name on one of the host\'s Cloudflare domains (Name, below).');
+            const allowed = domainsFor({ isHost: ctx.admin.isFullAdmin, planIds: tierIdsOf(app.owner_id) });
+            const dom = allowed.find((x) => x.id === Number(b.name.domainId));
+            if (!dom) throw new UserError('That domain isn\'t offered to you.');
+            const label = String(b.name.label ?? '').trim().toLowerCase();
+            if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) throw new UserError('Type the first part of the name (letters, numbers and dashes).');
+            hostname = `${label}.${dom.prefix ? `${dom.prefix}.` : ''}${dom.domain}`;
+            await removeName(target);
+        }
+        const address = await openTunnel(way, { key: target, nodeId: node.id, port, proto: 'http', name: app.name, hostname });
+        const out = await agentRequest(node, 'PUT', agentPath(app, '/net'), { way: 'tunnel', tunnel: address }, 180_000);
+        ctx.admin.logAction(`Changed how people reach ${app.name} (${address}).`);
+        addAppHistory(app, ctx.admin.name, 'change', `Changed Address: ${way === 'cloudflare' ? 'Cloudflare Tunnel on ' : ''}${address.replace(/^https?:\/\//, '')}`);
+        return out ?? { success: true };
+    }
+    await closeTunnel(target);
     let domain = typeof b.domain === 'string' ? b.domain : undefined;
     if (way === 'domain' && b.name?.kind) {
         const ways = nodeWays(node);
@@ -487,11 +526,61 @@ export const appNet = wrap(async (ctx) => {
     const out = await agentRequest(node, 'PUT', agentPath(app, '/net'), { way, domain }, 180_000);
     //a name is only for the web address
     if (way !== 'domain') await removeName(target);
+    //a WordPress site is told its new address (and Sign in with gmAdmin sends people back there)
+    try {
+        const d = await agentRequest<any>(node, 'GET', agentPath(app, ''), undefined, 15_000);
+        const a = d?.net?.address;
+        const home = a?.url || a?.home;
+        if (home && String(home).includes('://')) {
+            const { wpSetAddress } = await import('@modules/Hosting/wordpress');
+            await wpSetAddress(app.uuid, home);
+        }
+    } catch (error) {
+        console.warn(`Address of ${app.name}: ${(error as Error).message}`);
+    }
     ctx.admin.logAction(`Changed how people reach ${app.name}${domain && way === 'domain' ? ` (${domain})` : ''}.`);
+    addAppHistory(app, ctx.admin.name, 'change', `Changed Address${domain && way === 'domain' ? `: ${domain}` : ''}`);
     return out ?? { success: true };
 });
 /** PUT /gmadmin/apps/:id/ports { changes: {"8096/tcp": 8097}, add: [{service, container, host, proto}], remove: ["7359/udp"] } */
-export const appPorts = action('app.settings', 'PUT', '/ports', { log: 'Changed the ports of', timeout: 180_000 });
+export const appPorts = wrap(async (ctx) => {
+    const { app, node } = await appFor(ctx, 'app.settings');
+    const b = body(ctx);
+    //an app in a pool only gets its pool's free ports
+    if (app.pool_id) {
+        const wanted = [...Object.values(b.changes ?? {}), ...(Array.isArray(b.add) ? b.add.map((x: any) => x.host) : [])].map(Number);
+        for (const port of wanted) {
+            const a = one<{ app_id: number | null, server_id: number | null }>('SELECT app_id, server_id FROM allocations WHERE pool_id = ? AND port = ? AND (notes IS NULL OR notes != \'private\')', app.pool_id, port);
+            if (!a || a.server_id || (a.app_id && a.app_id !== app.id)) throw new UserError(`Port ${port} isn't a free port of its pool.`);
+        }
+    }
+    const out = await agentRequest(node, 'PUT', agentPath(app, '/ports'), b, 180_000);
+    //its allocations follow the ports it publishes now
+    if (app.pool_id) {
+        const d = await agentRequest<any>(node, 'GET', agentPath(app), undefined, 15_000).catch(() => null);
+        const ports = ((d?.net?.ports ?? []) as any[]).filter((p) => p.host > 0 && !p.hostNet).map((p) => Number(p.host));
+        run('UPDATE allocations SET app_id = NULL WHERE app_id = ? AND (notes IS NULL OR notes != \'private\')', app.id);
+        for (const port of ports) run('UPDATE allocations SET app_id = ? WHERE pool_id = ? AND port = ? AND app_id IS NULL AND server_id IS NULL', app.id, app.pool_id, port);
+    }
+    ctx.admin.logAction(`Changed the ports of ${app.name}.`);
+    addAppHistory(app, ctx.admin.name, 'change', 'Changed its ports');
+    return out ?? { success: true };
+});
+/** PUT /gmadmin/apps/:id/main {on}: a host server becomes the main website (the machine's address on port 80) */
+export const appMain = wrap(async (ctx) => {
+    if (!ctx.admin.isFullAdmin) throw new UserError('Only the host picks the main website.');
+    const { app, node } = await appFor(ctx, 'app.settings');
+    if (!app.host_owned) throw new UserError('Only a host server can be the main website.');
+    const on = !!body(ctx).on;
+    const out = await agentRequest<any>(node, 'PUT', agentPath(app, '/main'), { on }, 180_000);
+    const home = out?.address?.url || out?.address?.home;
+    if (home) {
+        const { wpSetAddress } = await import('@modules/Hosting/wordpress');
+        await wpSetAddress(app.uuid, home);
+    }
+    ctx.admin.logAction(on ? `Made ${app.name} the main website.` : `Stopped ${app.name} being the main website.`);
+    return { success: true, address: home ?? null };
+});
 export const appLan = action('app.settings', 'PUT', '/lan', { log: 'Changed the home address of', timeout: 180_000 });
 export const appGpu = action('app.settings', 'PUT', '/gpu', { log: 'Changed the GPU of', timeout: 180_000 });
 export const appFolders = wrap(async (ctx) => {
@@ -505,6 +594,7 @@ export const appUpdate = wrap(async (ctx) => {
     try {
         const out = await agentRequest(node, 'POST', agentPath(app, '/update'), { noUndo: !!body(ctx).noUndo }, 60_000);
         ctx.admin.logAction(`Updated ${app.name}.`);
+        addAppHistory(app, ctx.admin.name, 'change', 'Updated it');
         return out;
     } catch (error) {
         if ((error as { status?: number }).status === 409) return { noSpace: true, message: (error as Error).message };
@@ -535,11 +625,12 @@ export const appComposeSave = wrap(async (ctx) => {
     const { app, node } = await appFor(ctx, 'app.settings');
     const out = await agentRequest(node, 'PUT', agentPath(app, '/compose'), body(ctx), 120_000);
     ctx.admin.logAction(`Changed the compose file of ${app.name}.`);
+    addAppHistory(app, ctx.admin.name, 'change', 'Changed its compose file');
     return out;
 });
 
 /** PUT /gmadmin/apps/:id/name */
-/** POST /gmadmin/apps/:id/move {classId}: moves it to a machine of that node class (the owner must have the class) */
+/** POST /gmadmin/apps/:id/move {dismiss}: hides what went wrong with its last move (apps move with their pool) */
 export const appMove = wrap(async (ctx) => {
     const { app } = await appFor(ctx, 'app.settings');
     const me = hostingUserFor(ctx.admin.name, ctx.admin.isFullAdmin);
@@ -548,9 +639,7 @@ export const appMove = wrap(async (ctx) => {
         clearMoveError('apps', app.id);
         return { success: true };
     }
-    const state = await moveApp(app, Number(body(ctx).classId), { userId: me.id, ip: ctx.ip });
-    ctx.admin.logAction(`Started moving the app ${app.name} to ${state.toName} (${state.className}).`);
-    return { success: true, state };
+    throw new UserError('An app moves with its pool: Your pools → its pool → Location.');
 });
 
 export const appRename = wrap(async (ctx) => {
@@ -558,6 +647,7 @@ export const appRename = wrap(async (ctx) => {
     const name = String(body(ctx).name ?? '').trim();
     if (!name || name.length > 64) throw new UserError('Give the app a name (up to 64 characters).');
     run('UPDATE apps SET name = ? WHERE id = ?', name, app.id);
+    if (name !== app.name) addAppHistory(app, ctx.admin.name, 'change', `Renamed it to <b>${name.replace(/[&<>]/g, '')}</b>`);
     return { success: true };
 });
 
@@ -613,6 +703,7 @@ export const appAdminsSave = wrap(async (ctx) => {
     run('INSERT INTO app_admins (app_id, username, perms) VALUES (?, ?, ?) ON CONFLICT(app_id, username) DO UPDATE SET perms = excluded.perms',
         app.id, real, JSON.stringify(given));
     ctx.admin.logAction(`${existing ? 'Changed what' : 'Added'} ${real} ${existing ? 'can do with' : 'as an admin of'} the app ${app.name}.`);
+    addAppHistory(app, ctx.admin.name, 'change', `${existing ? 'Changed what' : 'Added'} <b>${String(real).replace(/[&<>]/g, '')}</b> ${existing ? 'can do' : 'as an admin'}`);
     return { success: true, password };
 });
 
@@ -708,4 +799,77 @@ export const ownAppSet = wrap(async (ctx) => {
     }
     run('UPDATE own_apps SET for_accounts = ? WHERE id = ?', body(ctx).forAccounts ? 1 : 0, id);
     return { success: true };
+});
+
+
+//MARK: Apps like games: Console, History, Players, Discord
+/** POST /gmadmin/apps/:id/console {command, part}: runs a command inside the app (as its own user); it goes in History */
+export const appConsoleRun = wrap(async (ctx) => {
+    const { app, node } = await appFor(ctx, 'app.settings');
+    const command = String(body(ctx).command ?? '').trim();
+    if (!command) throw new UserError('Type a command.');
+    if (command.length > 2000) throw new UserError('That command is too long.');
+    const part = String(body(ctx).part ?? '').trim();
+    let out = await agentRequest<{ code: number, out: string }>(node, 'POST', agentPath(app, '/exec'), { service: part, cmd: ['sh', '-c', command], timeout: 60 }, 75_000);
+    //an image without a shell (only the app's own program): the command runs as typed, split on spaces
+    if (out.code === 127 && /"sh": executable file not found/.test(out.out)) {
+        out = await agentRequest<{ code: number, out: string }>(node, 'POST', agentPath(app, '/exec'), { service: part, cmd: command.split(/\s+/).filter(Boolean), timeout: 60 }, 75_000);
+        out.out = `(this app has no shell: the command ran as typed, without && or pipes)\n${out.out}`;
+    }
+    addAppHistory(app, ctx.admin.name, 'command', `Ran <code>${command.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!)).slice(0, 300)}</code> in the Console`);
+    ctx.admin.logAction(`Ran a command in ${app.name}: ${command.slice(0, 200)}`);
+    return { code: out.code, out: out.out };
+});
+/** GET /gmadmin/apps/:id/history?q=&kind=&before= */
+export const appHistoryGet = wrap(async (ctx) => {
+    const { app } = await appFor(ctx, 'app.logs');
+    return appHistoryOf(app, { q: String(ctx.query.q ?? '').trim() || undefined, kind: String(ctx.query.kind ?? '') || undefined, before: Number(ctx.query.before) || undefined });
+});
+/** GET /gmadmin/apps/:id/players: its players, allow list and bans, and its player settings */
+export const appPlayersGet = wrap(async (ctx) => {
+    const { app, node } = await appFor(ctx, 'any');
+    const d = await agentRequest<any>(node, 'GET', agentPath(app)).catch(() => null);
+    return {
+        ...playersOf(app), settings: playerSettings(app), enforced: await playersEnforced(app), keySet: appKeySet(app),
+        logDays: d?.logDays ?? 14, apiUrl: `/api/apps/${app.uuid}/players/allowed`,
+    };
+});
+/** PUT /gmadmin/apps/:id/players/settings {on, allowlist, enforce, logDays} */
+export const appPlayersSettings = wrap(async (ctx) => {
+    const { app, node } = await appFor(ctx, 'app.settings');
+    const b = body(ctx);
+    const before = playerSettings(app);
+    const s = savePlayerSettings(app, b);
+    if (b.logDays !== undefined) await agentRequest(node, 'PUT', agentPath(app, '/logs/keep'), { days: Number(b.logDays) || 14 });
+    if (before.on !== s.on || before.allowlist !== s.allowlist || before.enforce !== s.enforce) {
+        addAppHistory(app, ctx.admin.name, 'change', `Changed the players settings (players ${s.on ? 'on' : 'off'}${s.on && s.allowlist ? ', allow list only' : ''})`);
+    }
+    return { settings: s };
+});
+const nameOfBody = (ctx: AuthedCtx) => { const n = String(body(ctx).name ?? '').trim(); if (!n) throw new UserError('Whose? Type their account name or email.'); return n; };
+export const appAllowAdd = wrap(async (ctx) => { const { app } = await appFor(ctx, 'app.settings'); return { name: allowAdd(app, nameOfBody(ctx), ctx.admin.name) }; });
+export const appAllowRemove = wrap(async (ctx) => { const { app } = await appFor(ctx, 'app.settings'); allowRemove(app, Number(param(ctx, 'userId')), ctx.admin.name); return { success: true }; });
+export const appBanAdd = wrap(async (ctx) => {
+    const { app } = await appFor(ctx, 'app.settings');
+    const b = body(ctx);
+    return { name: banAdd(app, nameOfBody(ctx), { reason: b.reason, days: b.days ? Number(b.days) : null }, ctx.admin.name) };
+});
+export const appBanRevoke = wrap(async (ctx) => { const { app } = await appFor(ctx, 'app.settings'); banRevoke(app, Number(param(ctx, 'banId')), ctx.admin.name); return { success: true }; });
+/** POST /gmadmin/apps/:id/players/key: a new key for the players API (shown once) */
+export const appPlayersKey = wrap(async (ctx) => {
+    const { app } = await appFor(ctx, 'app.settings');
+    addAppHistory(app, ctx.admin.name, 'change', 'Made a new key for the players API');
+    return { key: newAppKey(app) };
+});
+/** GET/PUT /gmadmin/apps/:id/discord: status, alerts and logs in Discord (an own bot's token is never sent back) */
+export const appDiscordGet = wrap(async (ctx) => {
+    const { app } = await appFor(ctx, 'app.settings');
+    const { discordExtras } = await import('@modules/Hosting/appExtras');
+    return { ...discordOf(app), hostBot: hostBotReady(), extras: discordExtras(app) };
+});
+export const appDiscordSet = wrap(async (ctx) => {
+    const { app } = await appFor(ctx, 'app.settings');
+    const d = saveDiscord(app, body(ctx));
+    addAppHistory(app, ctx.admin.name, 'change', 'Changed the Discord settings');
+    return d;
 });

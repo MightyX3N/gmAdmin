@@ -38,7 +38,7 @@ export default function HostRecipesPage() {
     const openConfirm = useOpenConfirmDialog();
     const fileRef = useRef<HTMLInputElement>(null);
     const [editor, setEditor] = useState<{ id: string | null, yaml: string, row?: RecipeRow, plans: number[] | null, folders: Record<string, 'ask' | 'own' | number> } | null>(null);
-    const plansSwr = useApi<{ tiers: { id: number, name: string }[] }>('/hosting/pricing');
+    const plansSwr = useApi<{ products: { id: number, name: string }[] }>('/hosting/shop');
     const sharedSwr = useApi<SharedLite[]>('/hosting/shared-folders');
     const openEditor = (r: RecipeRow) => setEditor({
         id: r.id, yaml: r.yaml!, row: r, plans: r.plans,
@@ -114,14 +114,14 @@ export default function HostRecipesPage() {
                 </DialogHeader>
                 {editor?.row && <>
                     <div className="rounded-xl border p-4 grid gap-2" data-testid="recipe-plans">
-                        <b className="text-sm">Which tiers can use it</b>
+                        <b className="text-sm">Which plans can use it</b>
                         <div className="flex gap-4 flex-wrap">
                             <CheckRow checked={editor.plans === null} onChange={(v) => togglePlan('all', v)} title="Everyone" />
-                            {(plansSwr.data?.tiers ?? []).map((p) => (
+                            {(plansSwr.data?.products ?? []).map((p) => (
                                 <CheckRow key={p.id} checked={!!editor.plans?.includes(p.id)} onChange={(v) => togglePlan(p.id, v)} title={p.name} />
                             ))}
                         </div>
-                        <p className="text-xs text-muted-foreground m-0">{editor.row.planOnly ? `From the recipe (plan-only: ${editor.row.planOnly.join(', ')}, the names of tiers), changed here.` : 'Changed here.'} You, the host, can always use it.</p>
+                        <p className="text-xs text-muted-foreground m-0">{editor.row.planOnly ? `From the recipe (plan-only: ${editor.row.planOnly.join(', ')}, the names of plans), changed here.` : 'Changed here.'} You, the host, can always use it.</p>
                     </div>
                     {editor.row.slots.length > 0 && (
                         <div className="rounded-xl border p-4 grid gap-2" data-testid="recipe-folders">

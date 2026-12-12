@@ -5,8 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { PageHeading, Section } from '@/components/gm/bits';
-import { MoveCard } from '@/pages/billing/MoveCard';
-import { ItemPoolCard, TransferItemDialog, usePools } from '@/pages/billing/Pools';
+import { ItemPoolSection } from '@/pages/pools/ItemPool';
+import AppPlayersSettings from './AppPlayersSettings';
+import { TransferForm } from '@/pages/pools/TransfersWaiting';
 import HostDeleteDialog from '@/pages/host/HostDeleteDialog';
 import { CheckRow } from '@/pages/billing/bits';
 import { useOpenConfirmDialog } from '@/hooks/dialogs';
@@ -20,7 +21,6 @@ import JobDialog from './JobDialog';
 export default function AppSettingsPage() {
     const id = useAppId();
     const swr = useApp(id, 15_000);
-    const pools = usePools();
     const d = swr.data;
     const roots = useFolderRoots(d?.gm.node.id);
     const compose = useApi<{ compose: string }>(d?.custom && d.gm.isHost ? `/gmadmin/apps/${id}/compose` : null, { revalidateOnFocus: false });
@@ -86,12 +86,8 @@ export default function AppSettingsPage() {
                 )}
             </Section>
         )}
-        {canSet && d.gm.poolInfo && d.gm.mine && pools.data && (pools.data.pools.length > 0 || d.gm.poolInfo.poolId !== null) && (
-            <ItemPoolCard kind="app" id={id} info={d.gm.poolInfo} pools={pools.data} onDone={() => { swr.mutate(); pools.mutate(); }} />
-        )}
-        {canSet && d.gm.move && (d.gm.move.to.length > 0 || d.gm.move.state) && (
-            <MoveCard move={d.gm.move} kind="app" path={`/gmadmin/apps/${id}/move`} onChanged={() => swr.mutate()} />
-        )}
+        {canSet && <ItemPoolSection pool={d.gm.pool} mine={d.gm.mine} />}
+        {canSet && <AppPlayersSettings id={id} appName={d.gm.name} onSaved={() => swr.mutate()} />}
         {d.gm.isHost && d.folders.length > 0 && (
             <Section title="Network folders">
                 <div className="flex flex-col gap-2.5">
@@ -119,11 +115,12 @@ export default function AppSettingsPage() {
                 </div>
             </Section>
         )}
-        {d.gm.mine && d.gm.poolInfo && !d.gm.hostOwned && (
+        {d.gm.mine && d.gm.pool && !d.gm.hostOwned && (
             <Section title="Transfer">
                 <p className="text-sm text-muted-foreground m-0">Give this app to another account. It becomes theirs when they accept.</p>
-                <div><Button variant="outline" onClick={() => setTransfer(true)}>Transfer</Button></div>
-                {transfer && <TransferItemDialog kind="app" id={id} name={d.gm.name} onClose={(done) => { setTransfer(false); if (done) swr.mutate(); }} />}
+                {!transfer && <div><Button variant="outline" onClick={() => setTransfer(true)}>Transfer</Button></div>}
+                {transfer && <TransferForm kind="app" id={id} title={`Transfer ${d.gm.name}`} text={`It becomes theirs, in one of their pools on ${d.gm.node.name}. You lose access to it, unless they keep you as an admin when they accept.`}
+                    onDone={() => { setTransfer(false); swr.mutate(); }} onCancel={() => setTransfer(false)} />}
             </Section>
         )}
         {(d.gm.isOwner || d.gm.isHost) && (

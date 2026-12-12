@@ -61,8 +61,8 @@ export default function MobileMenu({ open, onClose, items }: { open: boolean, on
                 {items.filter((i) => !i.host).map((i) => (
                     <SideNavLink key={i.key} item={{ href: i.href, label: i.key === 'servers' ? 'Home' : i.label, icon: i.icon }} path={path} onClick={onClose} big />
                 ))}
-                {acc.data?.hosting && acc.data.credits !== undefined && (
-                    <SideNavLink item={{ href: '/account/billing', label: `${acc.data.creditsName ? acc.data.creditsName[0].toUpperCase() + acc.data.creditsName.slice(1) : 'Credits'} · ${acc.data.credits.toLocaleString('en-US')}`, icon: CircleDollarSignIcon }}
+                {acc.data?.hosting && acc.data.credits !== undefined && acc.data.credits !== null && (
+                    <SideNavLink item={{ href: '/account/plans', label: `${acc.data.creditsName ? acc.data.creditsName[0].toUpperCase() + acc.data.creditsName.slice(1) : 'Credits'} · ${acc.data.credits.toLocaleString('en-US')}`, icon: CircleDollarSignIcon }}
                         path={path} onClick={onClose} big />
                 )}
                 {HOST_PERMS.some((p) => hasPerm(p)) && <>

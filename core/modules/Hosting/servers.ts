@@ -7,7 +7,7 @@ import { loadServerFull, wingsRequest, WingsError, type NodeRow, type ServerRow 
 import { emitEvent } from './webhooks';
 import { logActivity } from './activity';
 import { recipeFitsGame, type Recipe } from './recipes';
-import { checkPoolStart, checkRoomForOne, hasClass, withPool, classOfNode } from './pools';
+import { checkRoom, getPool, pickNodePorts, pickPoolPorts, poolRuns, privatePort, type PoolRow } from './nodePools';
 
 /**
  * Servers and the account pools.
@@ -39,36 +39,6 @@ const runningSql = `state IN (${RUNNING_STATES.map((s) => `'${s}'`).join(',')})`
  * poolId null is the main pool: what is in it, plus what was moved from it into a test pool (that keeps its place
  * here, at the size it had: main_*). Another pool counts what is in it. The host's own servers count nowhere.
  */
-export const getPoolUsage = (userId: number, excludeServerId = 0, excludeAppId = 0, poolId: number | null = null) => {
-    const inPool = poolId === null ? '(pool_id IS NULL OR main_memory IS NOT NULL)' : 'pool_id = ?';
-    const col = (c: string) => poolId === null ? `CASE WHEN pool_id IS NULL THEN ${c} ELSE main_${c} END` : c;
-    const args = poolId === null ? [] : [poolId];
-    const row = one<any>(`SELECT
-            COALESCE(SUM(CASE WHEN ${runningSql} THEN ${col('memory')} ELSE 0 END), 0) AS memory,
-            COALESCE(SUM(CASE WHEN ${runningSql} THEN ${col('cpu')} ELSE 0 END), 0) AS cpu,
-            COALESCE(SUM(${col('disk')}), 0) AS disk,
-            COUNT(*) AS servers
-        FROM servers WHERE owner_id = ? AND host_owned = 0 AND id != ? AND ${inPool}`, userId, excludeServerId, ...args);
-    const apps = one<any>(`SELECT COALESCE(SUM(${col('memory')}), 0) AS memory, COALESCE(SUM(${col('cpu')}), 0) AS cpu, COALESCE(SUM(${col('disk')}), 0) AS disk,
-            COUNT(*) AS n
-        FROM apps WHERE owner_id = ? AND host_owned = 0 AND id != ? AND ${inPool}`, userId, excludeAppId, ...args);
-    const ports = one<any>(`SELECT COUNT(*) AS n FROM allocations a JOIN servers s ON s.id = a.server_id
-        WHERE s.owner_id = ? AND s.host_owned = 0 AND s.id != ? AND ${inPool.replace(/pool_id|main_memory/g, (m) => 's.' + m)}`, userId, excludeServerId, ...args)?.n ?? 0;
-    return {
-        memory: (row.memory + apps.memory) as number, cpu: (row.cpu + apps.cpu) as number, disk: (row.disk + apps.disk) as number,
-        ports: ports as number, servers: row.servers as number, items: (row.servers + apps.n) as number,
-    };
-};
-
-export const getPool = (account: UserRow, poolId: number | null = null) => {
-    const user = withPool(account, poolId);
-    const used = getPoolUsage(user.id, 0, 0, poolId);
-    return {
-        limits: { memory: user.limit_memory, disk: user.limit_disk, cpu: user.limit_cpu, ports: user.limit_ports, servers: user.limit_servers },
-        used,
-    };
-};
-
 const nodeUsage = (nodeId: number, excludeServerId = 0) => one<any>(`SELECT
         COALESCE(SUM(CASE WHEN ${runningSql} THEN memory ELSE 0 END), 0) AS memory,
         COALESCE(SUM(disk), 0) AS disk
@@ -103,43 +73,40 @@ const checkSize = (game: GameRow, size: SizeInput) => {
 /**
  * Checks the storage and ports a server takes from its owner's pool (these always count)
  */
-const checkStoragePool = (account: UserRow, size: SizeInput, ports: number, excludeServerId = 0, poolId: number | null = null) => {
-    const user = withPool(account, poolId);
-    if (!excludeServerId) checkRoomForOne(account, poolId);
-    const used = getPoolUsage(user.id, excludeServerId, 0, poolId);
-    if (user.limit_disk !== null && used.disk + size.disk > user.limit_disk) {
-        const left = Math.max(0, user.limit_disk - used.disk);
-        throw new UserError(`Not enough storage left: ${fmtMb(left)} free of ${fmtMb(user.limit_disk)}.`);
+/** The pool a server or app of this account goes in: one of its own; the host may have servers in no pool */
+export const poolFor = (owner: UserRow, poolId: number | null | undefined, isHost: boolean): PoolRow | null => {
+    if (!poolId) {
+        if (isHost && owner.is_admin) return null;
+        throw new UserError('Pick one of your pools. No pool yet? Get one in the shop, or ask the host.');
     }
-    if (user.limit_ports !== null && used.ports + ports > user.limit_ports) {
-        throw new UserError(`Not enough ports left: ${Math.max(0, user.limit_ports - used.ports)} free of ${user.limit_ports}.`);
-    }
-    if (user.limit_memory !== null && size.memory > user.limit_memory) {
-        throw new UserError(`That's more RAM than your account has (${fmtMb(user.limit_memory)}).`);
-    }
-    if (user.limit_cpu !== null) {
-        if (size.cpu === 0) throw new UserError(`Choose a CPU limit (your account has ${user.limit_cpu}%).`);
-        if (size.cpu > user.limit_cpu) throw new UserError(`That's more CPU than your account has (${user.limit_cpu}%).`);
-    }
+    const pool = getPool(Number(poolId));
+    if (!pool || pool.user_id !== owner.id) throw new UserError('That pool isn\'t yours.');
+    return pool;
 };
 
 /**
  * Checks there's RAM and CPU left in the pool (and on the node) to start a server
  */
 export const checkCanStart = (server: ServerRow) => {
-    if (server.host_owned) return checkNodeRoom(server);
-    const poolId = server.pool_id ?? null;
-    const user = withPool(one<UserRow>('SELECT * FROM users WHERE id = ?', server.owner_id)!, poolId);
-    checkPoolStart(server);
-    const used = getPoolUsage(user.id, server.id, 0, poolId);
-    if (user.limit_memory !== null && used.memory + server.memory > user.limit_memory) {
-        const free = Math.max(0, user.limit_memory - used.memory);
-        throw new UserError(`Not enough RAM free to start this server: it needs ${fmtMb(server.memory)}, and ${fmtMb(free)} of your ${fmtMb(user.limit_memory)} is free. Stop another server first.`);
+    if (server.host_owned || !server.pool_id) return checkNodeRoom(server);
+    const pool = getPool(server.pool_id);
+    if (!pool) return checkNodeRoom(server);
+    if (pool.status === 'paused') throw new UserError(`${pool.label} is paused: its plan isn't paid. Pay it in Plans & billing.`);
+    const used = getPoolUsageOf(pool.id, server.id);
+    if (pool.memory !== null && used.memory + server.memory > pool.memory) {
+        const free = Math.max(0, pool.memory - used.memory);
+        throw new UserError(`Not enough memory free in ${pool.label} to start this server: it needs ${fmtMb(server.memory)}, and ${fmtMb(free)} of ${fmtMb(pool.memory)} is free. Stop another server first.`);
     }
-    if (user.limit_cpu !== null && used.cpu + server.cpu > user.limit_cpu) {
-        throw new UserError(`Not enough CPU free to start this server: it needs ${server.cpu}%, and ${Math.max(0, user.limit_cpu - used.cpu)}% of your ${user.limit_cpu}% is free. Stop another server first.`);
+    if (pool.cpu !== null && pool.cpu > 0 && server.cpu > 0 && used.cpu + server.cpu > pool.cpu) {
+        throw new UserError(`Not enough CPU free in ${pool.label} to start this server: it needs ${server.cpu}%, and ${Math.max(0, pool.cpu - used.cpu)}% is free. Stop another server first.`);
     }
     checkNodeRoom(server);
+};
+const getPoolUsageOf = (poolId: number, excludeServerId: number) => {
+    const row = one<any>(`SELECT COALESCE(SUM(CASE WHEN ${runningSql} THEN memory ELSE 0 END), 0) AS memory, COALESCE(SUM(CASE WHEN ${runningSql} THEN cpu ELSE 0 END), 0) AS cpu
+        FROM servers WHERE pool_id = ? AND id != ?`, poolId, excludeServerId);
+    const apps = one<any>('SELECT COALESCE(SUM(memory), 0) AS memory, COALESCE(SUM(cpu), 0) AS cpu FROM apps WHERE pool_id = ?', poolId);
+    return { memory: row.memory + apps.memory as number, cpu: row.cpu + apps.cpu as number };
 };
 /** Whether the machine a server is on has the RAM to start it */
 const checkNodeRoom = (server: ServerRow) => {
@@ -174,48 +141,40 @@ export const pickNode = (disk: number, ports: number, wantNodeId?: number, opts:
     if (!wantNodeId && opts.groupId) nodes = nodes.filter((n) => n.group_id === opts.groupId);
     if (opts.excludeNodeId) nodes = nodes.filter((n) => n.id !== opts.excludeNodeId);
     const candidates = nodes.map((node) => {
-        //nodes with automatic ports always have some
-        const free = node.auto_ports ? Infinity
-            : one<any>('SELECT COUNT(*) AS n FROM allocations WHERE node_id = ? AND server_id IS NULL', node.id).n as number;
+        const free = one<any>('SELECT COUNT(*) AS n FROM allocations WHERE node_id = ? AND pool_id IS NULL AND server_id IS NULL AND app_id IS NULL', node.id).n as number;
         const usedDisk = nodeUsage(node.id).disk as number;
         return { node, freePorts: free, freeDisk: node.disk - usedDisk };
     }).filter((c) => c.freePorts >= ports && c.freeDisk >= disk);
     candidates.sort((a, b) => b.freeDisk - a.freeDisk);
     if (!candidates.length) {
         throw new UserError(nodes.length
-            ? 'There is no room for a new server right now (no machine has enough free storage and ports). Ask the host.'
+            ? 'There is no room for a new server right now: no machine has enough free storage and free ports (Nodes → Allocations).'
             : 'The host has not added any machines (nodes) yet.');
     }
     return candidates[0].node;
 };
 
 //MARK: Ports
-/** Where automatic ports start: the port most clients try first for that game, else the common Source/Steam one */
-const firstPortFor = (game: GameRow) => /minecraft/i.test(game.category) && !/bedrock|nukkit|pocketmine|gomint/i.test(game.name) ? 25565 : 27015;
-
-/**
- * Free ports for a new server on a node with automatic ports: next to each other where possible, not used by
- * any server gmAdmin has there, and on this machine also free right now (on other machines gmAdmin knows its own servers)
- */
-export const pickFreePorts = async (node: NodeRow, count: number, game: GameRow, extraTaken: number[] = []) => {
-    const taken = new Set([
-        ...all<{ port: number }>('SELECT port FROM allocations WHERE node_id = ? AND server_id IS NOT NULL', node.id).map((a) => a.port),
-        node.daemon_port, node.sftp_port, ...extraTaken,
-    ]);
-    const isFree = async (port: number) => !taken.has(port) && (!node.local || await portFree(port));
-    for (let start = firstPortFor(game); start + count - 1 < 65535; start++) {
-        let ok = true;
-        for (let i = 0; i < count && ok; i++) ok = await isFree(start + i);
-        if (ok) return Array.from({ length: count }, (_, i) => start + i);
-    }
-    throw new UserError('No free ports were found on that machine.');
+/** The ports a game must have, from its Library settings (most games: none, any port works) */
+export const gameFixedPorts = (game: GameRow): number[] => {
+    try {
+        const f = JSON.parse((game as any).fixed_ports || 'null');
+        if (f?.kind === 'exact' && Array.isArray(f.ports)) return f.ports.map(Number).filter((p: number) => p > 0 && p < 65536);
+    } catch { }
+    return [];
 };
+/** A game that needs its ports next to each other (Valheim: 2456–2458) */
+export const gameRowPorts = (game: GameRow) => {
+    try { return JSON.parse((game as any).fixed_ports || 'null')?.kind === 'row'; } catch { return false; }
+};
+/** The groups a game is in, for plans that only run some games ("every Minecraft kind") */
+export const gameGroups = (game: GameRow) => [String(game.category || '').toLowerCase()].filter(Boolean);
 
-/** A server's ports go back to the node (on nodes with automatic ports they are simply gone) */
+/** A server's ports go back to its pool (or the node, for the host's own servers) */
 const releasePorts = (server: ServerRow) => {
-    const node = getNode(server.node_id);
-    if (node?.auto_ports) run('DELETE FROM allocations WHERE server_id = ?', server.id);
-    else run('UPDATE allocations SET server_id = NULL WHERE server_id = ?', server.id);
+    //its private ports were made for it: they go
+    run('DELETE FROM allocations WHERE server_id = ? AND notes = \'private\'', server.id);
+    run('UPDATE allocations SET server_id = NULL WHERE server_id = ?', server.id);
 };
 
 /** Gives a server other ports (on its node): its node settings, or a port something else turned out to use */
@@ -224,14 +183,38 @@ export const setServerPorts = (server: ServerRow, ports: number[]) => {
     tx(() => {
         for (const port of ports) {
             if (!Number.isInteger(port) || port < 1 || port > 65535) throw new UserError(`Invalid port ${port}.`);
-            const row = one<{ server_id: number | null }>('SELECT server_id FROM allocations WHERE node_id = ? AND port = ?', node.id, port);
-            if (row?.server_id && row.server_id !== server.id) throw new UserError(`Port ${port} is used by another server.`);
-            if (!row && !node.auto_ports) throw new UserError(`Port ${port} is not one of this node's ports.`);
+            const row = one<{ server_id: number | null, app_id: number | null, pool_id: number | null }>('SELECT server_id, app_id, pool_id FROM allocations WHERE node_id = ? AND port = ?', node.id, port);
+            if (!row) throw new UserError(`Port ${port} is not one of this node's allocations.`);
+            if ((row.server_id && row.server_id !== server.id) || row.app_id) throw new UserError(`Port ${port} is used by another server.`);
+            if ((row.pool_id ?? null) !== (server.pool_id ?? null)) throw new UserError(`Port ${port} isn't one of ${server.pool_id ? 'its pool\'s' : 'the node\'s free'} ports.`);
         }
         releasePorts(server);
-        for (const port of ports) {
-            run('INSERT OR IGNORE INTO allocations (node_id, ip, port) VALUES (?, ?, ?)', node.id, '0.0.0.0', port);
-            run('UPDATE allocations SET server_id = ? WHERE node_id = ? AND port = ?', server.id, node.id, port);
+        for (const port of ports) run('UPDATE allocations SET server_id = ? WHERE node_id = ? AND port = ?', server.id, node.id, port);
+    });
+};
+
+/** A server's allocations by id (the first is its game port): each its pool's (or the node's, for the host's own), free or its own */
+export const setServerAllocs = (server: ServerRow, ids: number[]) => {
+    if (!ids.length) throw new UserError('The server needs its game port.');
+    if (new Set(ids).size !== ids.length) throw new UserError('An allocation is in the list twice.');
+    tx(() => {
+        const rows = ids.map((id) => {
+            const row = one<{ id: number, port: number, server_id: number | null, app_id: number | null, pool_id: number | null, node_id: number, notes: string }>('SELECT * FROM allocations WHERE id = ?', id);
+            if (!row || row.node_id !== server.node_id) throw new UserError('That allocation isn\'t on this server\'s node.');
+            if ((row.server_id && row.server_id !== server.id) || row.app_id) throw new UserError(`Port ${row.port} is used by something else.`);
+            if ((row.pool_id ?? null) !== (server.pool_id ?? null)) throw new UserError(`Port ${row.port} isn't one of ${server.pool_id ? 'its pool\'s' : 'the node\'s free'} ports.`);
+            return row;
+        });
+        //only public ports are changed here: a private port (inside the node) stays
+        run('UPDATE allocations SET server_id = NULL WHERE server_id = ? AND (notes IS NULL OR notes != \'private\')', server.id);
+        for (const r of rows) run('UPDATE allocations SET server_id = ? WHERE id = ?', server.id, r.id);
+        //the first is the primary, and a server's allocations are read in id order: the rows (all of the same pool and
+        //node) swap their IP, port and notes so the lowest id holds the primary
+        const ordered = [...rows].map((r) => r.id).sort((a, b) => a - b);
+        const values = rows.map((r) => one<{ ip: string, port: number, notes: string | null }>('SELECT ip, port, notes FROM allocations WHERE id = ?', r.id)!);
+        if (ordered.some((id, i) => id !== rows[i].id)) {
+            for (const id of ordered) run('UPDATE allocations SET port = -id WHERE id = ?', id);
+            ordered.forEach((id, i) => run('UPDATE allocations SET ip = ?, port = ?, notes = ? WHERE id = ?', values[i].ip, values[i].port, values[i].notes, id));
         }
     });
 };
@@ -249,13 +232,17 @@ export type CreateInput = {
     startOnCompletion?: boolean;
     /** Made with a recipe: its settings are the starting point, its tasks run after the install */
     recipe?: Recipe;
-    /** The node class it goes on (a node group the owner has: pools.ts); none: the owner's first */
-    classId?: number | null;
+    /** Ports picked from its pool (allocation ids); the rest are its pool's next free ones */
+    ports?: number[];
+    /** On its pool's own IP (a game that needs its normal port) */
+    ownIp?: boolean;
+    /** Only reachable inside the node, on this address (a pool recipe's backend): a private port, not one of the pool's */
+    privateAddress?: string;
     /** The folders its recipe gives it (sharedFolders.ts), already checked */
     folders?: unknown[];
     /** It has to go on this machine: a shared folder it gets is there */
     mustNode?: number;
-    /** One of the owner's extra pools (extraPools.ts); none: its main pool */
+    /** The owner's pool it goes in (nodePools.ts); none only for the host's own servers */
     poolId?: number | null;
     /** One of the host's own servers (Host area → Host servers): in no pool, any node */
     hostOwned?: boolean;
@@ -278,60 +265,41 @@ export const createServer = async (owner: UserRow, input: CreateInput, actor: { 
     const ports = Math.max(1, game.ports_needed);
     const totalPorts = ports;
 
-    //its node class: the one picked (the account must have it), else the first one the account has
+    //its pool (one per node): the server goes on the pool's node and takes the pool's ports.
+    //The host's own servers (and the host account's) are in no pool and take the node's free ports.
     const wantedNode = input.nodeId ? getNode(input.nodeId) : undefined;
     if (input.nodeId && (!wantedNode || !actor.isAdmin)) throw new UserError('Only the host picks the machine of a server.');
     const must = input.mustNode ? getNode(input.mustNode) : undefined;
     if (input.mustNode && !must) throw new UserError('The machine of its shared folder isn\'t there any more.');
     if (input.hostOwned && !actor.isAdmin) throw new UserError('Only the host makes host servers.');
-    const poolId = input.hostOwned ? null : input.poolId ?? null;
-    //a pool the host gave can come with its own node class
-    const poolClass = poolId !== null ? one<{ group_id: number | null }>('SELECT group_id FROM pools WHERE id = ? AND user_id = ?', poolId, owner.id)?.group_id ?? null : null;
-    let classId: number | null = input.classId ?? poolClass;
-    if (input.hostOwned) classId = input.classId ?? null;
-    else if (classId !== null && classId !== poolClass && !hasClass(owner, classId)) throw new UserError('You don\'t have those nodes. Get them in Credits & billing first.');
-    if (must) {
-        const c = classOfNode(must);
-        if (c && !hasClass(owner, c.id)) throw new UserError(`Its shared folder is on ${must.local ? 'this machine' : must.name}, a ${c.name} node, which you don't have.`);
+    const pool = input.hostOwned ? null : poolFor(owner, input.poolId, actor.isAdmin);
+    if (pool && !poolRuns(pool, { kind: 'server', gameId: game.id, gameName: game.name, category: game.category, groups: gameGroups(game) })) {
+        throw new UserError(`${game.name} isn't part of ${pool.label}'s plan.`);
     }
-    if (classId === null && !actor.isAdmin && !must && !input.hostOwned) {
-        const { classesOf } = await import('./pools');
-        classId = classesOf(owner).find((c) => all('SELECT id FROM nodes WHERE group_id = ? AND accepts_new = 1 LIMIT 1', c.id).length)?.id ?? null;
-    }
-    const chosen = must ? pickNode(size.disk, totalPorts, must.id, { ownerId: owner.id })
-        : wantedNode ? pickNode(size.disk, totalPorts, wantedNode.id, { ownerId: owner.id })
-            : pickNode(size.disk, totalPorts, undefined, { ownerId: owner.id, groupId: classId });
-    const autoPorts = chosen.auto_ports ? await pickFreePorts(chosen, totalPorts, game) : null;
+    if (pool && must && pool.node_id !== must.id) throw new UserError(`Its shared folder is on another node than ${pool.label}.`);
+    const node = pool ? getNode(pool.node_id!) : must ?? (wantedNode ? pickNode(size.disk, totalPorts, wantedNode.id) : pickNode(size.disk, totalPorts));
+    if (!node) throw new UserError('The node of that pool isn\'t there any more.');
+    const fixed = gameFixedPorts(game);
 
     //Reserve everything in one transaction so two requests can't take the same pool or ports
     const server = tx(() => {
-        if (!input.hostOwned) checkStoragePool(owner, size, ports, 0, poolId);
+        if (pool) checkRoom(pool, { memory: 0, disk: size.disk, items: 1 });
         if (input.externalId && one('SELECT id FROM servers WHERE external_id = ?', input.externalId)) {
             throw new UserError('A server with that external id already exists.');
         }
-        const node = chosen;
-        if (autoPorts) {
-            const taken = new Set(all<{ port: number }>('SELECT port FROM allocations WHERE node_id = ? AND server_id IS NOT NULL', node.id).map((a) => a.port));
-            if (autoPorts.some((p) => taken.has(p))) throw new UserError('Another server just took that port. Try again.');
-        }
-        if (size.memory > node.memory) throw new UserError('That is more RAM than any machine has.');
+        if (size.memory > node.memory) throw new UserError('That is more memory than the machine has.');
+        const allocs = pool && input.privateAddress ? [privatePort(pool, input.privateAddress)]
+            : pool ? pickPoolPorts(pool, Math.max(totalPorts, fixed.length), { fixed, pick: input.ports, ownIp: input.ownIp, row: gameRowPorts(game) })
+            : pickNodePorts(node.id, Math.max(totalPorts, fixed.length), fixed);
         const uuid = crypto.randomUUID();
         const res = run(`INSERT INTO servers (uuid, name, owner_id, node_id, game_id, memory, disk, cpu, image, startup,
             environment, status, state, external_id, recipe, subscription_id, folders, pool_id, host_owned, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'installing', 'offline', ?, ?, ?, ?, ?, ?, ?)`,
         uuid, name, owner.id, node.id, game.id, size.memory, size.disk, size.cpu, image, game.startup,
         JSON.stringify(env), input.externalId ?? null,
         input.recipe ? JSON.stringify({ id: input.recipe.id, name: input.recipe.name, tasks: input.recipe.tasks, workshop: input.recipe.workshop }) : null,
-        null, JSON.stringify(input.folders ?? []), poolId, input.hostOwned ? 1 : 0, Date.now());
+        null, JSON.stringify(input.folders ?? []), pool?.id ?? null, input.hostOwned ? 1 : 0, Date.now());
         const serverId = Number(res.lastInsertRowid);
-        if (autoPorts) {
-            for (const port of autoPorts) {
-                run('INSERT OR IGNORE INTO allocations (node_id, ip, port) VALUES (?, ?, ?)', node.id, '0.0.0.0', port);
-                run('UPDATE allocations SET server_id = ? WHERE node_id = ? AND port = ?', serverId, node.id, port);
-            }
-        } else {
-            const free = all<{ id: number, port: number }>('SELECT id, port FROM allocations WHERE node_id = ? AND server_id IS NULL ORDER BY port LIMIT ?', node.id, totalPorts);
-            for (const a of free) run('UPDATE allocations SET server_id = ? WHERE id = ?', serverId, a.id);
-        }
+        for (const al of allocs) run('UPDATE allocations SET server_id = ? WHERE id = ?', serverId, al.id);
         return { ...one<ServerRow>('SELECT * FROM servers WHERE id = ?', serverId)!, node };
     });
 
@@ -425,16 +393,13 @@ export const updateServer = async (server: ServerRow, input: {
     const images = Object.values(JSON.parse(game.docker_images) as Record<string, string>);
     const image = input.image && (images.includes(input.image) || actor.isAdmin) ? input.image : server.image;
     tx(() => {
-        const ports = one<any>('SELECT COUNT(*) AS n FROM allocations WHERE server_id = ?', server.id).n;
-        if (!server.host_owned) checkStoragePool(owner, size, ports, server.id, server.pool_id ?? null);
-        if (RUNNING_STATES.includes(server.state) && !server.host_owned) {
-            const used = getPoolUsage(owner.id, server.id, 0, server.pool_id ?? null);
-            const pool = withPool(owner, server.pool_id ?? null);
-            if (pool.limit_memory !== null && used.memory + size.memory > pool.limit_memory) {
-                throw new UserError('Not enough RAM free for that while the server is running. Stop it or another server first.');
-            }
-            if (pool.limit_cpu !== null && used.cpu + size.cpu > pool.limit_cpu) {
-                throw new UserError('Not enough CPU free for that while the server is running.');
+        const pool = !server.host_owned && server.pool_id ? getPool(server.pool_id) : null;
+        if (pool) {
+            checkRoom(pool, { disk: size.disk }, { serverId: server.id });
+            if (RUNNING_STATES.includes(server.state)) {
+                const used = getPoolUsageOf(pool.id, server.id);
+                if (pool.memory !== null && used.memory + size.memory > pool.memory) throw new UserError(`Not enough memory free in ${pool.label} for that while the server is running. Stop it or another server first.`);
+                if (pool.cpu !== null && pool.cpu > 0 && used.cpu + size.cpu > pool.cpu) throw new UserError(`Not enough CPU free in ${pool.label} for that while the server is running.`);
             }
         }
         const node = getNode(server.node_id)!;
@@ -472,6 +437,9 @@ export const deleteServer = async (server: ServerRow, actor: { user?: UserRow, i
     }
     const { dropServerFolders } = await import('./sharedFolders');
     await dropServerFolders(node, server as any);
+    //its databases on its pool's SQL server
+    const { dropDatabasesOf } = await import('./poolSql');
+    await dropDatabasesOf('server', server.id).catch(() => { });
     const pub = serverPublic(server.id);
     tx(() => {
         releasePorts(server);

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { Link } from 'wouter';
 import type { ServerSummary } from '@/pages/gmadmin/ServersPage';
 
 /** A page's title, a line under it, and its buttons on the right */
@@ -44,6 +45,7 @@ const PILLS = {
     updating: ['Updating', 'bg-blue-950 text-blue-300'],
     backup: ['Backing up', 'bg-blue-950 text-blue-300'],
     removing: ['Removing', 'bg-secondary text-muted-foreground'],
+    port: ['Its port is taken', 'bg-red-950 text-red-300'],
 } as const;
 export type PillKind = keyof typeof PILLS;
 
@@ -62,6 +64,7 @@ export const pillKindOf = (s: ServerSummary): PillKind => {
     if (s.install === 'suspended') return 'suspended';
     if (s.hold?.reason === 'eula') return 'eula';
     if (s.hold?.reason === 'crashloop') return 'crashloop';
+    if ((s as { portTaken?: unknown }).portTaken && !s.running) return 'port';
     if (!s.configured) return 'notset';
     if (!s.running) return 'stopped';
     return s.health === 'ONLINE' ? 'online' : 'starting';
@@ -130,4 +133,33 @@ export function StackTable({ children, className }: { children: ReactNode, class
         return () => mo.disconnect();
     });
     return <div ref={ref} className={cn('gm-stack overflow-x-auto', className)}>{children}</div>;
+}
+
+/** "‹ Your pools": back to the page this one belongs to */
+export function BackLink({ href, children }: { href: string, children: ReactNode }) {
+    return (
+        <Link href={href} className="text-sm text-muted-foreground inline-flex gap-1.5 items-center hover:text-foreground w-fit">
+            <svg aria-hidden width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6" /></svg>{children}
+        </Link>
+    );
+}
+
+/** A small grey line under a part of a page */
+export function Note({ children }: { children: ReactNode }) {
+    return <p className="text-xs text-muted-foreground m-0">{children}</p>;
+}
+
+/** Numbered steps (how far something is): done in green, the current one in blue */
+export function StepList({ steps }: { steps: { text: ReactNode, state: 'done' | 'now' | 'waiting' | 'failed' }[] }) {
+    const colour = { done: 'bg-green-900', now: 'bg-blue-900', waiting: 'bg-zinc-700', failed: 'bg-red-900' };
+    return (
+        <ol className="m-0 p-0 list-none flex flex-col gap-2.5">
+            {steps.map((s, i) => (
+                <li key={i} className="text-sm flex gap-2.5 items-center" data-state={s.state}>
+                    <span className={cn('size-[22px] rounded-full inline-flex items-center justify-center text-xs font-bold shrink-0', colour[s.state])}>{i + 1}</span>
+                    <span className="flex-1">{s.text}</span>
+                </li>
+            ))}
+        </ol>
+    );
 }

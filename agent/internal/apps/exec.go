@@ -12,7 +12,7 @@ import (
 )
 
 // ExecInput is a command gmAdmin runs inside one of an app's parts, for its own first-time setup of the app
-// (a recipe's setup steps: WordPress's wp-cli, Paymenter's artisan).
+// (a recipe's setup steps: WordPress's wp-cli).
 type ExecInput struct {
 	Service string            `json:"service"` // the part (compose service); empty: the app's main part
 	User    string            `json:"user"`    // who it runs as inside; empty: the image's own user

@@ -92,13 +92,13 @@ export function UsageBar({ label, used, limit, format = formatMb, hint }: {
 }
 
 export function PoolBars({ pool, className }: { pool: PoolInfo, className?: string }) {
-    const { limits, used } = pool;
+    const { size, used } = pool;
     return (
         <div className={cn("grid gap-4 sm:grid-cols-2 xl:grid-cols-4", className)}>
-            <UsageBar label="RAM" used={used.memory} limit={limits.memory} hint="Counts while a server is running" />
-            <UsageBar label="Storage" used={used.disk} limit={limits.disk} hint="Counts for every server" />
-            <UsageBar label="CPU" used={used.cpu} limit={limits.cpu} format={(n) => `${n}%`} hint="Counts while a server is running (100% = 1 core)" />
-            <UsageBar label="Ports" used={used.ports} limit={limits.ports} format={(n) => String(n)} hint="Counts for every server" />
+            <UsageBar label="RAM" used={used.memory} limit={size.memory} hint="Counts while a server is running" />
+            <UsageBar label="Storage" used={used.disk} limit={size.disk} hint="Counts for every server" />
+            <UsageBar label="CPU" used={used.cpu} limit={size.cpu} format={(n) => `${n}%`} hint="Counts while a server is running (100% = 1 core)" />
+            <UsageBar label="Ports" used={used.ports} limit={size.ports} format={(n) => String(n)} hint="Counts for every server" />
         </div>
     );
 }

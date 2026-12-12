@@ -3,6 +3,7 @@ import { checkRecipePlan, fillSlots, recipePlans, recipeSettings, sharedForPicki
 import { removeServerHistory, readHistory } from '@modules/Hosting/serverHistory';
 import consoleFactory from '@lib/console';
 import { recipesOff } from '@modules/Hosting/recipes';
+import { portProblemOf } from '@modules/Hosting/portSync';
 import { serverContext, type ServerInstance } from '@lib/serverContext';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
 import { removeServer } from '@core/txAdmin';
@@ -13,8 +14,9 @@ import { all, getSetting, one, setSetting } from '@modules/Hosting/db';
 import { listRecipeIndex, loadRecipe, recipeLibraryEntry } from '@modules/Hosting/recipes';
 import { importFromLibrary } from '@modules/Hosting/games';
 import { hostingConfig } from '@modules/Hosting/config';
-import { firstTierBlocked, isLockedOwner, LOCKED_PERMISSIONS } from '@modules/Hosting/billing';
-import { listTiers, poolOf } from '@modules/Hosting/pools';
+import { getPool } from '@modules/Hosting/nodePools';
+import { iconUrlOf } from '@modules/Hosting/icons';
+import { lastUsage } from '@modules/Hosting/usage';
 import { addServerToShare, shareAllows } from '@modules/Hosting/shares';
 
 /**
@@ -74,6 +76,14 @@ const console = consoleFactory(modulename);
 
 
 /** What the server list shows about one server */
+/** A short line about what it runs, from its game's settings: a version that isn't "latest", or a mode and map */
+const detailOf = (vars: { env: string, value: unknown }[]) => {
+    const v = (re: RegExp) => vars.find((x) => re.test(x.env) && x.value && !/^(latest|recommended|snapshot)$/i.test(String(x.value)))?.value as string | undefined;
+    const version = v(/(^|_)VERSION$/);
+    const mode = v(/^GAMEMODE$/);
+    const map = v(/(^|_)MAP$/);
+    return [version, mode, map].filter(Boolean).join(' · ') || null;
+};
 export const serverSummary = (srv: ServerInstance) => serverContext.run(srv, () => {
     const runner = txCore.fxRunner;
     const status = txCore.fxMonitor.status;
@@ -101,12 +111,18 @@ export const serverSummary = (srv: ServerInstance) => serverContext.run(srv, () 
         hostServer: !!hosted?.host_owned,
         //servers on nodes: the account that owns it
         owner: hosted ? (one<{ username: string }>('SELECT username FROM users WHERE id = ?', hosted.owner_id)?.username ?? null) : null,
-        //the owner's pool (a locked tier shows fewer pages)
+        //Home: its icon, what it uses now, the pool's name, and the game's version or mode where the egg says it
+        icon: hosted ? iconUrlOf('server', hosted) : null,
+        memoryUsed: hosted && !runner.isIdle ? lastUsage.get(hosted.uuid)?.memory ?? null : null,
+        detail: hostedInfo ? detailOf(hostedInfo.variables as any[]) : null,
+        recipeGroup: (hosted as any)?.recipe_group ?? null,
+        //its game port is used by something outside gmAdmin on its node: it can't start until that is free
+        portTaken: hosted ? portProblemOf(hosted.uuid) : null,
+        //the pool it is in (paused: its plan isn't paid, so it can't start)
         plan: (() => {
-            const owner = hosted ? one<any>('SELECT * FROM users WHERE id = ?', hosted.owner_id) : undefined;
-            if (!owner || owner.is_admin) return null;
-            const pool = poolOf(owner);
-            return { name: pool.name, locked: pool.locked, free: pool.kind === 'tier' && pool.tier?.id === listTiers()[0]?.id, unpaid: pool.sub?.status === 'unpaid' };
+            const pool = hosted?.pool_id ? getPool(hosted.pool_id) : undefined;
+            if (!pool) return null;
+            return { name: pool.label, poolId: pool.id, paused: pool.status === 'paused', locked: false, free: false, unpaid: pool.status === 'paused' };
         })(),
     };
 });
@@ -142,9 +158,11 @@ export const serversList = async (ctx: AuthedCtx) => {
     const me = txCore.adminStore.getAdminByName(ctx.admin.name) as any;
     const given = new Set(all<{ app_id: number }>('SELECT app_id FROM app_admins WHERE username = ? COLLATE NOCASE', ctx.admin.name).map((r) => r.app_id));
     list = list.map((s) => ({ ...s, inLists: !s.hostServer || !!me?.servers?.[s.id] }));
-    const apps = visible.map(({ app, perms }) => ({
+    //gmAdmin's own helpers on a node (its Cloudflare Tunnel) aren't servers or apps to anyone
+    const apps = visible.filter(({ app }) => app.store_id !== 'gmadmin-tunnel').map(({ app, perms }) => ({
         ...appSummary(app, live.get(app.node_id)?.get(app.agent_id), nodes.get(app.node_id)),
         canControl: perms.includes('app.power'),
+        hostServer: !!app.host_owned,
         inLists: !app.host_owned || given.has(app.id),
     }));
     return ctx.send({
@@ -194,15 +212,10 @@ export const serversAdd = async (ctx: AuthedCtx) => {
             }
             //the recipe's folders (shared folders go with their machine)
             const fill = recipe?.slots.length ? fillSlots(recipe, body.folders, { isHost: isFull, forApp: false }) : null;
-            //the tiers a recipe is for, and the first tier may need a checked email
-            const pool = poolOf(owner);
-            if (recipe) checkRecipePlan(recipe, isFull, pool.tier?.id ?? null);
             const hostOwned = isFull && !!body.hostOwned;
             const poolId = hostOwned || body.poolId === undefined || body.poolId === null || body.poolId === '' ? null : Number(body.poolId);
-            if (!isFull && poolId === null && pool.kind === 'tier' && pool.tier?.id === listTiers()[0]?.id) {
-                const blocked = firstTierBlocked(owner as any);
-                if (blocked) throw new UserError(blocked);
-            }
+            //the plans a recipe is for
+            if (recipe) checkRecipePlan(recipe, isFull, poolId !== null ? getPool(poolId)?.product_id ?? null : null);
             const out = await createHostedServer(owner, {
                     name: body.name,
                     gameId,
@@ -210,9 +223,11 @@ export const serversAdd = async (ctx: AuthedCtx) => {
                     memory: body.memory,
                     disk: body.disk,
                     cpu: body.cpu ?? 0,
-                    //the host picks a machine; accounts pick a node class they have (checked when it's made)
+                    //the host picks a machine for its own servers; accounts' servers go on their pool's node
                     nodeId: fill?.nodeId ? undefined : isFull ? body.nodeId || undefined : undefined,
-                    classId: body.classId ? Number(body.classId) : undefined,
+                    //its address: ports picked from its pool's (or the node's), or its pool's own IP
+                    ports: Array.isArray(body.ports) ? body.ports.map(Number) : undefined,
+                    ownIp: !!body.ownIp,
                     mustNode: fill?.nodeId ?? undefined,
                     folders: fill?.folders,
                     environment: body.environment,
@@ -221,11 +236,10 @@ export const serversAdd = async (ctx: AuthedCtx) => {
                     poolId,
                     hostOwned,
                 }, { user: me, isAdmin: isFull, ip: ctx.ip });
-            //the owner gets everything on their new server (or what a locked tier allows; admins with every server already see it)
+            //the owner gets everything on their new server (admins with every server already see it)
             const ownerAdmin = txCore.adminStore.getAdminByName(owner.username) as any;
             if (ownerAdmin && ownerAdmin.servers) {
-                const perms = isLockedOwner(owner.id) ? ownerPermissions().filter((p) => LOCKED_PERMISSIONS.includes(p)) : ownerPermissions();
-                await txCore.adminStore.setAdminServerPerms(owner.username, out.instance.id, perms);
+                await txCore.adminStore.setAdminServerPerms(owner.username, out.instance.id, ownerPermissions());
             }
             //a host server: the people the host lets help with it
             if (hostOwned && body.helpers) {

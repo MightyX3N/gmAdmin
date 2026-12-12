@@ -8,8 +8,6 @@ import OpenAI from 'openai';
 import { all, getSetting, one, run, setSetting } from './db';
 import { effectiveOf } from './roles';
 import { UserError, type UserRow } from './servers';
-import { balanceOf, creditSettings, getPlan, spend, type PlanRow } from './billing';
-import { poolOf } from './pools';
 
 export const PROVIDERS = {
     ollama: { name: 'Ollama (on your own machine)', url: 'http://127.0.0.1:11434', needsKey: false },
@@ -77,32 +75,11 @@ export const saveAssistantSettings = (input: any) => {
     return next;
 };
 
-//MARK: Plans
-/** What a plan gives of the assistant. free: null is unlimited. Plans without a setting use the host's numbers */
-export type PlanAssistant = { included: boolean, free: number | null, cost: number };
-export const planAssistant = (plan: Pick<PlanRow, 'assistant'> & { assistant?: string | null }): PlanAssistant => {
-    const s = assistantSettings();
-    try {
-        const p = plan.assistant ? JSON.parse(plan.assistant) : null;
-        if (p) return { included: !!p.included, free: p.free === null ? null : Number(p.free) || 0, cost: Number(p.cost) || 0 };
-    } catch { }
-    return { included: true, free: s.free, cost: s.cost };
-};
-export const setPlanAssistant = (planId: number, input: any) => {
-    if (!getPlan(planId)) throw new UserError('That tier doesn\'t exist.');
-    const value: PlanAssistant = {
-        included: !!input?.included,
-        free: input?.free === null || input?.free === 'unlimited' ? null : wholeNumber(input?.free ?? 0, 'Free questions'),
-        cost: wholeNumber(input?.cost ?? 0, 'Credits after'),
-    };
-    run('UPDATE plans SET assistant = ? WHERE id = ?', JSON.stringify(value), planId);
-    return value;
-};
-
 //MARK: Who may ask
-const dayStart = () => {
+const monthStart = () => {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
+    d.setDate(1);
     return d.getTime();
 };
 
@@ -118,18 +95,16 @@ export const allowanceOf = (user: UserRow | undefined, isHost: boolean) => {
     if (s.who === 'host' || !user) return off('Only the host can use the assistant here.');
     //their roles (Use the Assistant)
     if (one('SELECT 1 FROM roles LIMIT 1') && !effectiveOf(user.id).own.assistant) return off('Your roles don\'t include the assistant.');
-    //their tier decides
-    const tier = poolOf(user).tier;
-    const plans = tier ? [planAssistant(tier)] : [];
+    //their plans decide (the pools they have): the most questions a month any of them gives; -1 unlimited, null the host's number
+    const pools = all<{ questions: number | null }>('SELECT questions FROM pools WHERE user_id = ? AND status != \'paused\'', user.id);
     let free: number | null = s.free;
-    let cost = s.cost;
-    if (plans.length) {
-        const inc = plans.filter((p) => p.included);
-        if (!inc.length) return off('Your tier doesn\'t include the assistant.');
-        free = inc.some((p) => p.free === null) ? null : Math.max(...inc.map((p) => p.free as number));
-        cost = Math.min(...inc.map((p) => p.cost));
+    if (pools.length) {
+        const each = pools.map((p) => (p.questions === null ? s.free : p.questions === -1 ? null : p.questions));
+        free = each.some((x) => x === null) ? null : Math.max(...(each as number[]));
+        if (free === 0) return off('Your plan doesn\'t include the assistant.');
     }
-    const used = one<{ n: number }>('SELECT COUNT(*) AS n FROM assistant_use WHERE user_id = ? AND created_at >= ?', user.id, dayStart())?.n ?? 0;
+    const cost = 0;
+    const used = one<{ n: number }>('SELECT COUNT(*) AS n FROM assistant_use WHERE user_id = ? AND created_at >= ?', user.id, monthStart())?.n ?? 0;
     return { allowed: true as const, free, cost, used, left: free === null ? null : Math.max(0, free - used), whenShort: s.whenShort, host: false };
 };
 
@@ -139,25 +114,12 @@ export const allowanceOf = (user: UserRow | undefined, isHost: boolean) => {
 export const priceOfQuestion = async (user: UserRow, isHost: boolean) => {
     const a = allowanceOf(user, isHost);
     if (!a.allowed) throw new UserError(a.why);
-    if (a.host || a.left === null || a.left > 0 || a.cost === 0) return 0;
-    //credits are kept by the billing site (Paymenter); without it, past the free questions is like having none
-    const { paymenterOn, topBarCredits } = await import('./paymenter');
-    const have = paymenterOn() ? await topBarCredits(user) ?? 0 : 0;
-    if (have >= a.cost) return a.cost;
+    if (a.host || a.left === null || a.left > 0) return 0;
     if (a.whenShort === 'allow') return 0;
-    throw new UserError(`No free questions left today, and a question costs ${a.cost} credits${paymenterOn() ? '' : ' (nothing can be paid for here)'}. It is free again tomorrow.`);
+    throw new UserError('No questions left this month. More come with the next month, or a bigger plan.');
 };
 /** Takes the credits of an answered question (on the billing site); 0 when they can't be taken now */
-export const takeCharge = async (user: UserRow, amount: number) => {
-    if (amount <= 0) return 0;
-    const { chargeCredits } = await import('./paymenter');
-    try {
-        await chargeCredits(user, amount, 'A question to the assistant');
-        return amount;
-    } catch {
-        return 0;
-    }
-};
+export const takeCharge = async (_user: UserRow, _amount: number) => 0;
 
 export const recordUse = (u: { userId: number, serverId?: string | null, credits: number, tokensIn: number, tokensOut: number, usd: number | null }) => {
     const r = run('INSERT INTO assistant_use (user_id, server_id, credits, tokens_in, tokens_out, usd, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -249,6 +211,49 @@ export const listModels = async (override?: Partial<AssistantSettings> & { key?:
     const out: string[] = [];
     for await (const m of c.models.list()) out.push(m.id);
     return out.sort();
+};
+
+/**
+ * A tool call the model wrote as text instead of calling it (small local models in Ollama often do:
+ * {"name": "offer_install_mod", "parameters": {...}}, sometimes in a ```json block, sometimes several). Only
+ * whole answers that are nothing but calls of the tools it has count; anything else stays text.
+ */
+export const toolCallsInText = (content: string, tools: ToolDef[]) => {
+    let t = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    if (!t.startsWith('{') && !t.startsWith('[')) return null;
+    const names = new Set(tools.map((x) => x.name));
+    const parse = (raw: string): any[] | null => {
+        try {
+            const v = JSON.parse(raw);
+            return Array.isArray(v) ? v : [v];
+        } catch {
+            return null;
+        }
+    };
+    //one object, an array, or one object per line
+    let items = parse(t) ?? (t.split(/\n+/).every((l) => l.trim().startsWith('{')) ? t.split(/\n+/).map((l) => parse(l.trim())?.[0] ?? null) : null);
+    if (!items || !items.length || items.some((x) => !x || typeof x !== 'object')) return null;
+    const calls: ToolCall[] = [];
+    for (const it of items) {
+        const f = it.function && typeof it.function === 'object' ? it.function : it;
+        const name = f.name ?? it.tool ?? it.tool_name;
+        let input = f.parameters ?? f.arguments ?? f.input ?? it.parameters ?? it.arguments ?? {};
+        if (typeof input === 'string') {
+            try { input = JSON.parse(input || '{}'); } catch { return null; }
+        }
+        if (typeof name !== 'string' || !names.has(name) || typeof input !== 'object') return null;
+        //one argument under another name than the tool's one missing required argument ("name" for "id"): that one
+        const schema: any = tools.find((x) => x.name === name)?.input ?? {};
+        const known = Object.keys(schema.properties ?? {});
+        const missing = (schema.required ?? []).filter((k: string) => input[k] === undefined);
+        const unknown = Object.keys(input).filter((k) => !known.includes(k));
+        if (missing.length === 1 && unknown.length === 1) {
+            input = { ...input, [missing[0]]: input[unknown[0]] };
+            delete input[unknown[0]];
+        }
+        calls.push({ name, input });
+    }
+    return calls;
 };
 
 /**
@@ -374,6 +379,15 @@ export const converse = async (opts: {
             tokensIn += last.prompt_eval_count ?? 0;
             tokensOut += last.eval_count ?? 0;
             if (last.eval_duration) evalSeconds += last.eval_duration / 1e9;
+            //a call written as text: made into a real one, and not shown as the answer
+            if (!msg.tool_calls.length && msg.content) {
+                const written = toolCallsInText(msg.content, opts.tools);
+                if (written) {
+                    msg.tool_calls = written.map((c) => ({ function: { name: c.name, arguments: c.input } }));
+                    msg.content = '';
+                    opts.onText?.(start.trim());
+                }
+            }
             if (msg.content) text = start + msg.content;
             if (opts.signal?.aborted) break;
             const resp2 = { message: msg.tool_calls.length ? msg : { ...msg, tool_calls: undefined } };
@@ -432,6 +446,15 @@ export const converse = async (opts: {
                 }
             } catch (error) {
                 if (!opts.signal?.aborted) throw error;
+            }
+            //a call written as text (some models behind OpenAI-like APIs): made into a real one
+            if (!calls.length && content) {
+                const written = toolCallsInText(content, opts.tools);
+                if (written) {
+                    calls.push(...written.map((c, i) => ({ id: `text-${round}-${i}`, name: c.name, args: JSON.stringify(c.input) })));
+                    content = '';
+                    opts.onText?.(start.trim());
+                }
             }
             if (content) text = start + content;
             if (opts.signal?.aborted || !calls.length) break;
@@ -509,6 +532,3 @@ let computeHook: (() => Promise<Compute | null>) | null = null;
 export const setOllamaComputeHook = (fn: () => Promise<Compute | null>) => { computeHook = fn; };
 const ollamaComputeHook = async () => computeHook ? computeHook() : null;
 
-/** For the host's page: each plan and what it gives */
-export const plansForHost = () => all<PlanRow & { assistant: string | null }>('SELECT * FROM plans WHERE kind != \'units\' ORDER BY sort, id')
-    .map((p) => ({ id: p.id, name: p.name, set: !!p.assistant, ...planAssistant(p) }));

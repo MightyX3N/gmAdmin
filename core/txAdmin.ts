@@ -108,11 +108,14 @@ const installGlobals = () => {
             const main = serverContext.main();
             if (!srv?.config) return main?.config;
             if (!main?.config || srv === main) return srv.config;
-            return new Proxy(srv.config, {
-                get(target, prop) {
-                    if (typeof prop === 'string' && sharedScopes.has(prop)) return main.config[prop];
-                    return Reflect.get(target, prop);
-                },
+            //the server's config is frozen, so the proxy sits on an empty object (a proxy may not answer a frozen
+            //target's property with another value)
+            const pick = (prop: string | symbol) => (typeof prop === 'string' && sharedScopes.has(prop) ? main.config : srv.config) as any;
+            return new Proxy({}, {
+                get: (_t, prop) => Reflect.get(pick(prop), prop),
+                has: (_t, prop) => prop in pick(prop),
+                ownKeys: () => Reflect.ownKeys(srv.config),
+                getOwnPropertyDescriptor: (_t, prop) => (prop in pick(prop) ? { enumerable: true, configurable: true, writable: false, value: pick(prop)[prop] } : undefined),
             });
         },
     });

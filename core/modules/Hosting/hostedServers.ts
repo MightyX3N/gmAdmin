@@ -2,7 +2,7 @@ import path from 'node:path';
 import { serverContext } from '@lib/serverContext';
 import { addServer, removeServer } from '@core/txAdmin';
 import { all, one, run } from './db';
-import { createServer, deleteServer, getNode, getServer, pickFreePorts, reinstallServer, setServerPorts, UserError, type CreateInput, type UserRow } from './servers';
+import { createServer, deleteServer, getNode, getServer, reinstallServer, setServerPorts, UserError, type CreateInput, type UserRow } from './servers';
 import { wingsRequest } from './wings';
 import { getGame } from './games';
 import { eggDoneLines, isGmodGame, type ServerRow } from './wings';
@@ -119,25 +119,21 @@ export const reinstallHosted = async (gmServerId: string, actor: { user?: UserRo
 
 /**
  * Something on the node that isn't a gmAdmin server uses this server's port (gmAdmin only knows its own servers on
- * other machines). On a node with automatic ports the server gets the next free ports, and gmAdmin's own settings follow.
+ * other machines). Its port is never changed by itself: the console and Needs attention say what has it.
  */
 export const movePortsAfterConflict = async (hostedId: number) => {
     const hosted = getServer(hostedId);
     if (!hosted) return;
     const node = getNode(hosted.node_id);
-    const game = getGame(hosted.game_id);
-    if (!node || !game) return;
+    if (!node) return;
     const old = all<{ port: number }>('SELECT port FROM allocations WHERE server_id = ? ORDER BY id', hosted.id).map((a) => a.port);
-    if (!node.auto_ports) {
-        toConsole(hosted.id, `Port ${old.join(', ')} is used by something else on ${node.name}. Give the server another port on its Node settings page.`, 'info');
-        return;
-    }
-    //the old ones stay out of the way (something else has them), then the server gets new ones
-    const ports = await pickFreePorts(node, old.length || 1, game, old);
-    setServerPorts(hosted, ports);
-    syncGmPort(hosted.gm_server_id, ports[0]);
-    await wingsRequest(node, 'POST', `/api/servers/${hosted.uuid}/sync`, {}).catch(() => { });
-    toConsole(hosted.id, `Port ${old.join(', ')} is used by something else on ${node.name}, so the server now uses port ${ports.join(', ')}. It starts again on it.`, 'info');
+    let who = 'something else';
+    try {
+        const { agentOf, agentRequest } = await import('./agent');
+        if (agentOf(node)) who = (await agentRequest<{ by: string }>(node, 'GET', `/api/ports/check?port=${old[0]}`, undefined, 10_000))?.by || who;
+    } catch { }
+    run('UPDATE servers SET port_taken = ? WHERE id = ?', JSON.stringify({ port: old[0], by: who, at: Date.now() }), hosted.id);
+    toConsole(hosted.id, `Port ${old.join(', ')} is used by ${who} on ${node.local ? 'this machine' : node.name}. The server can't start until it's free. Its port isn't changed by itself: free the port, or give the server another one on its Address page.`, 'info');
 };
 
 /** gmAdmin's own settings of a server know its game port too */

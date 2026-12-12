@@ -393,6 +393,7 @@ type CustomRequest struct {
 	Account string            `json:"account"` // the account it is for (its own root folder); empty: the host's
 	Domain  string            `json:"domain"`  // its web address, when Net is "domain"
 	Ports   map[string]int    `json:"ports"`   // published ports that are taken here, given another number ("8090/tcp": 8091)
+	Port    int               `json:"port"`    // its page's port on the machine when published on ${APP_PORT}, given by gmAdmin
 }
 
 // writeCustomRecipe writes a custom app's recipe (its compose file and what gmAdmin adds to it).
@@ -540,6 +541,16 @@ func (m *Manager) InstallCustom(req CustomRequest, userID int64) (*Job, error) {
 		return nil, err
 	}
 	port := customPagePort(req.Compose, req.Page)
+	if port == 0 && req.Port > 0 && appPortVar.MatchString(req.Compose) {
+		port = req.Port
+	}
+	//its page is published on ${APP_PORT}: give it a free port, never 0 (Docker would pick a random one)
+	if port == 0 && appPortVar.MatchString(req.Compose) {
+		var err error
+		if port, err = m.freePort(); err != nil {
+			return nil, err
+		}
+	}
 	if req.Page.Kind == "fixed" && m.portTaken(port, id) {
 		return nil, fmt.Errorf("Port %d is already the page of another app.", port)
 	}

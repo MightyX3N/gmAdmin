@@ -1,5 +1,5 @@
 import { useLocation } from 'wouter';
-import { ChevronsUpDownIcon, CheckIcon, ListIcon, LockIcon, PlusIcon, PuzzleIcon } from 'lucide-react';
+import { ChevronLeftIcon, ChevronsUpDownIcon, CheckIcon, ListIcon, LockIcon, PlusIcon, PuzzleIcon } from 'lucide-react';
 import {
     DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -33,6 +33,8 @@ export const useServerNav = () => {
         workshop: caps?.workshop === true,
         contentLabel: kind?.label ?? null,
         contentHref: kind ? `/server/${kind.id}` : null,
+        //servers in a pool: their databases on the pool's SQL server
+        databases: !!(current?.plan as any)?.poolId,
     }).filter((i) => (!i.perm || hasPerm(i.perm)) && (!locked || LOCKED_PAGES.includes(i.href)));
     return { items, current, locked: locked ? current!.plan! : null };
 };
@@ -72,6 +74,23 @@ export function ServerSwitchCard({ onPick, appId }: { onPick?: () => void, appId
     const currentId = appId ? `app-${appId}` : getCurrentServerId();
     const current = appId ? apps.find((a) => a.appId === appId) : servers.find((s) => s.id === currentId);
     const subtitle = current && 'kindName' in current ? `${current.kindName} · app` : current?.game ?? '';
+    //a host server isn't one of the account's servers: no switcher, the card goes back to Host servers
+    if (current?.hostServer && current.inLists === false) {
+        return (
+            <a
+                href="/host/servers"
+                onClick={(e) => { if (e.ctrlKey || e.metaKey || e.button === 1) return; e.preventDefault(); onPick?.(); navigate('/host/servers'); }}
+                data-testid="host-server-back"
+                className="w-full flex items-center gap-2.5 rounded-xl border border-amber-800 bg-card px-3 py-2.5 text-left hover:bg-secondary/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+                <ChevronLeftIcon className="size-4 shrink-0 text-muted-foreground" />
+                <div className="grow min-w-0">
+                    <div className="font-semibold text-sm truncate">Host servers</div>
+                    <div className="text-xs text-amber-300 truncate">{current.name}{subtitle ? ` · ${subtitle.replace(' · app', '')}` : ''}</div>
+                </div>
+            </a>
+        );
+    }
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -155,7 +174,7 @@ export function ServerNav() {
 export const useAppNav = (path: string) => {
     const appId = /^\/app\/([^/]+)/.exec(path)?.[1] ?? '';
     const swr = useApp(appId, 15_000);
-    const items = appId && swr.data ? appNavItems(appId, swr.data.gm.perms, swr.data.gm.isHost) : [];
+    const items = appId && swr.data ? appNavItems(appId, swr.data.gm.perms, swr.data.gm.isHost, { players: swr.data.gm.playersOn, databases: !!swr.data.gm.pool && !swr.data.gm.hostOwned }) : [];
     return { appId, items, locked: swr.data?.gm.plan?.locked ? swr.data.gm.plan : null };
 };
 

@@ -26,5 +26,12 @@
         "description": "WordPress with its database, set up: the language, the admin and the address. As a host server it can also sign people in with gmAdmin and keep roles in step.",
         "url": "builtin:wordpress.yaml",
         "app": "wordpress"
+    },
+    {
+        "id": "minecraft-network",
+        "name": "Minecraft network",
+        "description": "A Velocity proxy with two Paper servers (Lobby and Survival). Only the proxy gets a public port.",
+        "url": "builtin:minecraft-network.yaml",
+        "kind": "pool"
     }
 ]

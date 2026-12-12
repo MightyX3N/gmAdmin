@@ -64,6 +64,8 @@ type AppSettings struct {
 	Desired string            `json:"desired"`           // running or stopped
 	Version string            `json:"version,omitempty"` // the version it runs
 	Undo    *UndoPoint        `json:"undo,omitempty"`    // copy kept for undoing the last update
+	// Main: it is the main website, reached at the machine's own address on port 80.
+	Main bool `json:"main,omitempty"`
 	// LAN is the app's own address on the home network.
 	LAN *LANLease `json:"lan,omitempty"`
 	// LastLAN is the address it had before, asked for again so it keeps it.
@@ -96,6 +98,9 @@ type AppSettings struct {
 	Outside []string `json:"outside,omitempty"`
 	// Domain is the app's own web address, when it is reached with one (Net "domain").
 	Domain string `json:"domain,omitempty"`
+	// Tunnel is its address through a tunnel gmAdmin made outside this agent (Cloudflare Tunnel, an extension's):
+	// https://films.example.com for a page, host:port for TCP. Used when Net is "tunnel".
+	Tunnel string `json:"tunnel,omitempty"`
 	// Limits caps the memory and CPU the app uses (from its plan in gmAdmin).
 	Limits *Limits `json:"limits,omitempty"`
 	// Mounts are the folders a recipe gives the app: shared folders of the host, its own, or emptied every start.
@@ -354,6 +359,7 @@ type InstallRequest struct {
 	Ports   map[string]int    `json:"ports"`   // taken ports of an app run as written, given another number
 	Mounts  []AppMount        `json:"mounts"`  // folders from a recipe (shared folders, its own, temporary)
 	Account string            `json:"account"` // the account it is for (its own root folder); empty: the host's
+	Port    int               `json:"port"`    // its page's port on the machine, given by gmAdmin (one of its pool's allocations)
 }
 
 var idRe = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -436,6 +442,11 @@ func (m *Manager) Install(req InstallRequest, userID int64) (*Job, error) {
 	}
 	var port int
 	switch {
+	case req.Port > 0:
+		// the port gmAdmin gave it (one of its pool's allocations)
+		if port = req.Port; m.portTaken(port, id) || !portFree(port, "tcp") {
+			return nil, fmt.Errorf("Port %d is already used on this machine.", port)
+		}
 	case sa.fixedPort > 0:
 		if port = sa.fixedPort; m.portTaken(port, id) {
 			return nil, fmt.Errorf("%s uses port %d for its page, which is already the page of another app.", sa.Name, port)
@@ -445,6 +456,13 @@ func (m *Manager) Install(req InstallRequest, userID int64) (*Job, error) {
 		cfg, _ := readCustom(sa.dir)
 		if b, err := os.ReadFile(filepath.Join(sa.dir, "docker-compose.yml")); err == nil {
 			port = customPagePort(string(b), cfg.Custom.Page)
+			//its page is published on ${APP_PORT}: give it a free port, never 0 (Docker would pick a random one)
+			if port == 0 && appPortVar.MatchString(string(b)) {
+				var err error
+				if port, err = m.freePort(); err != nil {
+					return nil, err
+				}
+			}
 		}
 	case sa.catPort > 0 && !m.portTaken(sa.catPort, id) && portFree(sa.catPort, "tcp") && hostPorts()[fmt.Sprintf("%d/tcp", sa.catPort)] == "":
 		port = sa.catPort // the port its catalog gives it, as Runtipi would
@@ -893,6 +911,11 @@ func fillTemplates(root string, vals map[string]string) {
 	})
 }
 
+var appPortVar = regexp.MustCompile(`\$\{?APP_PORT\b`)
+
+// appPortVarFull is ${APP_PORT} (or $APP_PORT, or ${APP_PORT:-8080}) as written in a compose file
+var appPortVarFull = regexp.MustCompile(`\$\{APP_PORT(:?-[^}]*)?\}|\$APP_PORT\b`)
+
 var templateVar = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_]+)\s*\}\}`)
 
 func envText(vals map[string]string) string {
@@ -912,7 +935,10 @@ func envText(vals map[string]string) string {
 // envVals are the values an app's compose file can use, its address among them.
 func (m *Manager) envVals(a *App, dataDir, shared string, addr Address, ports []AppPort) map[string]string {
 	ip := hostIP()
-	domain, host, proto := fmt.Sprintf("%s:%d", ip, a.Port), ip, "http"
+	domain, host, proto := ip, ip, "http"
+	if a.Port > 0 {
+		domain = net.JoinHostPort(ip, strconv.Itoa(a.Port))
+	}
 	if addr.Host != "" {
 		host, domain = addr.Host, addr.Host
 		if addr.Port > 0 {

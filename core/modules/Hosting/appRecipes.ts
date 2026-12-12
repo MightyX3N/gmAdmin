@@ -251,6 +251,11 @@ const runRecipeSteps = async (node: NodeRow, agentAppId: string, jobId: string, 
             const r = await exec(['sh', '-c', `cat > ${to}`], { user, file, timeout: 120 });
             if (r.code !== 0) throw new Error(`${path.basename(to)} couldn't be put in the app: ${r.out.trim().slice(-300)}`);
         };
+        //the main website: the machine's own address (port 80) goes to it, before WordPress learns its address
+        if (who.hostServer && values.main === true) {
+            step_('Making it the main website');
+            await agentRequest(node, 'PUT', `/api/apps/${encodeURIComponent(agentAppId)}/main`, { on: true }, 120_000);
+        }
         const addr = await appAddresses(node, agentAppId);
         const wpEnv = { WP_CLI_CACHE_DIR: '/tmp/wp-cli-cache', HOME: '/tmp' };
         let wpReady = false;
@@ -325,21 +330,22 @@ const runRecipeSteps = async (node: NodeRow, agentAppId: string, jobId: string, 
             const unknown = [...own].filter((x) => !['gmadmin-signin', 'gmadmin-roles', 'gmadmin-accounts'].includes(x));
             if (unknown.length) throw new Error(`gmAdmin has no step ${unknown.join(', ')}.`);
             if (!who.hostServer || !who.appUuid) throw new Error('gmAdmin\'s own steps are only for host servers.');
-            const { wpSiteSettings, wpPluginSource, wpConnected } = await import('./wordpress');
+            const { wpSiteSettings, writeWpPlugin, wpConnected } = await import('./wordpress');
             const app = one<{ name: string }>('SELECT name FROM apps WHERE uuid = ?', who.appUuid);
             const steps = { signin: own.has('gmadmin-signin'), roles: own.has('gmadmin-roles'), accounts: own.has('gmadmin-accounts') };
             //the site reaches gmAdmin on its own machine through gmadmin.host, else at gmAdmin's address
-            const gmadminInternal = node.local ? `http://gmadmin.host:${hostingConfig.panelPort()}` : hostingConfig.publicUrl();
+            const gmadminInternal = node.local ? `http://gmadmin.host:${hostingConfig.panelPort()}` : hostingConfig.peopleUrl();
             const { settings, site } = await wpSiteSettings({ appId: who.appUuid, name: app?.name ?? recipe.name, home: addr.home, internal: addr.internal, gmadminInternal, steps });
             if (steps.signin) {
                 //OpenID Connect Generic Client, from wordpress.org
                 await putFile('https://downloads.wordpress.org/plugin/daggerhart-openid-connect-generic.zip', '/tmp/openid-connect-generic.zip', 'www-data');
                 await wp(['plugin', 'install', '/tmp/openid-connect-generic.zip', '--activate', '--force']);
+                //WordPress keeps it up to date (gmAdmin's plugin keeps it on)
+                await wp(['plugin', 'auto-updates', 'enable', 'daggerhart-openid-connect-generic']);
             }
-            const put = await exec(['sh', '-c', 'mkdir -p wp-content/plugins/gmadmin && cat > wp-content/plugins/gmadmin/gmadmin.php'], { user: 'www-data', stdin: wpPluginSource() });
-            if (put.code !== 0) throw new Error(`gmAdmin's plugin couldn't be written: ${put.out.trim().slice(-300)}`);
             await wp(['option', 'update', 'gmadmin_settings', '--format=json', '--autoload=yes'], JSON.stringify(settings));
-            await wp(['plugin', 'activate', 'gmadmin']);
+            //gmAdmin's plugin is a must-use plugin: it can't be turned off or deleted, and gmAdmin keeps it up to date
+            await writeWpPlugin(exec);
             await wpConnected(site, steps.roles);
             done.push(...own);
         }

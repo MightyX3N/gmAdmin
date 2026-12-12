@@ -9,6 +9,7 @@ import { useServersList, type ServerSummary } from '@/pages/gmadmin/ServersPage'
 import { openServer } from '@/pages/home/HomePage';
 import { api } from '@/pages/hosting/api';
 import { txToast } from '@/components/TxToaster';
+import { useAuth } from '@/hooks/auth';
 
 type OverviewNode = {
     id: number; name: string; publicIp: string; local: boolean; online: boolean; starting?: boolean;
@@ -48,6 +49,8 @@ export default function HostOverviewPage() {
     const swr = useApi<OverviewResp>('/hosting/overview', { refreshInterval: 10_000 });
     const listSwr = useServersList(5000);
     const [search, setSearch] = useState('');
+    const [showTheirs, setShowTheirs] = useState(false);
+    const { authData } = useAuth();
     const panelById = useMemo(() => new Map((listSwr.data?.servers ?? []).map((s) => [s.id, s])), [listSwr.data]);
     if (!swr.data) {
         return <div className="flex justify-center py-20"><Loader2Icon className="size-8 animate-spin text-muted-foreground" /></div>;
@@ -65,13 +68,25 @@ export default function HostOverviewPage() {
     const appsRunning = apps.filter((a) => a.appState === 'running').length;
     const appsBroken = apps.filter((a) => ['crashed', 'failed'].includes(a.appState)).length;
 
-    //what needs someone
-    const attention: { text: string, who: string, act: () => void, button: string, red?: boolean }[] = [];
+    //what needs the host: machines, and the host's own servers. Accounts' own servers (a EULA to accept, a crash)
+    //are their owners' to fix and show on their Home; here they are only counted, and listed when asked for.
+    const me = (authData || null)?.name?.toLowerCase() ?? '';
+    type Item = { text: string, who: string, act: () => void, button: string, red?: boolean };
+    const attention: Item[] = [];
+    const theirs: Item[] = [];
     for (const { s, p } of rows) {
         if (!p) continue;
-        if (p.hold?.reason === 'eula') attention.push({ text: `${s.name} is waiting for its EULA to be accepted.`, who: `${s.name} · ${s.owner?.username ?? ''}`, act: () => openServer(p.id, '/server/console'), button: 'Open' });
-        else if (p.hold) attention.push({ text: `${s.name} stopped starting: it kept crashing.`, who: `${s.name} · ${s.owner?.username ?? ''}`, act: () => openServer(p.id, '/server/console'), button: 'Open', red: true });
-        if (p.install === 'install_failed') attention.push({ text: `${s.name}: the install failed.`, who: `${s.name} · ${s.owner?.username ?? ''}`, act: () => openServer(p.id, '/server/console'), button: 'Open', red: true });
+        const owner = s.owner?.username ?? '';
+        const list = !owner || owner.toLowerCase() === me ? attention : theirs;
+        if (p.hold?.reason === 'eula') list.push({ text: `${s.name} is waiting for its EULA to be accepted.`, who: `${s.name} · ${owner}`, act: () => openServer(p.id, '/server/console'), button: 'Open' });
+        else if (p.hold) list.push({ text: `${s.name} stopped starting: it kept crashing.`, who: `${s.name} · ${owner}`, act: () => openServer(p.id, '/server/console'), button: 'Open', red: true });
+        if (p.install === 'install_failed') list.push({ text: `${s.name}: the install failed.`, who: `${s.name} · ${owner}`, act: () => openServer(p.id, '/server/console'), button: 'Open', red: true });
+        if (p.portTaken && !p.running) list.push({ text: `${s.name} can't start: port ${p.portTaken.port} is used by something else on ${p.portTaken.node} (${p.portTaken.by}).`, who: `${s.name} · ${owner}`, act: () => openServer(p.id, '/server/address'), button: 'Address', red: true });
+    }
+    for (const a of apps) {
+        if (!['crashed', 'failed'].includes(a.appState)) continue;
+        const list = a.hostServer || !a.owner || a.owner.toLowerCase() === me ? attention : theirs;
+        list.push({ text: `${a.name} ${a.appState === 'failed' ? 'failed to start' : 'stopped unexpectedly'}.`, who: `${a.name} · ${a.hostServer ? 'Host server' : a.owner ?? ''}`, act: () => navigate(`/app/${a.appId}`), button: 'Open', red: true });
     }
     for (const n of nodes) {
         //Wings on this machine starting with gmAdmin is not a problem
@@ -105,13 +120,12 @@ export default function HostOverviewPage() {
         </div>
 
         <Section title="Needs attention">
-            {attention.length ? attention.map((a, i) => (
-                <div key={i} className="flex gap-2.5 items-center py-2.5 border-b last:border-b-0 flex-wrap">
-                    <AlertTriangleIcon className={a.red ? 'size-[18px] text-red-300' : 'size-[18px] text-amber-300'} />
-                    <div className="flex-1 min-w-[220px]"><div className="text-sm font-semibold">{a.text}</div><div className="text-xs text-muted-foreground">{a.who}</div></div>
-                    <Button variant="outline" onClick={a.act}>{a.button}</Button>
-                </div>
-            )) : <div className="text-sm text-muted-foreground">Nothing right now.</div>}
+            {attention.length ? attention.map((a, i) => <AttentionRow key={i} a={a} />) : <div className="text-sm text-muted-foreground">Nothing right now.</div>}
+            {theirs.length > 0 && <div className="flex gap-2.5 items-center pt-2.5 border-t flex-wrap">
+                <span className="text-sm text-muted-foreground flex-1 min-w-[220px]">{theirs.length} on accounts' own servers. Their owners see {theirs.length === 1 ? 'it' : 'them'} on their Home.</span>
+                <Button variant="outline" onClick={() => setShowTheirs(!showTheirs)} aria-expanded={showTheirs}>{showTheirs ? 'Hide' : 'Show'}</Button>
+            </div>}
+            {showTheirs && theirs.map((a, i) => <AttentionRow key={`t${i}`} a={a} />)}
         </Section>
 
         <Section title="Nodes" extra={<Button variant="outline" onClick={() => navigate('/host/nodes')}>All nodes</Button>}>
@@ -186,4 +200,14 @@ export default function HostOverviewPage() {
         </Section>
         <p className="text-xs text-muted-foreground m-0">Open shows every page of it, also another account's; what the host changes there is in its History as "by the host".</p>
     </>;
+}
+
+function AttentionRow({ a }: { a: { text: string, who: string, act: () => void, button: string, red?: boolean } }) {
+    return (
+        <div className="flex gap-2.5 items-center py-2.5 border-b last:border-b-0 flex-wrap">
+            <AlertTriangleIcon className={a.red ? 'size-[18px] text-red-300' : 'size-[18px] text-amber-300'} />
+            <div className="flex-1 min-w-[220px]"><div className="text-sm font-semibold">{a.text}</div><div className="text-xs text-muted-foreground">{a.who}</div></div>
+            <Button variant="outline" onClick={a.act}>{a.button}</Button>
+        </div>
+    );
 }

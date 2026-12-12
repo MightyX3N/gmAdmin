@@ -13,10 +13,10 @@ import { createUser, deleteUser, getUser, listUsers, updateUser, userPublic } fr
 import { WEBHOOK_EVENTS, deliver } from '../webhooks';
 import { buildNodeConfig, DEFAULT_WINGS_PORT, isGmodGame, nodeBaseUrl, nodeStarting, wingsRequest, type NodeRow } from '../wings';
 import { kindsForGame } from '@routes/gmadmin/content';
-import { agentOf } from '../agent';
+import { agentOf, agentRequest } from '../agent';
 import { addDomain, defaultWays, domainPublic, editDomain, listDomains, nodeWays, removeDomain, setDefaultWays, setNodeWays } from '../domains';
 import { gamePublic, handle } from './client';
-import { hostingConfig } from '../config';
+import { hostingConfig, machineLanIp } from '../config';
 import { BUILTIN, gameSources, presetSources } from '../playerSources';
 import { blocksToBbcode, blocksToHtml, cleanPagePath, listPages, renderSitePage, seedPages, siteLanding, type Block, type PageRow } from '../sitePages';
 import { forgetRecipe, listRecipeIndex, loadRecipe, parseRecipe, recipeLibraryEntry, recipesOff, recipeText, type Recipe } from '../recipes';
@@ -26,7 +26,7 @@ import { txHostConfig } from '@core/globalData';
 import { checkPlayerAddress, createLocalNode, localNodeState, nodeMachine } from '../localNode';
 import { capacityOf, defaultGroupId, headroomOf, measuredOf, measureNodeNow } from '../nodeHealth';
 import { cleanJoins, joinCommand, newJoinCode, type JoinRow } from './join';
-import { addBillingRoutes } from './billingAdmin';
+import { addShopRoutes } from './shopAdmin';
 import { addAccountRoutes, addRoleRoutes } from './rolesAdmin';
 import { checkForUpdates, startUpdate, updateStatus } from '../updates';
 import { builtinExtensions, setDiscordStatus } from '../builtinExtensions';
@@ -154,7 +154,7 @@ const webhookPublic = (w: any) => ({
 });
 
 export const addRoutes = (r: Router) => {
-    addBillingRoutes(r);
+    addShopRoutes(r);
     addRoleRoutes(r);
     addAccountRoutes(r);
     //MARK: Users
@@ -274,12 +274,22 @@ export const addRoutes = (r: Router) => {
         setDefaultWays(body(ctx).ways ?? {});
         return { defaultWays: defaultWays() };
     }));
-    r.get('/nodes/:id', handle((ctx) => {
+    r.get('/nodes/:id', handle(async (ctx) => {
         const n = getNodeOr404(ctx);
+        const allocations = all<any>(`SELECT a.id, a.ip, a.port, a.server_id AS serverId, s.name AS serverName, a.app_id AS appId, ap.name AS appName,
+                a.pool_id AS poolId, p.label AS poolLabel, u.username AS poolUser, a.notes
+                FROM allocations a LEFT JOIN servers s ON s.id = a.server_id LEFT JOIN apps ap ON ap.id = a.app_id
+                LEFT JOIN pools p ON p.id = a.pool_id LEFT JOIN users u ON u.id = p.user_id WHERE a.node_id = ? ORDER BY a.ip, a.port`, n.id);
+        //free ones something else on the machine took since they were added
+        const free = allocations.filter((a) => !a.serverId && !a.appId).map((a) => a.port);
+        const taken: Record<number, string> = free.length && agentOf(n)
+            ? (await agentRequest<{ taken: Record<number, string> }>(n, 'POST', '/api/ports/taken', { ports: free }, 30_000).catch(() => ({ taken: {} }))).taken
+            : {};
+        const { nodeIps, machineIpsOf } = await import('../nodePools');
         return {
             ...nodePublic(n),
-            allocations: all<any>(`SELECT a.id, a.ip, a.port, a.server_id AS serverId, s.name AS serverName
-                FROM allocations a LEFT JOIN servers s ON s.id = a.server_id WHERE a.node_id = ? ORDER BY a.port`, n.id),
+            ips: nodeIps(n, await machineIpsOf(n)),
+            allocations: allocations.map((a) => ({ ...a, takenBy: !a.serverId && !a.appId ? taken[a.port] ?? null : null })),
         };
     }));
     r.get('/nodes/:id/config', handle((ctx) => {
@@ -388,33 +398,44 @@ export const addRoutes = (r: Router) => {
         run('DELETE FROM nodes WHERE id = ?', n.id);
         return { success: true };
     }));
-    r.post('/nodes/:id/allocations', handle((ctx) => {
+    //allocations: the IP:ports the host gives out (to pools, and to its own servers). Ports something on the machine
+    //uses already are left out, and named.
+    r.post('/nodes/:id/allocations', handle(async (ctx) => {
         const n = getNodeOr404(ctx);
         const b = body(ctx);
         const ip = String(b.ip ?? '0.0.0.0').trim();
         if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)) throw new UserError('The IP must look like 0.0.0.0 or 203.0.113.5.');
         const ports = parsePorts(b.ports);
+        const taken: Record<number, string> = agentOf(n)
+            ? (await agentRequest<{ taken: Record<number, string> }>(n, 'POST', '/api/ports/taken', { ports }, 60_000).catch(() => ({ taken: {} }))).taken
+            : {};
+        const known = new Set(all<{ port: number }>('SELECT port FROM allocations WHERE node_id = ?', n.id).map((a) => a.port));
         let added = 0;
+        const skipped: { port: number, by: string }[] = [];
         tx(() => {
             for (const port of ports) {
+                //a port gmAdmin gave out itself shows as taken by its server's container: it's already listed then
+                if (taken[port] && !known.has(port)) {
+                    skipped.push({ port, by: taken[port] });
+                    continue;
+                }
                 const res = run('INSERT OR IGNORE INTO allocations (node_id, ip, port) VALUES (?, ?, ?)', n.id, ip, port);
                 added += Number(res.changes);
             }
-            //a port list: servers there only get ports from it
-            run('UPDATE nodes SET auto_ports = 0 WHERE id = ?', n.id);
         });
-        return { added };
+        if (b.alias !== undefined && ip !== '0.0.0.0') {
+            const { saveNodeIp } = await import('../nodePools');
+            saveNodeIp(n.id, ip, { alias: String(b.alias) });
+        }
+        return { added, skipped };
     }));
     r.delete('/nodes/:id/allocations/:allocId', handle((ctx) => {
         const n = getNodeOr404(ctx);
         const a = one<any>('SELECT * FROM allocations WHERE id = ? AND node_id = ?', Number(ctx.params.allocId), n.id);
         if (!a) throw new UserError('Port not found.');
-        if (a.server_id) throw new UserError('A server is using that port.');
+        if (a.server_id || a.app_id) throw new UserError('A server or app is using that port.');
+        if (a.pool_id) throw new UserError('That port is given to a pool. Take it back from the pool first.');
         run('DELETE FROM allocations WHERE id = ?', a.id);
-        //no free ports listed anymore: back to picking them automatically
-        if (!one<any>('SELECT COUNT(*) AS n FROM allocations WHERE node_id = ? AND server_id IS NULL', n.id).n) {
-            run('UPDATE nodes SET auto_ports = 1 WHERE id = ?', n.id);
-        }
         return { success: true };
     }));
 
@@ -470,7 +491,14 @@ export const addRoutes = (r: Router) => {
         const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'recipe';
         let parsed: Recipe;
         try { parsed = parseRecipe('check', yamlText); } catch (e) { throw new UserError((e as Error).message); }
-        if (!parsed.app && !recipeLibraryEntry(parsed)) throw new UserError(`The recipe's game (${parsed.game}) isn't in the game library.`);
+        if (parsed.pool) {
+            //a pool recipe: each part's game must be in the library, and each recipe it uses must be there
+            const index = await listRecipeIndex();
+            for (const part of parsed.pool.parts) {
+                if (part.game && !recipeLibraryEntry({ game: part.game })) throw new UserError(`The game of ${part.key} (${part.game}) isn't in the game library.`);
+                if (part.recipe && !index.some((e) => e.id === part.recipe)) throw new UserError(`The recipe of ${part.key} (${part.recipe}) isn't there.`);
+            }
+        } else if (!parsed.app && !recipeLibraryEntry(parsed)) throw new UserError(`The recipe's game (${parsed.game}) isn't in the game library.`);
         let id = keepId ?? slug(parsed.name);
         if (!keepId) {
             let n = 2;
@@ -703,6 +731,17 @@ export const addRoutes = (r: Router) => {
         portsNeeded,
         b.gmadminPanel !== undefined ? (b.gmadminPanel ? 1 : 0) : g.gmadmin_panel,
         Date.now(), g.id);
+        //its ports: any port (most games), these exact ones (Bedrock: 19132), or several in a row (Valheim: 2456–2458)
+        if (b.fixedPorts !== undefined) {
+            const f = b.fixedPorts ?? { kind: 'any' };
+            const kind = ['any', 'exact', 'row'].includes(f.kind) ? f.kind : 'any';
+            const raw: unknown[] = Array.isArray(f.ports) ? f.ports : String(f.ports ?? '').split(/[\s,]+/);
+            const ports = kind === 'exact' ? [...new Set(raw.map(Number))].filter((x) => Number.isInteger(x) && x > 0 && x < 65536) : [];
+            if (kind === 'exact' && !ports.length) throw new UserError('Which ports? Type one or more, like 19132.');
+            if (kind === 'row' && portsNeeded < 2) throw new UserError('Several ports in a row needs Ports needed at 2 or more.');
+            const proto = ['udp', 'tcp', 'both'].includes(f.proto) ? f.proto : 'both';
+            run('UPDATE games SET fixed_ports = ? WHERE id = ?', kind === 'any' ? null : JSON.stringify({ kind, ports, proto, why: String(f.why ?? '').slice(0, 200) }), g.id);
+        }
         return gamePublic(getGame(g.id)!, true);
     }));
     r.delete('/games/:id', handle((ctx) => {
@@ -826,9 +865,20 @@ export const addRoutes = (r: Router) => {
         return { success: true };
     }));
 
+    //gmAdmin from anywhere: playit.gg's secure address, Cloudflare Tunnel or an extension's way
+    r.get('/settings/reach', handle(async () => (await import('../tunnels')).reachInfo()));
+    r.put('/settings/reach', handle(async (ctx) => {
+        const out = await (await import('../tunnels')).setReach(body(ctx));
+        (ctx as any).admin?.logAction?.(`Changed how gmAdmin is reached from anywhere: ${out.way}.`);
+        return out;
+    }));
+    //ways extensions add (Host area → Nodes → Ways to reach it)
+    r.get('/ways/extensions', handle(async () => ({ ways: (await import('../tunnels')).extensionWays() })));
     r.get('/settings', handle(() => ({
         hostingEnabled: getSetting('hosting_enabled', '0') === '1',
         publicUrl: hostingConfig.publicUrl(),
+        publicAddress: hostingConfig.publicAddressRaw(),
+        machineAddress: machineLanIp(),
         allowSignup: getSetting('allow_signup', '0') === '1',
         defaultLimits: JSON.parse(getSetting('default_limits', '{}')),
         panelPort: txHostConfig.txaPort,
@@ -860,6 +910,20 @@ export const addRoutes = (r: Router) => {
     r.get('/updates/status', handle(() => updateStatus()));
     //MARK: Extensions built into gmAdmin
     r.get('/extensions/builtin', handle(() => builtinExtensions()));
+    //what each extension adds to gmAdmin (Host area → Extensions): ways to pay, ways to reach, Discord things, pages
+    r.get('/extensions/adds', handle(async () => {
+        const { extensionWays } = await import('../tunnels');
+        const { uiEntries } = await import('../extensionUi');
+        const { gateways } = await import('../shop');
+        const adds: Record<string, string[]> = {};
+        const push = (id: string, what: string) => { (adds[id] ??= []).push(what); };
+        for (const g of gateways().filter((x) => x.from === 'extension')) push(g.id.split(':')[0], `A way to pay in the shop: ${g.name}`);
+        for (const w of extensionWays()) push(w.owner, `A way to reach servers and apps: ${w.name}`);
+        const { discordExtrasAll } = await import('../appExtras');
+        for (const x of discordExtrasAll()) push(x.from, `Something the Discord bot can send: ${x.label}`);
+        for (const u of uiEntries()) push(u.from, `A page in ${u.where === 'host' ? 'Host area' : u.where === 'app' ? 'apps' : 'pools'}: ${u.label}`);
+        return { adds, pages: uiEntries() };
+    }));
     r.post('/extensions/builtin/discord', handle(async (ctx) => {
         await setDiscordStatus(!!body(ctx).on);
         return builtinExtensions();
@@ -879,12 +943,12 @@ export const addRoutes = (r: Router) => {
         saveSmtp(b);
         if (b.hostingEnabled !== undefined) setSetting('hosting_enabled', b.hostingEnabled ? '1' : '0');
         if (b.publicUrl !== undefined) {
-            try {
-                const u = new URL(String(b.publicUrl));
-                setSetting('public_url', u.toString().replace(/\/+$/, ''));
-            } catch {
-                throw new UserError('The public address must be a full link, like https://panel.example.com.');
+            //only the address: an IP or a name, https:// in front when gmAdmin is behind HTTPS; empty = this machine's network address
+            const v = String(b.publicUrl ?? '').trim().replace(/\/+$/, '');
+            if (v && !/^(https?:\/\/)?(\[[0-9a-f:]+\]|[a-z0-9.-]+)(:\d{1,5})?(\/[^\s]*)?$/i.test(v)) {
+                throw new UserError('Write only the address: an IP or a name, like 62.198.120.120 or panel.example.com. Put https:// in front when gmAdmin is behind HTTPS.');
             }
+            setSetting('public_url', v);
         }
         if (b.allowSignup !== undefined) setSetting('allow_signup', b.allowSignup ? '1' : '0');
         if (b.supportContact !== undefined) setSetting('support_contact', supportContactClean(b.supportContact));

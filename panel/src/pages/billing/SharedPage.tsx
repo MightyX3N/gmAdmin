@@ -6,7 +6,7 @@ import { PageHeading, Section, StackTable } from '@/components/gm/bits';
 import { useOpenConfirmDialog } from '@/hooks/dialogs';
 import { act, useApi } from '@/pages/hosting/api';
 import { CheckRow } from './bits';
-import { GivenToYou, usePools } from './Pools';
+import { TransfersWaiting } from '@/pages/pools/TransfersWaiting';
 
 type SharePerm = 'manage' | 'create' | 'delete' | 'billing' | 'invite';
 type Share = { id: number, owner: string, user: string, perms: SharePerm[], servers: string[], serverNames: string[], status: 'pending' | 'accepted' };
@@ -16,7 +16,7 @@ const PERMS: { id: SharePerm, title: string, hint?: string }[] = [
     { id: 'manage', title: 'Use and manage my servers and apps', hint: 'Like being an admin on all of them. Pick which servers below.' },
     { id: 'create', title: 'Make new servers from my resources', hint: 'Uses my RAM, storage and server count; I stay the owner and pay.' },
     { id: 'delete', title: 'Delete my servers' },
-    { id: 'billing', title: 'See my credits and billing' },
+    { id: 'billing', title: 'See my plans and billing' },
     { id: 'invite', title: 'Invite others' },
 ];
 const PERM_SHORT: Record<SharePerm, string> = { manage: 'Use and manage my servers', create: 'Make new servers', delete: 'Delete servers', billing: 'See billing', invite: 'Invite others' };
@@ -32,7 +32,7 @@ export default function SharedPage() {
     const [draft, setDraft] = useState<Draft>(EMPTY);
     const swr = useApi<SharesResp>(`/gmadmin/shares${draft.ownerId ? `?owner=${draft.ownerId}` : ''}`, { keepPreviousData: true });
     const openConfirm = useOpenConfirmDialog();
-    const pools = usePools();
+    const pools = useApi<{ transfers: any }>('/gmadmin/pools', { refreshInterval: 15000 });
     const d = swr.data;
     if (!d) return <><PageHeading title="Shared with others" sub="Servers and pools shared with you, and given to you." />
         <div className="flex justify-center py-16"><Loader2Icon className="size-6 animate-spin text-muted-foreground" /></div></>;
@@ -57,7 +57,7 @@ export default function SharedPage() {
     return <>
         <PageHeading title="Shared with others" sub="Servers and pools shared with you, and given to you."
             actions={<Button onClick={() => { setDraft(EMPTY); focusForm(); }}><PlusIcon className="size-4 mr-2" />Invite</Button>} />
-        {pools.data && <GivenToYou d={pools.data} onDone={() => { pools.mutate(); swr.mutate(); }} />}
+        <TransfersWaiting incomingOnly transfers={pools.data?.transfers} onChange={() => { pools.mutate(); swr.mutate(); }} />
         <Section title="People you invited">
             <StackTable>
                 <table className="w-full text-sm">

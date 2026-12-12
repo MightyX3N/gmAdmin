@@ -77,19 +77,18 @@ export const addRoleRoutes = (r: Router) => {
 export const addAccountRoutes = (r: Router) => {
     r.get('/accounts/:id/overview', handle(async (ctx) => {
         const u = userOr404(ctx.params.id);
-        const { poolPublicOf, listClasses, classPublic, listTiers, pricing } = await import('../pools');
-        const { extraPoolsOf, poolPublic } = await import('../extraPools');
-        const { topBarCredits, paymenterState } = await import('../paymenter');
+        const { poolsOfUser, poolPublic } = await import('../nodePools');
+        const { balanceOf, shopSettings } = await import('../shop');
         const { wpSites } = await import('../roleSync');
         const admin = txCore.adminStore.getAdminByName(u.username) as any;
         const steam = admin?.providers?.citizenfx?.identifier as string | undefined;
         const discord = admin?.providers?.discord?.identifier as string | undefined;
         const nodes = new Map((await import('../db')).all<{ id: number, name: string, local: number }>('SELECT id, name, local FROM nodes').map((n) => [n.id, n.local ? 'This machine' : n.name]));
         const { all } = await import('../db');
-        const pools = new Map(extraPoolsOf(u.id).map((p) => [p.id, p.kind === 'test' ? 'Test pool' : p.label]));
+        const pools = new Map(poolsOfUser(u.id).map((p) => [p.id, p.label]));
         const own = [
-            ...all<any>('SELECT s.*, g.name AS game FROM servers s LEFT JOIN games g ON g.id = s.game_id WHERE s.owner_id = ?', u.id).map((s) => ({ kind: 'server', id: s.gm_server_id ?? s.uuid, name: s.name, game: s.game ?? 'Game', pool: s.host_owned ? 'Host server' : s.pool_id ? pools.get(s.pool_id) ?? 'Extra pool' : 'Their pool', part: 'Owner', node: nodes.get(s.node_id) })),
-            ...all<any>('SELECT * FROM apps WHERE owner_id = ?', u.id).map((a) => ({ kind: 'app', id: a.uuid, name: a.name, game: 'App', pool: a.host_owned ? 'Host server' : a.pool_id ? pools.get(a.pool_id) ?? 'Extra pool' : 'Their pool', part: 'Owner', node: nodes.get(a.node_id) })),
+            ...all<any>('SELECT s.*, g.name AS game FROM servers s LEFT JOIN games g ON g.id = s.game_id WHERE s.owner_id = ?', u.id).map((s) => ({ kind: 'server', id: s.gm_server_id ?? s.uuid, name: s.name, game: s.game ?? 'Game', pool: s.host_owned ? 'Host server' : s.pool_id ? pools.get(s.pool_id) ?? 'A pool' : 'No pool', part: 'Owner', node: nodes.get(s.node_id) })),
+            ...all<any>('SELECT * FROM apps WHERE owner_id = ?', u.id).map((a) => ({ kind: 'app', id: a.uuid, name: a.name, game: 'App', pool: a.host_owned ? 'Host server' : a.pool_id ? pools.get(a.pool_id) ?? 'A pool' : 'No pool', part: 'Owner', node: nodes.get(a.node_id) })),
         ];
         //servers of others they can manage (sub-user)
         const subs: any[] = [];
@@ -108,11 +107,8 @@ export const addAccountRoutes = (r: Router) => {
             createdAt: u.created_at, lastSeen, master: !!admin?.master, isSelf: admin?.name?.toLowerCase() === (ctx as any).admin?.name?.toLowerCase(),
             signIn: [admin?.password_hash ? 'a password' : null, discord ? 'Discord' : null, steam ? 'Steam' : null].filter(Boolean),
             roles: userRolesPublic(u.id), allRoles: listRoles().map(rolePublic),
-            pool: poolPublicOf(u), pools: extraPoolsOf(u.id).map(poolPublic),
-            mode: pricing().mode, tiers: listTiers().map((t) => ({ id: t.id, name: t.name })),
-            classes: listClasses().map((c) => classPublic(c, u)),
-            //kept by the billing site (Paymenter)
-            credits: await topBarCredits(u), billingUrl: paymenterState()?.url ?? null,
+            pools: poolsOfUser(u.id).map(poolPublic),
+            credits: shopSettings().credits.on ? balanceOf(u.id) : null,
             items: [...own, ...subs],
             linked: [
                 { where: 'Discord', as: discord ? discord.replace(/^discord:/, '') : null },

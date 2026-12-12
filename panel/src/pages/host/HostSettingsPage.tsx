@@ -10,9 +10,10 @@ import UpdatesDialog from './UpdatesDialog';
 import { useAdminPerms } from '@/hooks/auth';
 import { act, useApi } from '@/pages/hosting/api';
 import type { Ways } from '@/pages/address/bits';
+import { RadioCard } from '@/pages/billing/bits';
 
 type HostSettings = {
-    publicUrl: string; panelPort: number; loginSteam: boolean; steamApiKeySet: boolean;
+    publicUrl: string; publicAddress: string; machineAddress: string; panelPort: number; loginSteam: boolean; steamApiKeySet: boolean;
     loginDiscord: boolean; discordClientId: string; discordSecretSet: boolean;
     smtp: { host: string, port: number, secure: boolean, user: string, from: string, passSet: boolean };
     supportContact: string;
@@ -38,13 +39,13 @@ function Check({ id, checked, onChange, disabled, children }: { id: string, chec
 }
 
 type DomainRow = { id: number, domain: string, prefix: string, base: string, who: 'everyone' | 'host' | 'plans', planIds: number[], provider: string, inUse: number };
-const WHO: Record<DomainRow['who'], string> = { everyone: 'Everyone', host: 'Only the host', plans: 'Accounts on certain tiers' };
-const WAY_LABELS: [keyof Ways, string][] = [['local', 'Local network'], ['playit', 'playit.gg'], ['forward', 'Port forwarding'], ['https', 'A web address with HTTPS (apps)'], ['hostDomains', 'Names on the host\'s domains'], ['ownDomains', 'Own domains']];
+const WHO: Record<DomainRow['who'], string> = { everyone: 'Everyone', host: 'Only the host', plans: 'Accounts with certain plans' };
+const WAY_LABELS: [string, string][] = [['local', 'Local network'], ['playit', 'playit.gg'], ['forward', 'Port forwarding'], ['cloudflare', 'Cloudflare Tunnel (web pages)'], ['https', 'A web address with HTTPS (apps)'], ['hostDomains', 'Names on the host\'s domains'], ['ownDomains', 'Own domains']];
 
 /** Settings → Domains: the host's domains (Cloudflare) that servers and apps get names on, and what new machines offer */
 function DomainsSection() {
     const swr = useApi<{ domains: DomainRow[], defaultWays: Ways }>('/hosting/domains');
-    const plans = useApi<any>('/hosting/pricing');
+    const plans = useApi<any>('/hosting/shop');
     const [f, setF] = useState({ domain: '', prefix: '', who: 'everyone', token: '', planIds: [] as number[] });
     const [busy, setBusy] = useState(false);
     const [editing, setEditing] = useState<number | null>(null);
@@ -54,7 +55,7 @@ function DomainsSection() {
         setBusy(false);
         if (ok) { setF({ domain: '', prefix: '', who: 'everyone', token: '', planIds: [] }); swr.mutate(); }
     };
-    const planList = ((plans.data as any)?.tiers ?? []) as { id: number, name: string }[];
+    const planList = ((plans.data as any)?.products ?? []) as { id: number, name: string }[];
     const whoSelect = (value: string, onChange: (v: string) => void, id: string) => (
         <select id={id} className="h-10 rounded-md border bg-background px-3 text-sm" value={value} onChange={(e) => onChange(e.target.value)}>
             {Object.entries(WHO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -94,10 +95,10 @@ function DomainsSection() {
                 {f.who === 'plans' && (
                     <div className="flex gap-3 flex-wrap">
                         {planList.map((p) => <Check key={p.id} id={`dm-plan-${p.id}`} checked={f.planIds.includes(p.id)} onChange={(v) => setF({ ...f, planIds: v ? [...f.planIds, p.id] : f.planIds.filter((x) => x !== p.id) })}>{p.name}</Check>)}
-                        {!planList.length && <span className="text-xs text-muted-foreground">No tiers yet.</span>}
+                        {!planList.length && <span className="text-xs text-muted-foreground">No plans in the shop yet.</span>}
                     </div>
                 )}
-                <Field id="dm4" label="Cloudflare API token" hint="Made at Cloudflare → My Profile → API Tokens, with Edit zone DNS for this domain only. Kept like a password.">
+                <Field id="dm4" label="Cloudflare API token" hint="Made at Cloudflare → My Profile → API Tokens, with Edit zone DNS for this domain (and Cloudflare Tunnel: Edit for its account, for Cloudflare Tunnel). Kept like a password.">
                     <Input id="dm4" type="password" autoComplete="off" value={f.token} onChange={(e) => setF({ ...f, token: e.target.value })} />
                 </Field>
                 <div><Button disabled={busy || !f.domain.trim() || !f.token.trim()} onClick={add}>{busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}Check and add</Button></div>
@@ -107,12 +108,84 @@ function DomainsSection() {
         {ways && (
             <Section title="New machines can be reached by">
                 <div className="flex gap-x-5 gap-y-2.5 flex-wrap">
-                    {WAY_LABELS.map(([k, t]) => <Check key={k} id={`dw-${k}`} checked={ways[k]} onChange={async (v) => { await act('PUT', '/hosting/default-ways', { ways: { [k]: v } }); swr.mutate(); }}>{t}</Check>)}
+                    {WAY_LABELS.map(([k, t]) => <Check key={k} id={`dw-${k}`} checked={!!ways[k]} onChange={async (v) => { await act('PUT', '/hosting/default-ways', { ways: { [k]: v } }); swr.mutate(); }}>{t}</Check>)}
                 </div>
                 <p className="m-0 text-xs text-muted-foreground">Each machine can change it (Host area → Nodes).</p>
             </Section>
         )}
     </>;
+}
+
+type Reach = {
+    way: string, hostname: string, address: string | null, panelPort: number, agent: boolean,
+    playit: { linked: boolean, premium: boolean, secure: { address: string, problem?: string } | null },
+    cloudflare: { domains: { id: number, base: string }[], onNode: boolean },
+    ext: { way: string, name: string, from: string }[],
+};
+/** Settings → Reach gmAdmin from anywhere: playit.gg's secure address, Cloudflare Tunnel, or an extension's way */
+function ReachSection() {
+    const swr = useApi<Reach>('/hosting/settings/reach');
+    const [way, setWay] = useState('none');
+    const [label, setLabel] = useState('panel');
+    const [domain, setDomain] = useState('');
+    const [busy, setBusy] = useState(false);
+    useEffect(() => {
+        const r = swr.data;
+        if (!r) return;
+        setWay(r.way);
+        const dom = r.cloudflare.domains.find((d) => r.hostname.endsWith(`.${d.base}`));
+        if (dom) { setDomain(dom.base); setLabel(r.hostname.slice(0, r.hostname.length - dom.base.length - 1)); } else setDomain(r.cloudflare.domains[0]?.base ?? '');
+    }, [swr.data]);
+    const r = swr.data;
+    if (!r) return null;
+    const hostname = `${label}.${domain}`;
+    const changed = way !== r.way || (way === 'cloudflare' && hostname !== r.hostname);
+    const save = async () => {
+        setBusy(true);
+        const ok = await act('PUT', '/hosting/settings/reach', { way, hostname: way === 'cloudflare' ? hostname : undefined }, 'Saved.');
+        setBusy(false);
+        if (ok) swr.mutate();
+    };
+    return (
+        <Section title="Reach gmAdmin from anywhere">
+            <div className="flex flex-col gap-2">
+                <RadioCard name="gout" checked={way === 'none'} onChange={() => setWay('none')} title="Only at the address above" />
+                <RadioCard name="gout" checked={way === 'playit'} onChange={() => setWay('playit')} title="playit.gg"
+                    hint={r.playit.linked ? 'A secure address made on playit.gg: gmAdmin finds it by itself.' : 'Connect playit.gg first (Host area → Sharing online).'} />
+                {way === 'playit' && (
+                    <div className="ml-[30px] rounded-xl border bg-zinc-900 p-3 flex flex-col gap-1.5">
+                        <div className="text-sm"><b>A secure address</b> (no warning): make it on playit.gg, gmAdmin finds it by itself.</div>
+                        <ol className="text-xs text-muted-foreground m-0 pl-[18px]">
+                            <li>New tunnel of type <b>Website (HTTPS)</b>, with a name (it becomes <code>name.playit.plus</code>)</li>
+                            <li>Agent: <b>gmAdmin on this machine</b></li>
+                            <li>Http Port: <b>{r.panelPort}</b></li>
+                            <li>TLS Termination: <b>letsencrypt</b></li>
+                        </ol>
+                        <div className="text-xs text-muted-foreground">playit needs Premium for these.{r.playit.secure ? <> Found: <b>{r.playit.secure.address}</b>{r.playit.secure.problem ? ` · ${r.playit.secure.problem}` : ' · ready'}</> : ' Not found yet.'}</div>
+                    </div>
+                )}
+                <RadioCard name="gout" checked={way === 'cloudflare'} onChange={() => setWay('cloudflare')} title="Cloudflare Tunnel"
+                    hint={r.cloudflare.domains.length ? (r.cloudflare.onNode ? 'Free, with a domain on Cloudflare (Domains, below). Nothing to open in the router.' : 'Turn on Cloudflare Tunnel for this machine first (Host area → Nodes).') : 'Add a domain on Cloudflare first (Domains, below).'} />
+                {way === 'cloudflare' && r.cloudflare.domains.length > 0 && (
+                    <div className="flex gap-2 flex-wrap items-center pl-[30px]">
+                        <Input aria-label="Name" className="w-[140px]" value={label} onChange={(e) => setLabel(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} />
+                        <span className="text-sm">.</span>
+                        <select aria-label="Domain" className="h-10 rounded-md border bg-background px-3 text-sm" value={domain} onChange={(e) => setDomain(e.target.value)}>
+                            {r.cloudflare.domains.map((d) => <option key={d.id} value={d.base}>{d.base}</option>)}
+                        </select>
+                    </div>
+                )}
+                {r.ext.map((x) => <RadioCard key={x.way} name="gout" checked={way === x.way} onChange={() => setWay(x.way)} title={x.name} hint={`From the ${x.from} extension.`} />)}
+            </div>
+            {r.address && (
+                <div className="rounded-lg border border-border bg-muted/40 p-3">
+                    <div className="text-sm"><b className="break-all">{r.address}</b> · ready</div>
+                    <div className="text-xs text-muted-foreground">This becomes gmAdmin's address for people (sign-in on websites, emails, payments); the one above still works at home, and nodes keep using it.</div>
+                </div>
+            )}
+            <div><Button disabled={busy || !changed} onClick={save}>{busy && <Loader2Icon className="size-4 mr-2 animate-spin" />}Save</Button></div>
+        </Section>
+    );
 }
 
 /**
@@ -136,7 +209,7 @@ export default function HostSettingsPage() {
         if (!swr.data) return;
         const m = swr.data.smtp;
         setSmtp({ host: m.host, port: String(m.port), secure: m.secure, user: m.user, pass: '', from: m.from });
-        setPublicUrl(swr.data.publicUrl);
+        setPublicUrl(swr.data.publicAddress ?? '');
         setLoginSteam(swr.data.loginSteam);
         setLoginDiscord(swr.data.loginDiscord);
         setDiscordId(swr.data.discordClientId);
@@ -175,14 +248,19 @@ export default function HostSettingsPage() {
         />
         <Section title="Address">
             <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))]">
-                <Field id="hs-url" label="Public address" hint="How people and other nodes reach gmAdmin.">
-                    <Input id="hs-url" value={publicUrl} onChange={(e) => setPublicUrl(e.target.value)} placeholder="https://panel.example.com" />
+                <Field id="hs-url" label="gmAdmin's address" hint={`Only the address: an IP or a name. Empty: this machine's address on your network (${swr.data.machineAddress || 'not found'}). Write https:// in front when gmAdmin is behind HTTPS.`}>
+                    <Input id="hs-url" value={publicUrl} onChange={(e) => setPublicUrl(e.target.value)} placeholder={swr.data.machineAddress || 'panel.example.com'} />
                 </Field>
                 <Field id="hs-port" label="Panel port" hint="Set when gmAdmin starts (TXHOST_TXA_PORT).">
                     <Input id="hs-port" value={String(swr.data.panelPort)} readOnly disabled />
                 </Field>
             </div>
+            <div className="rounded-lg border border-border bg-muted/40 p-3">
+                <div className="text-sm">People open gmAdmin at <b className="break-all">{swr.data.publicUrl}</b></div>
+                <div className="text-xs text-muted-foreground">Used by sign-in on your websites, links in emails and other nodes. Save to see a change here.</div>
+            </div>
         </Section>
+        <ReachSection />
         <Section title="Login">
             <div className="flex flex-col gap-2.5">
                 <Check id="hs-pass" checked disabled>Name and password (always on)</Check>

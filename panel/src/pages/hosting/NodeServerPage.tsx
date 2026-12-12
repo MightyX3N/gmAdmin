@@ -7,8 +7,8 @@ import { act, minText, useApi, type PoolInfo, type Server } from "./api";
 const capFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 import { ConfirmButton, Empty, Field, PageTitle, PoolBars, SizeInput, StatusBadge, copyText } from "./bits";
 import { VariableFields } from "./NewServerPage";
-import { MoveCard, type MoveInfo } from "@/pages/billing/MoveCard";
-import { ItemPoolCard, TransferItemDialog, usePools, type ItemPool } from "@/pages/billing/Pools";
+import { ItemPoolSection } from "@/pages/pools/ItemPool";
+import { TransferForm } from "@/pages/pools/TransfersWaiting";
 
 type NodeServerResp = {
     server: Server | null;
@@ -18,10 +18,8 @@ type NodeServerResp = {
     canManage?: boolean;
     /** the owner's pool (hosting) */
     pool?: PoolInfo | null;
-    /** its node class and where it can move */
-    move?: MoveInfo | null;
-    /** the pool it is in (its owner's main pool or an extra pool) */
-    poolInfo?: ItemPool | null;
+    /** how far a move of its pool is */
+    move?: { state: { status: string, error?: string } | null } | null;
 };
 
 /**
@@ -29,7 +27,6 @@ type NodeServerResp = {
  */
 export default function NodeServerPage() {
     const swr = useApi<NodeServerResp>('/gmadmin/node-server', { refreshInterval: 5000 });
-    const pools = usePools();
     const server = swr.data?.server;
     const [name, setName] = useState('');
     const [memory, setMemory] = useState<number | null>(0);
@@ -107,15 +104,10 @@ export default function NodeServerPage() {
                 </div>
             </Card>
 
-            {swr.data?.poolInfo && swr.data.pool && canManage && pools.data && (pools.data.pools.length > 0 || swr.data.poolInfo.poolId !== null) && (
-                <ItemPoolCard kind="server" id={server.uuid} info={swr.data.poolInfo} pools={pools.data} onDone={() => { swr.mutate(); pools.mutate(); }} />
-            )}
-            {swr.data?.move && canManage && (swr.data.move.to.length > 0 || swr.data.move.state) && (
-                <MoveCard move={swr.data.move} kind="server" path="/gmadmin/node-server/move" onChanged={() => swr.mutate()} />
-            )}
+            {swr.data?.pool && <ItemPoolSection pool={swr.data.pool} mine={canManage} />}
             {swr.data?.pool && (
                 <Card className="p-4 grid gap-2">
-                    <div className="text-sm font-medium">Your pool</div>
+                    <div className="text-sm font-medium">Its pool</div>
                     <PoolBars pool={swr.data.pool} />
                 </Card>
             )}
@@ -183,7 +175,7 @@ export default function NodeServerPage() {
                         onConfirm={reinstall}
                     />}
             </Card>
-            {swr.data?.poolInfo && swr.data.pool && canManage && (
+            {swr.data?.pool && canManage && !transfer && (
                 <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <div className="font-medium">Transfer</div>
@@ -192,7 +184,8 @@ export default function NodeServerPage() {
                     <Button variant="outline" onClick={() => setTransfer(true)}>Transfer</Button>
                 </Card>
             )}
-            {transfer && <TransferItemDialog kind="server" id={server.uuid} name={server.name} onClose={(done) => { setTransfer(false); if (done) swr.mutate(); }} />}
+            {transfer && <TransferForm kind="server" id={server.uuid} title={`Transfer ${server.name}`} text={`It becomes theirs, in one of their pools on ${swr.data?.pool?.node?.name ?? 'the same node'}. You lose access to it, unless they keep you as an admin when they accept.`}
+                onDone={() => { setTransfer(false); swr.mutate(); }} onCancel={() => setTransfer(false)} />}
         </div>
     );
 }

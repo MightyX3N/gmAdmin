@@ -13,6 +13,7 @@ import { UserError, type UserRow } from './servers';
 import type { NodeRow } from './wings';
 import { agentOf } from './agent';
 import { logActivity } from './activity';
+import { iconUrlOf } from './icons';
 
 export type AppRow = {
     id: number;
@@ -48,7 +49,6 @@ export const APP_PERMS = [
 ] as const;
 export type AppPerm = typeof APP_PERMS[number]['id'];
 /** What the owner of an app on a locked plan can do */
-const LOCKED_APP_PERMS: AppPerm[] = ['app.open', 'app.power'];
 
 export const getApp = (uuid: string) => one<AppRow>('SELECT * FROM apps WHERE uuid = ?', uuid);
 export const appNode = (app: AppRow) => {
@@ -68,9 +68,7 @@ export const appPermsFor = async (app: AppRow, admin: { name: string, isFullAdmi
     const everything = APP_PERMS.map((p) => p.id);
     if (admin.isFullAdmin) return everything;
     const me = one<UserRow>('SELECT * FROM users WHERE username = ? COLLATE NOCASE', admin.name);
-    const { isLockedOwner } = await import('./billing');
-    const locked = isLockedOwner(app.owner_id);
-    const ownerPerms = locked ? LOCKED_APP_PERMS : everything;
+    const ownerPerms = everything;
     if (me && me.id === app.owner_id) return ownerPerms;
     //shared by the owner ("use and manage" these servers and apps)
     if (me) {
@@ -128,6 +126,14 @@ export const appSummary = (app: AppRow, live: any | undefined, node: NodeRow | u
     owner: one<{ username: string }>('SELECT username FROM users WHERE id = ?', app.owner_id)?.username ?? null,
     //what it uses now (CPU: percent of one core; RAM: MB)
     live: live ? { cpu: Number(live.cpu) || 0, memoryUsed: Math.round((Number(live.mem) || 0) / 1024 ** 2) } : null,
+    memoryUsed: live && ['running', 'starting'].includes(live.state) ? Math.round((Number(live.mem) || 0) / 1024 ** 2) : null,
+    icon: iconUrlOf('app', app),
+    detail: (live?.version as string | undefined) || null,
+    recipeGroup: (app as any).recipe_group ?? null,
+    plan: app.pool_id ? (() => {
+        const p = one<{ id: number, label: string, status: string }>('SELECT id, label, status FROM pools WHERE id = ?', app.pool_id);
+        return p ? { name: p.label, poolId: p.id, paused: p.status === 'paused' } : null;
+    })() : null,
 });
 
 /** The node a new app goes on: the asked one (it must have an agent), or gmAdmin's own machine */
@@ -162,6 +168,14 @@ export const removeApp = async (app: AppRow, deleteData: boolean, actor: { userI
             if (!(error instanceof UserError && /not found/i.test(error.message))) throw error;
         }
     }
+    const { dropDatabasesOf } = await import('./poolSql');
+    await dropDatabasesOf('app', app.id).catch(() => { });
+    //its tunnel (Cloudflare Tunnel, an extension's) goes too
+    await (await import('./tunnels')).closeTunnel(`app:${app.uuid}`).catch(() => { });
+    //the pool's SQL server itself: the databases on it went with it
+    if (app.store_id === 'gmadmin-sql' && app.pool_id) run('DELETE FROM pool_databases WHERE pool_id = ?', app.pool_id);
+    run('DELETE FROM allocations WHERE app_id = ? AND notes = \'private\'', app.id);
+    run('UPDATE allocations SET app_id = NULL WHERE app_id = ?', app.id);
     run('DELETE FROM apps WHERE id = ?', app.id);
     //a WordPress site that signed in with gmAdmin (or kept roles in step) is forgotten with it
     const { forgetWpSite } = await import('./wordpress');

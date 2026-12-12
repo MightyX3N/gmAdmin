@@ -75,8 +75,8 @@ gmAdmin ships the ones in the `recipes` folder, listed in `recipes/index.json`, 
 - `variables`: values for the game's settings (the egg's variables). They're filled in on the new server form and can still be changed there.
 - `tasks`: the steps, see below.
 - `readonly-folders`, `readwrite-folders`, `temp-folders`: folders the server gets, see [Folders](#folders).
-- `plan-only`: the tiers of the upgrade path (by name) that may use the recipe, like `plan-only: [Tier 2, Tier 3]`.
-  The host can change it on the recipe's Edit page (**Which tiers can use it**); the host can always use it.
+- `plan-only`: the shop's plans (by name) whose pools may use the recipe, like `plan-only: [Medium, Large]`.
+  The host can change it on the recipe's Edit page (**Which plans can use it**); the host can always use it.
 
 For Garry's Mod, gmAdmin starts the server with its own settings, taken from `GAMEMODE`, `SRCDS_MAP`, `MAX_PLAYERS`, `TICKRATE`, `WORKSHOP_ID` and `STEAM_ACC` when the server is made. They can be changed later in *Settings > Game Server*.
 

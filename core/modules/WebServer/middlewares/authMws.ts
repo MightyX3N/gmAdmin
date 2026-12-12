@@ -19,7 +19,7 @@ const SERVERLESS_PATHS = [
     /^\/gmadmin\/admins(\/hosting)?$/,
     /^\/gmadmin\/welcome$/,
     /^\/gmadmin\/recipes$/,
-    /^\/gmadmin\/(billing|plans|shares|assistant|agent|pools|transfers|host-servers|roles)(\/|$)/,
+    /^\/gmadmin\/(billing|plans|shares|assistant|agent|pools|pool-recipes|shop|transfers|host-servers|roles|icon|prefs)(\/|$)/,
     /^\/gmadmin\/(apps|store|folders|nas|sharing|import|app-backups|app-files|ready-apps|own-apps|shared-folders)(\/|$)/,
     /^\/(legacy\/)?adminManager(\/|$)/,
     /^\/systemLog\//,

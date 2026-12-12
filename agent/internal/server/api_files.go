@@ -61,6 +61,11 @@ func (s *Server) filesOf(id string) (*fileRoot, error) {
 			fr.nas[name] = real
 		}
 	}
+	// its logs folder (one file a day of what its console printed): read-only, kept by the agent
+	if err := os.MkdirAll(s.Apps.LogsDir(a.ID), 0o755); err == nil {
+		fr.nas["logs"] = s.Apps.LogsDir(a.ID)
+		fr.ro["logs"] = true
+	}
 	// shared folders a recipe gave it: always shown, read-only ones can't be changed here either
 	for _, mt := range s.Apps.FileMounts(a) {
 		name := mt.Name

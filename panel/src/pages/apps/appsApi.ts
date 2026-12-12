@@ -26,9 +26,10 @@ export type AppDetail = {
     custom: boolean;
     lan: { system: boolean; ready: boolean; why: string; can: boolean; on: boolean; ip: string };
     net: {
-        hostIp: string; ownIp: string; hostNet: boolean; way: 'home' | 'playit' | 'forward' | 'domain'; ports: AppPort[];
+        hostIp: string; ownIp: string; hostNet: boolean; way: 'home' | 'playit' | 'forward' | 'domain' | 'tunnel'; ports: AppPort[];
         address: { url: string; host: string; port: number; home: string };
         forward?: { way: string; public: string; problem?: string; ports?: { ext: number; int: number; proto: string; ok: boolean }[] };
+        main?: boolean;
     };
     parts: { service: string; image: string; state: string; status: string }[];
     dataSize: number;
@@ -37,10 +38,13 @@ export type AppDetail = {
     gm: {
         id: string; name: string; owner: string | null; node: { id: number; name: string; ip: string };
         plan: { name: string; locked: boolean; free: boolean } | null;
-        move: import('@/pages/billing/MoveCard').MoveInfo | null;
+        move: { state: { status: string, error?: string } | null } | null;
+        pool: import('@/pages/pools/poolsApi').Pool | null;
+        playersOn: boolean;
+        extWays: { way: string, name: string, from: string }[];
+        tunnel: { way: string, address: string, hostname: string | null } | null;
         perms: string[]; isHost: boolean; isOwner: boolean;
         limits: { memory: number; disk: number; cpu: number };
-        poolInfo: import('@/pages/billing/Pools').ItemPool | null;
         hostOwned: boolean;
         /** its recipe's setup after it installed (WordPress): running, done or failed */
         setup?: { recipe: string; state: 'running' | 'done' | 'failed'; step?: string; error?: string; at: number } | null;

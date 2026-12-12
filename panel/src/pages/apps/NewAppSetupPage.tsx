@@ -7,11 +7,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageHeading, Section } from '@/components/gm/bits';
 import { CheckRow, RadioCard } from '@/pages/billing/bits';
-import { PoolCard } from '@/pages/billing/PoolCard';
-import type { PoolOffer } from '@/pages/hosting/NewServerPage';
+import { AppPoolPick, leftOf, usePlans } from '@/pages/pools/ItemPool';
 import { act, formatMb, useApi } from '@/pages/hosting/api';
 import { SizeInput } from '@/pages/hosting/bits';
-import { leftIn, PoolSelect, usePools } from '@/pages/billing/Pools';
 import HostHelpers, { type Helper } from '@/pages/host/HostHelpers';
 import FolderPicker, { pickedText, useFolderRoots, type Picked } from './FolderPicker';
 import JobDialog from './JobDialog';
@@ -91,13 +89,11 @@ export default function NewAppSetupPage() {
     const isHost = !!d?.isHost;
     const hostMode = isHost && hostParam;
     //accounts: the pool it is made from, and the node classes it can go on
-    const offer = useApi<PoolOffer>(acc.data && !acc.data.isFullAdmin ? '/gmadmin/plans' : null).data;
-    const [classId, setClassId] = useState<number | ''>('');
+    const plans = usePlans(!!acc.data && !acc.data.isFullAdmin).data;
     //its size, and the pool it comes out of
-    const poolsSwr = usePools();
-    const pools = acc.data && !acc.data.isFullAdmin ? poolsSwr.data : undefined;
-    const [poolPick, setPoolPick] = useState('main');
-    const picked = leftIn(pools, poolPick);
+    const [poolId, setPoolId] = useState<number | null>(null);
+    const pool = plans?.pools.find((p) => p.id === poolId);
+    const left = pool ? leftOf(pool) : null;
     const [memory, setMemory] = useState<number | null>(null);
     const [disk, setDisk] = useState<number | null>(null);
     const roots = useFolderRoots(d?.node.id);
@@ -154,8 +150,8 @@ export default function NewAppSetupPage() {
         setBusy(true);
         const out = await act<{ id: string, job: string }>('POST', '/gmadmin/apps', {
             storeId: d.app.id, name: name.trim(), nodeId: nodeId ?? undefined, env, folders: isHost ? folders : {}, gpu: isHost && gpu,
-            net: way, domain: domain.trim(), ports, classId: classId || undefined,
-            memory: memory ?? undefined, disk: disk ?? undefined, poolId: picked?.pool ? picked.pool.id : undefined,
+            net: way, domain: domain.trim(), ports,
+            memory: memory ?? undefined, disk: disk ?? undefined, poolId: !isHost && poolId ? poolId : undefined,
             hostOwned: hostMode || undefined, helpers: hostMode ? helpers : undefined,
             ...(recipe ? {
                 recipeId: recipe.id, slotFolders: picks,
@@ -172,7 +168,7 @@ export default function NewAppSetupPage() {
         </a>
     );
     //a recipe that asks its own settings (WordPress): its own page
-    if (recipe?.settings?.length) return <>{back}<RecipeSetup recipe={recipe} d={d} hostMode={hostMode} isHost={isHost} offer={offer} pools={pools} /></>;
+    if (recipe?.settings?.length) return <>{back}<RecipeSetup recipe={recipe} d={d} hostMode={hostMode} isHost={isHost} plans={plans} /></>;
 
     return <>
         <a href={hostMode ? '/servers/new?tab=apps&host=1' : '/servers/new?tab=apps'} onClick={(e) => { e.preventDefault(); navigate(hostMode ? '/servers/new?tab=apps&host=1' : '/servers/new?tab=apps'); }} className="text-sm text-muted-foreground inline-flex gap-1.5 items-center w-fit hover:text-foreground">
@@ -220,8 +216,6 @@ export default function NewAppSetupPage() {
             <PageHeading title={d.app.name} sub={[d.app.categories.map(cap).join(', '), d.app.verified ? 'Verified' : '', 'set it up'].filter(Boolean).join(' · ')} />
             {d.app.shortDesc && <p className="text-sm text-muted-foreground m-0 -mt-2">{d.app.shortDesc}</p>}
         </>}
-        {offer?.pool && <PoolCard pool={offer.pool} />}
-        {offer?.blocked && <div className="rounded-xl border border-amber-800 bg-amber-950/60 p-4 text-sm" role="alert">{offer.blocked}</div>}
         <Section title="App">
             <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
                 <div className="flex flex-col gap-1.5">
@@ -236,31 +230,21 @@ export default function NewAppSetupPage() {
                         </select>
                     </div>
                 ) : null}
-                <PoolSelect d={pools} value={poolPick} onChange={setPoolPick} id="na-pool" />
-                {!isHost && offer && offer.classes.length > 1 && !picked?.pool?.classId ? (
-                    <div className="flex flex-col gap-1.5">
-                        <label htmlFor="na-class" className="text-sm font-medium">Nodes</label>
-                        <select id="na-class" className="h-10 rounded-md border bg-background px-3 text-sm" value={classId || offer.classes[0].id} onChange={(e) => setClassId(Number(e.target.value))}>
-                            {offer.classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                        </select>
-                    </div>
-                ) : null}
+                {!isHost && <AppPoolPick plans={plans} value={poolId} onChange={setPoolId} id="na-pool" />}
             </div>
             <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
                 <div className="flex flex-col gap-1.5 min-w-0">
                     <span className="text-sm font-medium">RAM</span>
                     <SizeInput value={memory} onChange={setMemory} />
-                    <span className="text-xs text-muted-foreground">{d.startSize?.measured ? `${d.app.name} used about ${formatMb(d.startSize.measured)} here. ` : ''}{!isHost && (picked ? picked.memory : offer?.pool && offer.pool.limits.memory !== null ? offer.pool.limits.memory - offer.pool.used.memory : null) !== null
-                        ? `${formatMb(Math.max(0, (picked ? picked.memory : offer!.pool!.limits.memory! - offer!.pool!.used.memory)!))} left in ${picked?.pool ? (picked.pool.kind === 'test' ? 'your test pool' : picked.pool.label) : 'your pool'}.` : ''}</span>
+                    <span className="text-xs text-muted-foreground">{d.startSize?.measured ? `${d.app.name} used about ${formatMb(d.startSize.measured)} here. ` : ''}{!isHost && left && left.memory !== null ? `${formatMb(Math.max(0, left.memory))} left in ${pool!.label}.` : ''}</span>
                 </div>
                 <div className="flex flex-col gap-1.5 min-w-0">
                     <span className="text-sm font-medium">Storage</span>
                     <SizeInput value={disk} onChange={setDisk} />
-                    <span className="text-xs text-muted-foreground">{!isHost && (picked ? picked.disk : offer?.pool && offer.pool.limits.disk !== null ? offer.pool.limits.disk - offer.pool.used.disk : null) !== null
-                        ? `${formatMb(Math.max(0, (picked ? picked.disk : offer!.pool!.limits.disk! - offer!.pool!.used.disk)!))} left.` : ''}</span>
+                    <span className="text-xs text-muted-foreground">{!isHost && left && left.disk !== null ? `${formatMb(Math.max(0, left.disk))} left.` : ''}</span>
                 </div>
             </div>
-            <p className="text-xs text-muted-foreground m-0">Apps always run, so their RAM counts all the time.{picked?.pool?.endsAt ? ` Made in ${picked.pool.kind === 'test' ? 'the test pool' : `"${picked.pool.label}"`}: deleted when it ends, unless you move it to your pool first.` : ''}</p>
+            <p className="text-xs text-muted-foreground m-0">Apps always run, so their RAM counts all the time.{pool?.endsAt ? ` ${pool.label} ends on ${new Date(pool.endsAt).toLocaleDateString()}: what's in it is deleted then.` : ''}</p>
             {isHost && d.gpuAvailable && (
                 <CheckRow checked={gpu} onChange={setGpu} title="Use the GPU" hint="For transcoding and other work the graphics chip does faster." />
             )}
@@ -314,7 +298,7 @@ export default function NewAppSetupPage() {
         </Section>
         <div className="rounded-xl border bg-card p-4 flex gap-4 items-center flex-wrap">
             <div className="flex-1 min-w-[220px] text-sm">
-                <b>{name || d.app.name}</b> · {d.app.name}{d.app.version ? ` ${d.app.version}` : ''} · {isHost ? nodeName : offer?.classes.find((c) => c.id === (classId || offer.classes[0]?.id))?.name ?? nodeName} · {reachText(way)}
+                <b>{name || d.app.name}</b> · {d.app.name}{d.app.version ? ` ${d.app.version}` : ''} · {isHost ? nodeName : pool?.node?.name ?? nodeName} · {reachText(way)}
                 {missing && <><br /><span className="text-xs text-amber-300">Fill in "{missing.label}" first.</span></>}
                 {recipeMissing && <><br /><span className="text-xs text-amber-300">{recipeMissing}</span></>}
             </div>

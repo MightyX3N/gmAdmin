@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 const WHERE: Record<string, { text: string, href: string }> = {
-    Billing: { text: 'Host area → Payments', href: '/host/credits' },
+    Billing: { text: 'Host area → Shop', href: '/host/shop' },
     'the Assistant': { text: 'Host area → Assistant', href: '/host/assistant' },
 };
 

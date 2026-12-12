@@ -1,5 +1,5 @@
 const modulename = 'WebServer:Assistant';
-import { inHostCurrency } from '@modules/Hosting/billing';
+import { inShopCurrency } from '@modules/Hosting/currency';
 import { historyScope } from '@modules/Hosting/serverHistory';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,11 +15,11 @@ import { getGame } from '@modules/Hosting/games';
 import { hostedOf } from '@modules/Hosting/hostedServers';
 import { logActivity } from '@modules/Hosting/activity';
 import { measuredUsage } from '@modules/Hosting/usage';
-import { poolPublicOf, sizeText as poolSizeText } from '@modules/Hosting/pools';
-import { creditSettings } from '@modules/Hosting/billing';
+import { poolPublic, poolsOfUser } from '@modules/Hosting/nodePools';
+import { shopSettings } from '@modules/Hosting/shop';
 import {
-    addChanges, allowanceOf, assistantSettings, converse, hasAssistantKey, listModels, monthStats, plansForHost, priceOfQuestion,
-    PROVIDERS, recordUse, saveAssistantSettings, setPlanAssistant, takeCharge, testAssistant, type ChatMessage, type ToolCall, type ToolDef,
+    addChanges, allowanceOf, assistantSettings, converse, hasAssistantKey, listModels, monthStats, priceOfQuestion,
+    PROVIDERS, recordUse, saveAssistantSettings, takeCharge, testAssistant, type ChatMessage, type ToolCall, type ToolDef,
 } from '@modules/Hosting/assistant';
 import { serverSummary, serversAdd } from './servers';
 import { serverAdminsSave } from './serverAdmins';
@@ -123,7 +123,7 @@ const stripAnsi = (t: string) => t.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replac
 const permissionLabels = () => txCore.adminStore.getPermissionsList() as Record<string, string>;
 
 /** The facts given to the AI with the question */
-const contextFor = (ctx: AuthedCtx, srv: ServerInstance | null) => {
+const contextFor = (ctx: AuthedCtx, srv: ServerInstance | null, apps: { name: string, app: string }[] = []) => {
     const s = assistantSettings();
     const me = meOf(ctx);
     const out: Record<string, unknown> = {
@@ -132,8 +132,17 @@ const contextFor = (ctx: AuthedCtx, srv: ServerInstance | null) => {
             isHost: ctx.admin.isFullAdmin,
             canMakeServers: ctx.admin.isFullAdmin || (hostingEnabled() && !!me.can_create),
         },
-        theirServers: serverContext.list().filter((x) => x.id !== 'main' && x.state === 'running' && ctx.admin.canAccessServer(x.id))
-            .map((x) => serverContext.run(x, () => ({ id: x.id, name: txConfig.general.serverName || `Server ${x.id}` }))),
+        //every server and app they can open, with what it is and whether it runs
+        theirServers: serverContext.list().filter((x) => x.id !== 'main' && ctx.admin.canAccessServer(x.id))
+            .map((x) => {
+                try {
+                    const sum = serverSummary(x);
+                    return { id: x.id, name: sum.name, game: sum.game, running: sum.running, players: sum.players };
+                } catch {
+                    return { id: x.id, name: x.id, running: false };
+                }
+            }),
+        theirApps: apps,
     };
     if (srv) {
         const sum = serverSummary(srv);
@@ -146,7 +155,10 @@ const contextFor = (ctx: AuthedCtx, srv: ServerInstance | null) => {
         };
         if (s.canRead) {
             serverContext.run(srv, () => {
-                if (ctx.admin.hasPermission('settings.view')) info.settings = settingsOf(hosted ? hosted.id : null).map((x) => ({ name: x.name, value: x.value }));
+                if (ctx.admin.hasPermission('settings.view')) {
+                    info.settings = settingsOf(hosted ? hosted.id : null).map((x) => ({ name: x.name, value: x.value }));
+                    info.aboutSettings = 'settings are what the server starts with; a change applies at its next start, so they can differ from what runs now';
+                }
                 try {
                     info.playersOnline = (txCore.fxPlayerlist.getPlayerList() as any[]).map((p) => p.displayName ?? p.name).slice(0, 100);
                 } catch { }
@@ -161,12 +173,14 @@ const contextFor = (ctx: AuthedCtx, srv: ServerInstance | null) => {
     return out;
 };
 
-const systemPrompt = (ctx: AuthedCtx, srv: ServerInstance | null, question: string) => {
+const systemPrompt = (ctx: AuthedCtx, srv: ServerInstance | null, question: string, apps: { name: string, app: string }[] = []) => {
     const s = assistantSettings();
     const rules = [
         'You are the assistant built into gmAdmin, a web panel for game servers and home-server apps. You help people set up and run their servers.',
         'Answer short and plain, in the language the person writes in. Use lists and `code` where they help. Don\'t invent features: answer from the documentation below and the facts about the server.',
         'In games, admin rights (like /gamemode in Minecraft) usually come from a plugin or mod on the server, not from gmAdmin. Say which, when it matters.',
+        'The person\'s own servers are in theirServers and their apps in theirApps in the facts: answer questions about what they have from those.',
+        'When the person only asks something, just answer it: don\'t offer a change they didn\'t ask for. Never name your tools to the person.',
         s.canChange
             ? 'You can offer changes with the tools whose names start with "offer_". An offer only shows a card: nothing happens until the person clicks "Do it". Never say you did something. Offer only what the person asked for, and only what the facts say they may do. Don\'t describe the card after offering: it says it already; at most one short sentence.'
             : 'You can\'t make changes here: tell the person how to do it themselves in the panel.',
@@ -177,7 +191,7 @@ const systemPrompt = (ctx: AuthedCtx, srv: ServerInstance | null, question: stri
     ].join('\n');
     return [
         `${rules}\n\n# gmAdmin's documentation (the parts about this question)\n\n${docsFor(question, srv)}`,
-        `# Facts (now)\n\n${JSON.stringify(contextFor(ctx, srv), null, 1)}`,
+        `# Facts (now)\n\n${JSON.stringify(contextFor(ctx, srv, apps), null, 1)}`,
     ];
 };
 
@@ -440,7 +454,7 @@ export const assistantInfo = wrap((ctx) => {
         left: a.allowed ? a.left : null,
         cost: a.allowed ? a.cost : 0,
         host: a.allowed && a.host,
-        creditsName: creditSettings().name,
+        creditsName: shopSettings().credits.name,
         canRead: s.canRead,
         canChange: s.canChange,
     };
@@ -504,12 +518,17 @@ const answer = async (ctx: AuthedCtx, body: any, job?: Job) => {
     while (messages.length && messages[0].role !== 'user') messages.shift();
     if (!messages.length || messages.at(-1)!.role !== 'user') throw new UserError('Ask something.');
     const srv = serverFor(ctx, body?.serverId);
+    //their apps (Jellyfin, a website…) are servers to them too
+    const { appsVisibleTo } = await import('@modules/Hosting/apps');
+    const myApps = (await appsVisibleTo({ name: ctx.admin.name, isFullAdmin: ctx.admin.isFullAdmin }).catch(() => []))
+        .filter(({ app }) => !app.host_owned || !ctx.admin.isFullAdmin)
+        .map(({ app }) => ({ name: app.name, app: app.kind_name || app.store_id || 'app' }));
     prunePending();
     const offers: Offer[] = [];
     const toolErrors: string[] = [];
     const tools = toolDefs(ctx, srv);
     const ask = (msgs: ChatMessage[]) => converse({
-        system: systemPrompt(ctx, srv, messages.at(-1)!.text),
+        system: systemPrompt(ctx, srv, messages.at(-1)!.text, myApps),
         messages: msgs,
         tools,
         onText: (t) => { if (job) job.partial = t; },
@@ -527,8 +546,7 @@ const answer = async (ctx: AuthedCtx, body: any, job?: Job) => {
                 return JSON.stringify((r?.hits ?? []).slice(0, 6).map((x: any) => ({ id: x.id, title: x.title, description: x.description, downloads: x.downloads, kind: kind?.id })));
             }
             if (call.name === 'my_pool') {
-                const pool = poolPublicOf(meOf(ctx));
-                return JSON.stringify({ pool: pool.name, size: poolSizeText(pool.limits), used: pool.used, timeLimit: pool.time?.text ?? null });
+                return JSON.stringify(poolsOfUser(meOf(ctx).id).map(poolPublic).map((p) => ({ pool: p.label, node: p.node?.name, size: p.sizeText, used: p.used, plan: p.plan })));
             }
             let offer: Offer;
             try {
@@ -550,6 +568,15 @@ const answer = async (ctx: AuthedCtx, body: any, job?: Job) => {
         }]);
         out = { ...again, tokensIn: out.tokensIn + again.tokensIn, tokensOut: out.tokensOut + again.tokensOut, usd: (out.usd ?? 0) + (again.usd ?? 0) };
     }
+    //nothing offered and hardly any words ("(a card)", an empty answer): asked once more, to answer in words
+    if (!offers.length && !toolErrors.length && out.text.replace(/[()\[\].,!]/g, ' ').trim().split(/\s+/).filter(Boolean).length < 4 && !job?.abort.signal.aborted) {
+        const again = await ask([...messages, { role: 'assistant', text: out.text || '(nothing)' }, {
+            role: 'user', text: 'That wasn\'t an answer. Answer my question in words, from the facts and the documentation.',
+        }]);
+        out = { ...again, tokensIn: out.tokensIn + again.tokensIn, tokensOut: out.tokensOut + again.tokensOut, usd: (out.usd ?? 0) + (again.usd ?? 0) };
+    }
+    //small models sometimes copy what a tool told them ("(a card)") into the answer
+    out = { ...out, text: out.text.replace(/\(\s*a card\s*\)/gi, '').replace(/\n{3,}/g, '\n\n').trim() };
     const credits = await takeCharge(me, price);
     const useId = recordUse({ userId: me.id, serverId: srv?.id ?? null, credits, tokensIn: out.tokensIn, tokensOut: out.tokensOut, usd: out.usd });
     let offer = null;
@@ -561,12 +588,16 @@ const answer = async (ctx: AuthedCtx, body: any, job?: Job) => {
     const a = allowanceOf(me, ctx.admin.isFullAdmin);
     return {
         //a card says what it does: a few words next to it ("Do it") only repeat it
-        answer: (offer && (out.text.trim().split(/\s+/).length <= 3 || (out.text.trim().split(/\s+/).length < 40 && /\b(do it|card|offered|click)\b/i.test(out.text))) ? '' : out.text) || (offer ? '' : toolErrors.length ? `I can't do that: ${toolErrors.at(-1)}` : 'The AI gave no answer. Try asking in other words.'),
+        //nor may the words around it say it is done already: it isn't until "Do it"
+        answer: (offer && (out.text.trim().split(/\s+/).length <= 3 || (out.text.trim().split(/\s+/).length < 40 && /\b(do it|card|offered|click)\b/i.test(out.text)) || CLAIMS_DONE.test(out.text)) ? '' : out.text) || (offer ? '' : toolErrors.length ? `I can't do that: ${toolErrors.at(-1)}` : 'The AI gave no answer. Try asking in other words.'),
         offer,
         credits,
         left: a.allowed ? a.left : 0,
     };
 };
+
+/** "has been changed", "is now set", "I added": a change described as done */
+const CLAIMS_DONE = /\b(has|have) been (changed|set|updated|added|installed|made|removed|done)\b|\bis now (set|changed|\d)|\bi(?:'ve| have)? (changed|set|updated|added|installed|made|removed)\b/i;
 
 /** The server's console now (its recent lines, without colours) */
 const consoleText = () => stripAnsi(String(txCore.logger.fxserver.getRecentBuffer() ?? ''));
@@ -694,14 +725,14 @@ export const assistantSettingsGet = wrap(async (ctx) => {
     hostOnly(ctx);
     const stats = monthStats();
     //providers charge in dollars: in the host's currency too (today's rate)
-    const cost = stats.usd ? await inHostCurrency(stats.usd, 'USD') : { amount: 0, currency: creditSettings().currency };
+    const cur = shopSettings().currency;
+    const cost = stats.usd ? await inShopCurrency(stats.usd, 'USD', cur) : { amount: 0, currency: cur };
     return {
         settings: assistantSettings(),
         hasKey: hasAssistantKey(),
         providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: p.name, url: p.url, needsKey: p.needsKey })),
-        plans: plansForHost(),
         stats: { ...stats, cost },
-        creditsName: creditSettings().name,
+        creditsName: shopSettings().credits.name,
     };
 });
 /** PUT /gmadmin/assistant/settings */
@@ -723,14 +754,6 @@ export const assistantTest = wrap(async (ctx) => {
     const b = ctx.request.body as any;
     return testAssistant({ provider: b?.provider, url: b?.url ?? '', model: b?.model, key: b?.key || undefined });
 });
-/** PUT /gmadmin/assistant/plans/:id { included, free (null: unlimited), cost } */
-export const assistantPlanSave = wrap((ctx) => {
-    hostOnly(ctx);
-    const out = setPlanAssistant(Number(ctx.params.id), ctx.request.body);
-    ctx.admin.logAction(`Changed what plan ${ctx.params.id} gives of the assistant.`);
-    return out;
-});
-
 //MARK: Ollama on this machine
 /** GET /gmadmin/assistant/ollama: how far Install Ollama / a download is */
 export const assistantOllamaGet = wrap(async (ctx) => {

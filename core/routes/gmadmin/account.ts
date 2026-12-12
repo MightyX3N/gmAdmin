@@ -1,13 +1,11 @@
 const modulename = 'WebServer:Account';
 import consoleFactory from '@lib/console';
 import type { AuthedCtx } from '@modules/WebServer/ctxTypes';
-import { all, getSetting, one, run } from '@modules/Hosting/db';
+import { all, getSetting, one, run, setSetting } from '@modules/Hosting/db';
 import { createApiKey } from '@modules/Hosting/auth';
 import { listGames } from '@modules/Hosting/games';
 import { gamePublic } from '@modules/Hosting/routes/client';
-import { topBarCredits } from '@modules/Hosting/paymenter';
-import { billingSystem } from '@modules/Hosting/payments';
-import { poolPublicOf } from '@modules/Hosting/pools';
+import { balanceOf, readyGateways, shopSettings } from '@modules/Hosting/shop';
 import { emailOf, emailReady } from '@modules/Hosting/email';
 import { findHostingUser, hostingEnabled, hostingUserFor, poolPublic, signupAllowed } from '@modules/Hosting/accounts';
 import { getUser, updateUser } from '@modules/Hosting/users';
@@ -34,13 +32,11 @@ export const accountGet = async (ctx: AuthedCtx) => {
         email: emailOf(user),
         emailChecked: !!(user as any).email_checked,
         emailReady: emailReady(),
-        //kept by the billing site (Paymenter): none without it
-        credits: await topBarCredits(user),
-        creditsName: 'credits',
-        //who charges prices (none: nothing can be bought, so no Upgrade buttons)
-        billing: billingSystem(),
-        //its pool in full: tier, time limit, what it pays (Add server shows it)
-        myPool: poolPublicOf(user),
+        //its credits wallet (null: credits are off)
+        credits: shopSettings().credits.on ? balanceOf(user.id) : null,
+        creditsName: shopSettings().credits.name,
+        //the shop is open (products can be bought), so Shop links and Get more buttons show
+        shop: shopSettings().on && readyGateways().length > 0,
         games: listGames(!isFull).map((g) => gamePublic(g)),
         apiKeys: enabled
             ? all<any>(`SELECT id, identifier, description, last_used_at AS lastUsedAt, created_at AS createdAt
@@ -81,31 +77,9 @@ export const adminHostingSet = async (ctx: AuthedCtx) => {
     const isFull = vault.master || vault.permissions?.includes('all_permissions');
     try {
         const user = hostingUserFor(vault.name, !!isFull);
-        const { chooseTier, giveClass, listClasses } = await import('@modules/Hosting/pools');
-        //its pool: a tier given by the host, its own size (limits), or back to the free pool
-        const limits = b.limits;
-        await updateUser(getUser(user.id)!, {
-            canCreate: b.canCreate !== undefined ? !!b.canCreate : undefined,
-            limits: limits ? {
-                memory: limits.memory ?? null, disk: limits.disk ?? null, cpu: limits.cpu ?? null, ports: limits.ports ?? null, servers: limits.servers ?? null,
-            } : undefined,
-        });
-        if (!limits && b.tierId) await chooseTier(getUser(user.id)!, Number(b.tierId), { byHost: true });
-        if (!limits && b.free) {
-            run('DELETE FROM subscriptions WHERE user_id = ?', user.id);
-            run('UPDATE users SET pool_kind = NULL WHERE id = ?', user.id);
-        }
-        //node classes ticked: given by the host (free)
-        if (b.classes && typeof b.classes === 'object') {
-            const u = getUser(user.id)!;
-            for (const c of listClasses()) {
-                if (!(String(c.id) in b.classes)) continue;
-                const on = !!b.classes[c.id];
-                const given = !!one('SELECT 1 FROM class_access WHERE user_id = ? AND group_id = ? AND source = \'host\'', u.id, c.id);
-                if (on !== given) giveClass(u, c.id, on);
-            }
-        }
-        ctx.admin.logAction(`Changed the hosting pool of ${vault.name}: ${JSON.stringify({ canCreate: b.canCreate, limits, tierId: b.tierId, classes: b.classes })}`);
+        //pools are given on the account's Pools tab (Host area → Accounts)
+        await updateUser(getUser(user.id)!, { canCreate: b.canCreate !== undefined ? !!b.canCreate : undefined });
+        ctx.admin.logAction(`Changed what ${vault.name} can do: ${JSON.stringify({ canCreate: b.canCreate })}`);
         return ctx.send({ success: true });
     } catch (error) {
         if (error instanceof UserError) return ctx.send({ error: error.message });
@@ -138,4 +112,27 @@ export const adminEmailSet = async (ctx: AuthedCtx) => {
     run('UPDATE users SET email = ?, email_checked = ? WHERE id = ?', email, checked, user.id);
     ctx.admin.logAction(`Set the email of ${vault.name}${checked ? ' (checked by the host)' : ''}.`);
     return ctx.send({ success: true });
+};
+
+/**
+ * GET/PUT /gmadmin/prefs: small choices kept on the account, so they are the same on every device
+ * (Home's Cards or List)
+ */
+const PREF_KEYS: Record<string, (v: unknown) => unknown> = {
+    homeView: (v) => (v === 'list' ? 'list' : 'cards'),
+};
+export const prefsGet = async (ctx: AuthedCtx) => {
+    const user = hostingUserFor(ctx.admin.name, ctx.admin.isFullAdmin);
+    let p: Record<string, unknown> = {};
+    try { p = JSON.parse(getSetting(`prefs_${user.id}`) || '{}'); } catch { }
+    return ctx.send({ homeView: 'cards', ...p });
+};
+export const prefsSet = async (ctx: AuthedCtx) => {
+    const user = hostingUserFor(ctx.admin.name, ctx.admin.isFullAdmin);
+    let p: Record<string, unknown> = {};
+    try { p = JSON.parse(getSetting(`prefs_${user.id}`) || '{}'); } catch { }
+    const b = (ctx.request.body ?? {}) as Record<string, unknown>;
+    for (const [k, clean] of Object.entries(PREF_KEYS)) if (k in b) p[k] = clean(b[k]);
+    setSetting(`prefs_${user.id}`, JSON.stringify(p));
+    return ctx.send({ homeView: 'cards', ...p });
 };

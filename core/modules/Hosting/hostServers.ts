@@ -1,6 +1,6 @@
 /**
  * The host's own servers and apps (Host area → Host servers): game servers and apps the host runs for itself,
- * like Paymenter (billing), Ollama (the assistant) or the main website. They are in no account's pool, and only
+ * like Ollama (the assistant) or the main website. They are in no account's pool, and only
  * admins with the Host Servers permission see them (and people given access to one of them).
  * The ones gmAdmin uses can't be deleted while they are in use; the others are deleted by typing their name.
  */
@@ -16,8 +16,6 @@ export type HostItemKind = 'server' | 'app';
 export const usedBy = (kind: HostItemKind, row: ServerRow | AppRow): string | null => {
     if (kind !== 'app') return null;
     const app = row as AppRow;
-    //Billing: the Paymenter app it is connected to
-    if (getSetting('billing_app') === app.uuid && getSetting('billing_on') === '1') return 'Billing';
     //the Assistant: the Ollama app it uses
     if (app.store_id.startsWith('ollama')) {
         try {

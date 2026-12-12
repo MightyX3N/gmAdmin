@@ -25,6 +25,8 @@ export type ServerSummary = {
     maxPlayers?: number | null;
     /** gmAdmin isn't starting it by itself until someone acts */
     hold?: { reason: 'eula' | 'crashloop', message: string } | null;
+    /** its game port is used by something outside gmAdmin on its node */
+    portTaken?: { port: number, by: string, node: string } | null;
     owner?: string | null;
     /** this admin may start/stop it */
     canControl?: boolean;

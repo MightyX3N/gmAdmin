@@ -20,7 +20,7 @@ const statePill = (s: string) => {
 };
 
 /**
- * Host area → Host servers: the host's own game servers and apps (Paymenter, Ollama, the main website…),
+ * Host area → Host servers: the host's own game servers and apps (Ollama, the main website…),
  * in no account's pool
  */
 export default function HostServersPage() {

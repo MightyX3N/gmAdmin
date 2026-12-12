@@ -1,8 +1,11 @@
+import { Link } from 'wouter';
 import { useEffect, useState } from 'react';
 import { navigate } from 'wouter/use-browser-location';
 import { Loader2Icon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ItemPoolSection } from '@/pages/pools/ItemPool';
+import { TransferForm } from '@/pages/pools/TransfersWaiting';
 import { PageHeading, Section } from '@/components/gm/bits';
 import { useOpenConfirmDialog, useOpenPromptDialog } from '@/hooks/dialogs';
 import { useAdminPerms } from '@/hooks/auth';
@@ -18,7 +21,7 @@ type SettingDef = {
     description?: string, placeholder?: string, min?: number, max?: number, requiresRestart?: boolean, fromNode?: boolean,
 };
 type GameResp = { settings: SettingDef[], values: Record<string, string | number | boolean>, onNode?: boolean, capabilities?: { inGameMenu?: boolean, joinCheck?: boolean }, discordStatus?: boolean };
-type NodeResp = { server: Server | null, canManage?: boolean, hostOwned?: boolean };
+type NodeResp = { server: Server | null, canManage?: boolean, hostOwned?: boolean, pool?: import('@/pages/pools/poolsApi').Pool | null };
 type RestartsResp = { schedule: string[], canEdit: boolean };
 
 const fieldGrid = 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]';
@@ -46,6 +49,7 @@ export default function ServerSettingsPage() {
     const { hasPerm } = useAdminPerms();
     const nodeSwr = useApi<NodeResp>('/gmadmin/node-server');
     const [hostDelete, setHostDelete] = useState(false);
+    const [transfer, setTransfer] = useState(false);
     const gameSwr = useApi<GameResp>('/gmadmin/game');
     const restartsSwr = useApi<RestartsResp>('/gmadmin/restarts');
     //the plan this server is paid with (the owner's billing; others don't see it)
@@ -100,7 +104,7 @@ export default function ServerSettingsPage() {
     };
     const saveResources = async () => {
         setSaving('res');
-        const out = await act('POST', '/gmadmin/node-server', { memory, disk, ports }, 'Saved.');
+        const out = await act('POST', '/gmadmin/node-server', { memory, disk }, 'Saved.');
         setSaving('');
         if (out) nodeSwr.mutate();
     };
@@ -177,6 +181,7 @@ export default function ServerSettingsPage() {
             <p className="text-xs text-muted-foreground m-0">These come from the game's own settings (its egg), so every game shows its own.</p>
             {canSaveGame ? <div><Button onClick={saveGame} disabled={!!saving}>{saving === 'game' && <Loader2Icon className="size-4 mr-2 animate-spin" />}Save</Button></div> : null}
         </Section>
+        <ItemPoolSection pool={nodeSwr.data?.pool ?? null} mine={canManage} />
         {server && (
             <Section title="Resources">
                 <div className={fieldGrid}>
@@ -186,8 +191,8 @@ export default function ServerSettingsPage() {
                     <Labeled id="res-disk" label="Storage" hint={canManage ? undefined : 'Set by the host.'}>
                         {canManage ? <SizeInput id="res-disk" value={disk} onChange={setDisk} /> : <Input id="res-disk" disabled value={`${Math.round(server.disk / 1024 * 10) / 10} GB`} />}
                     </Labeled>
-                    <Labeled id="res-ports" label="Ports" hint="Open them in your firewall, TCP and UDP.">
-                        <Input id="res-ports" value={ports} disabled={!canManage} onChange={(e) => setPorts(e.target.value)} />
+                    <Labeled id="res-ports" label="Ports" hint={<>Changed on <Link href="/server/address" className="text-blue-300">Address</Link>, from its pool.</>}>
+                        <Input id="res-ports" value={ports} disabled readOnly />
                     </Labeled>
                 </div>
                 {canManage && <div><Button onClick={saveResources} disabled={!!saving}>{saving === 'res' && <Loader2Icon className="size-4 mr-2 animate-spin" />}Save</Button></div>}
@@ -205,11 +210,15 @@ export default function ServerSettingsPage() {
             <Section title="Danger zone">
                 <div className="flex gap-2 flex-wrap">
                     {server && <Button variant="outline" onClick={reinstall} disabled={server.status === 'installing'}>{server.status === 'installing' ? 'Installing…' : 'Reinstall'}</Button>}
+                    {nodeSwr.data?.pool && server && !transfer && <Button variant="outline" onClick={() => setTransfer(true)}>Transfer</Button>}
                     <Button variant="destructive" onClick={() => nodeSwr.data?.hostOwned ? setHostDelete(true) : remove()}>Delete server</Button>
                     {hostDelete && server && <HostDeleteDialog name={server.name} usedBy={null} what={`${server.name} and all its files are deleted.`}
                         onClose={() => setHostDelete(false)}
                         onDelete={async (typed) => { if (await act('POST', `/gmadmin/servers/${getCurrentServerId()}/remove`, { confirmName: typed }, 'Server deleted.')) navigate('/host/servers'); }} />}
                 </div>
+                {transfer && server && <TransferForm kind="server" id={server.uuid} title={`Transfer ${server.name}`}
+                    text={`It becomes theirs, in one of their pools on ${nodeSwr.data?.pool?.node?.name ?? 'the same node'}. You lose access to it, unless they keep you as an admin when they accept.`}
+                    onDone={() => setTransfer(false)} onCancel={() => setTransfer(false)} />}
             </Section>
         )}
     </>;

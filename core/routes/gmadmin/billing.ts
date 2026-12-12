@@ -3,10 +3,13 @@ import type { AuthedCtx, InitializedCtx } from '@modules/WebServer/ctxTypes';
 import { hostingEnabled, hostingUserFor } from '@modules/Hosting/accounts';
 import { all, one } from '@modules/Hosting/db';
 import { UserError, type UserRow } from '@modules/Hosting/servers';
-import { accountCode, firstTierBlocked } from '@modules/Hosting/billing';
-import { classesOf, listClasses, listTiers, poolOf, poolPublicOf, pricing } from '@modules/Hosting/pools';
-import { billingOf, creditRate } from '@modules/Hosting/paymenter';
-import { billingSystem, howToPayList } from '@modules/Hosting/payments';
+import { accountCode } from '@modules/Hosting/accounts';
+import { poolPorts, poolPublic, poolsOfUser } from '@modules/Hosting/nodePools';
+import {
+    balanceOf, buyPack, cancelPlan, changePlan, changeQuote, checkout, findCoupon, applyCoupon, gateway, getProduct, getSub, listProducts, money,
+    creditsText, orderPublic, ordersOf, payNow, productPublic, quote, readyGateways, shopSettings, subPublic, subsOf, walletHistory,
+} from '@modules/Hosting/shop';
+import { hostingConfig } from '@modules/Hosting/config';
 import {
     acceptShare, assertShareOwner, editShare, getShare, invite, ownersSharingCreate, removeShare, shareAllows, sharesOf,
 } from '@modules/Hosting/shares';
@@ -36,37 +39,29 @@ const billingOwner = (ctx: AuthedCtx) => {
     return owner;
 };
 
+/** Where a gateway sends the person back to after paying (gmAdmin's own address, on that page) */
+const backTo = (path: string) => `${hostingConfig.peopleUrl().replace(/\/+$/, '')}${path}`;
+
 /**
- * GET /gmadmin/billing?owner=: the short Credits & billing page: the pool, the credits (kept by Paymenter) and
- * the billing site's links (Upgrade, Add credits, Invoices, What renews). Without a billing system: the pool, and
- * asking the host.
+ * GET /gmadmin/billing?owner=: Plans & billing: its plans (each a pool), its credits wallet, its orders, and the
+ * accounts that share their billing with it.
  */
 export const billingGet = wrap(async (ctx) => {
     const user = billingOwner(ctx);
     const me = meOf(ctx);
-    const p = pricing();
-    const pool = poolPublicOf(user);
-    const pm = await billingOf(user);
-    //what renews the pool, and the next tier up (or the size, per unit)
-    const tiers = listTiers();
-    const at = pool.tierId ? tiers.findIndex((t) => t.id === pool.tierId) : 0;
-    const next = p.mode === 'units' ? 'units' : tiers[at + 1] ? `tier:${tiers[at + 1].id}` : null;
-    const svc = pm && 'services' in pm ? (pm.services as any[]).find((x) => x.what === (pool.kind === 'units' ? 'units' : `tier:${pool.tierId}`)) : null;
-    const rate = creditRate();
+    const s = shopSettings();
     return {
         account: { id: user.id, username: user.username, mine: user.id === me.id },
         others: all<{ owner_id: number }>('SELECT owner_id FROM shares WHERE user_id = ? AND status = \'accepted\'', me.id)
             .filter((r) => shareAllows(r.owner_id, me.id, 'billing'))
             .map((r) => ({ id: r.owner_id, username: one<{ username: string }>('SELECT username FROM users WHERE id = ?', r.owner_id)?.username ?? '?' })),
-        pool,
-        billing: billingSystem(),
-        paymenter: pm && 'credits' in pm ? {
-            credits: pm.credits, url: pm.url, links: pm.links,
-            upgrade: next && pm.buy?.[next] ? pm.buy[next] : null,
-            renews: svc ? { at: svc.expires_at, credits: Math.round(svc.price * rate), unit: svc.period?.unit ?? null, status: svc.status, url: svc.url } : null,
-            open: (pm.open as any[]).length,
-        } : pm ? { error: (pm as any).error, url: pm.url } : null,
-        payWith: howToPayList(),
+        shop: s.on && readyGateways().length > 0,
+        currency: s.currency,
+        credits: s.credits.on ? { balance: balanceOf(user.id), name: s.credits.name, history: walletHistory(user.id, 30), packs: s.packs.map((p, i) => ({ i, credits: p.credits, price: p.price, priceText: money(p.price) })) } : null,
+        plans: subsOf(user.id).map(subPublic),
+        pools: poolsOfUser(user.id).map(poolPublic),
+        orders: ordersOf(user.id, 50).map(orderPublic),
+        portal: readyGateways().some((g) => !!g.portal && subsOf(user.id).some((x) => x.pay === g.id)),
         code: accountCode(user as any),
         email: /@admins\.gmadmin$/.test(user.email) ? null : user.email,
         hasEmail: !!emailOf(user),
@@ -74,7 +69,8 @@ export const billingGet = wrap(async (ctx) => {
 });
 
 /**
- * GET /gmadmin/plans?owner=: what the Add server page shows: the pool it is made from and the node classes to put it on
+ * GET /gmadmin/plans?owner=: what the Add server page shows: the pools it can go in (each on a node, with its free
+ * ports), or for the host's own servers the nodes
  */
 export const plansGet = wrap((ctx) => {
     const me = meOf(ctx);
@@ -82,27 +78,78 @@ export const plansGet = wrap((ctx) => {
     const ownerId = Number(ctx.query.owner ?? 0);
     const owner = ownerId && ownerId !== me.id ? owners.find((o) => o.id === ownerId) : me;
     if (!owner) throw new UserError('You can\'t make servers for that account.');
-    const pool = poolOf(owner);
+    const s = shopSettings();
     return {
-        name: 'credits',
-        billing: billingSystem(),
         isHost: ctx.admin.isFullAdmin,
-        pool: ctx.admin.isFullAdmin && owner.id === me.id ? null : poolPublicOf(owner),
-        //the first tier may need a checked email
-        blocked: !ctx.admin.isFullAdmin && pool.kind === 'tier' && listTiers()[0]?.id === pool.tier?.id ? firstTierBlocked(owner as any) : null,
-        //node classes it has (new servers go on the first, unless another is picked)
-        classes: (ctx.admin.isFullAdmin ? listClasses() : classesOf(owner)).map((c) => ({ id: c.id, name: c.name })),
+        shop: s.on && readyGateways().length > 0,
+        pools: poolsOfUser(owner.id).map((p) => ({ ...poolPublic(p), ports: poolPorts(p) })),
         owner: { id: owner.id, username: owner.username },
         owners: [{ id: me.id, username: me.username }, ...owners.map((o) => ({ id: o.id, username: o.username }))],
-        //machines the host can pick (accounts pick a node class)
-        nodes: ctx.admin.isFullAdmin ? all<{ id: number, name: string, group_id: number | null, local: number }>('SELECT id, name, group_id, local FROM nodes WHERE accepts_new = 1 ORDER BY local DESC, name COLLATE NOCASE')
-            .map((n) => ({ id: n.id, name: n.local ? 'This machine' : n.name, groupId: n.group_id })) : [],
+        //machines the host can pick for its own servers, with their free ports
+        nodes: ctx.admin.isFullAdmin ? all<{ id: number, name: string, local: number }>('SELECT id, name, local FROM nodes WHERE accepts_new = 1 ORDER BY local DESC, name COLLATE NOCASE')
+            .map((n) => ({ id: n.id, name: n.local ? 'This machine' : n.name, free: all<{ port: number }>('SELECT port FROM allocations WHERE node_id = ? AND pool_id IS NULL AND server_id IS NULL AND app_id IS NULL ORDER BY port LIMIT 200', n.id).map((x) => x.port) })) : [],
     };
 });
 
-/** POST /gmadmin/billing/change: buying is done on the billing site now */
-export const billingChange = wrap(async () => {
-    throw new UserError('Buying is done on the billing site (Credits & billing → Upgrade).');
+//MARK: The shop
+/** GET /gmadmin/shop: the products for sale, ways to pay, the wallet */
+export const shopGet = wrap((ctx) => {
+    const user = meOf(ctx);
+    const s = shopSettings();
+    return {
+        on: s.on, currency: s.currency,
+        credits: s.credits.on ? { balance: balanceOf(user.id), name: s.credits.name, packs: s.packs.map((p, i) => ({ i, credits: p.credits, price: p.price, priceText: money(p.price) })) } : null,
+        products: s.on ? listProducts().filter((p) => p.public).map((p) => productPublic(p, { buyer: true })).filter((p) => p.locations.length) : [],
+        pay: readyGateways().map((g) => ({ id: g.id, name: g.name, takes: g.takes })),
+        plans: subsOf(user.id).map(subPublic),
+    };
+});
+/** POST /gmadmin/shop/quote {productId, nodeId, options, period, coupon}: the price lines before paying */
+export const shopQuote = wrap((ctx) => {
+    const b = ctx.request.body as any;
+    const product = getProduct(Number(b?.productId));
+    if (!product || !product.public) throw new UserError('That plan isn\'t for sale.');
+    const q = quote(product, Number(b?.nodeId), b?.options ?? {});
+    const coupon = b?.coupon ? findCoupon(b.coupon, product.id) : null;
+    if (b?.coupon && !coupon) throw new UserError('That code doesn\'t work.');
+    const m = applyCoupon(q.money, coupon);
+    const c = applyCoupon(q.credits, coupon);
+    return {
+        lines: q.lines.map((l) => ({ ...l, moneyText: money(l.money), creditsText: creditsText(l.credits) })), size: q.size,
+        money: m, credits: c, moneyText: money(m), creditsText: creditsText(c), coupon: coupon ? { code: coupon.code, off: coupon.percent ? `${coupon.percent} %` : money(coupon.amount) } : null,
+    };
+});
+export const shopCheckout = wrap(async (ctx) => {
+    const out = await checkout(meOf(ctx), ctx.request.body ?? {}, backTo('/account/plans'));
+    ctx.admin.logAction(`Bought a plan (order ${out.order}).`);
+    return out;
+});
+export const shopPack = wrap(async (ctx) => buyPack(meOf(ctx), ctx.request.body ?? {}, backTo('/account/plans')));
+const mySub = (ctx: AuthedCtx) => {
+    const sub = getSub(Number((ctx as any).params.id));
+    if (!sub || sub.user_id !== meOf(ctx).id) throw new UserError('That plan isn\'t yours.');
+    return sub;
+};
+/** POST /gmadmin/shop/plans/:id/quote {productId, nodeId, options}: what changing costs, and what doesn't fit */
+export const shopChangeQuote = wrap((ctx) => {
+    const c = changeQuote(mySub(ctx), ctx.request.body ?? {});
+    return {
+        product: { id: c.product.id, name: c.product.name }, price: c.price, diff: c.diff, problems: c.problems, takesCredits: c.takesCredits,
+        priceText: c.takesCredits ? creditsText(c.price) : money(c.price), diffText: c.takesCredits ? creditsText(Math.abs(c.diff)) : money(Math.abs(c.diff)),
+        size: c.quote.size,
+    };
+});
+export const shopChange = wrap(async (ctx) => changePlan(meOf(ctx), mySub(ctx).id, ctx.request.body ?? {}, backTo('/account/plans')));
+export const shopCancel = wrap(async (ctx) => {
+    await cancelPlan(meOf(ctx), mySub(ctx).id);
+    return { success: true };
+});
+export const shopPayNow = wrap(async (ctx) => payNow(meOf(ctx), mySub(ctx).id, backTo('/account/plans')));
+/** GET /gmadmin/shop/portal?pay=stripe: the gateway's own page for the card and receipts */
+export const shopPortal = wrap(async (ctx) => {
+    const g = gateway(String(ctx.query.pay ?? 'stripe'));
+    if (!g?.portal) throw new UserError('That way to pay has no page of its own.');
+    return { url: await g.portal(meOf(ctx), backTo('/account/plans')) };
 });
 
 //MARK: Sharing

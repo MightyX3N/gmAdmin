@@ -18,7 +18,17 @@ settings:
 setup:
   # wp is WP-CLI (wp-cli.org). gmAdmin adds the address, the title and the admin to "wp core install".
   - wp core install
+  # the newest WordPress, plugins, themes and languages now (the image has the WordPress it was built with),
+  # and then WordPress keeps itself up to date: new versions too, plugins and themes
+  - wp core update
+  - wp core update-db
+  - wp plugin update --all
+  - wp theme update --all
   - wp language core install {{language}} --activate
+  - wp language core update
+  - wp config set WP_AUTO_UPDATE_CORE true --raw
+  - wp plugin auto-updates enable --all
+  - wp theme auto-updates enable --all
   - wp rewrite structure /%postname%/
   # gmAdmin's own steps: its plugin (roles and accounts), and sign-in with the OpenID Connect Generic Client plugin
   - if: signin

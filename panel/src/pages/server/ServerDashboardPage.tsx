@@ -5,8 +5,6 @@ import { useApi } from '@/pages/hosting/api';
 import { useAdminPerms } from '@/hooks/auth';
 import { getCurrentServerId } from '@/lib/currentServer';
 import { useServersList, type ServerSummary } from '@/pages/gmadmin/ServersPage';
-import { durText } from '@/pages/billing/bits';
-import type { BillingResp } from '@/pages/billing/BillingPage';
 
 type DashResp = {
     running: boolean;
@@ -42,17 +40,14 @@ function Tile({ label, value }: { label: string, value: string }) {
  */
 /** A server on a locked tier (like the free one): players, time left, address, and how to get more */
 function LockedDashboard({ d, plan, address }: { d: DashResp, plan: NonNullable<ServerSummary['plan']>, address: string | null }) {
-    const billing = useApi<BillingResp>('/gmadmin/billing', { refreshInterval: 30_000 });
-    const time = billing.data?.pool.time;
     return <>
         <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))]">
             <Tile label="Players" value={d.running ? `${d.players.online}${d.players.max ? ` / ${d.players.max}` : ''}` : '—'} />
-            {time && <Tile label={`Time left ${time.per === 'day' ? 'today' : `this ${time.per}`}`} value={durText(time.left)} />}
             <Tile label="Address" value={address ?? '—'} />
         </div>
         <Section title="Want more?">
             <div className="text-sm">{plan.name} is locked. A bigger tier can give the console, files, plugins and settings.</div>
-            <div><Link href="/account/billing" className="inline-flex items-center h-10 px-4 rounded-md text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white">Upgrade</Link></div>
+            <div><Link href="/account/plans" className="inline-flex items-center h-10 px-4 rounded-md text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white">Upgrade</Link></div>
         </Section>
     </>;
 }
@@ -67,6 +62,12 @@ export default function ServerDashboardPage() {
     if (!d) return <div className="flex justify-center py-16"><Loader2Icon className="size-6 animate-spin text-muted-foreground" /></div>;
     const ram = d.memoryBytes === null ? '—' : d.memoryLimitBytes ? `${gb(d.memoryBytes)} / ${gb(d.memoryLimitBytes)} GB` : `${gb(d.memoryBytes)} GB`;
     return <>
+        {server?.portTaken && !server.running && (
+            <div className="rounded-xl border border-red-700 bg-red-950 p-4 flex gap-3 items-center flex-wrap" role="alert" data-testid="port-taken">
+                <span className="text-sm flex-1 min-w-[240px]"><b>Port {server.portTaken.port} is used by something else on {server.portTaken.node}</b> (a program outside gmAdmin: {server.portTaken.by}). The server can't start until it's free. Its port isn't changed by itself.</span>
+                <Link href="/server/address" className="inline-flex items-center rounded-md border px-3 h-10 text-sm font-medium hover:bg-secondary">Address</Link>
+            </div>
+        )}
         <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))]">
             <Tile label="Players" value={d.running ? `${d.players.online}${d.players.max ? ` / ${d.players.max}` : ''}` : '—'} />
             <Tile label="CPU" value={d.cpu === null || !d.running ? '—' : `${Math.round(d.cpu)}%`} />
